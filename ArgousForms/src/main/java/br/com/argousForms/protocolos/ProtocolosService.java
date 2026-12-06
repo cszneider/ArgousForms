@@ -21,6 +21,7 @@ import br.com.argousForms.documentos.DocumentosService;
 import br.com.argousForms.model.negocio.docs.PastaNegocio;
 import br.com.argousForms.model.negocio.processos.EncaminhamentoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioNegocio;
+import br.com.argousForms.model.negocio.processos.FormularioElementoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioVariavelNegocio;
 import br.com.argousForms.model.negocio.processos.ProcotoloVariavelVersaoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHTMLNegocio;
@@ -43,6 +44,7 @@ import br.com.argousForms.model.persistencia.docs.Pasta;
 import br.com.argousForms.model.persistencia.processos.Encaminhamento;
 import br.com.argousForms.model.persistencia.processos.EncaminhamentoLocalizador;
 import br.com.argousForms.model.persistencia.processos.Formulario;
+import br.com.argousForms.model.persistencia.processos.FormularioElemento;
 import br.com.argousForms.model.persistencia.processos.FormularioLocalizador;
 import br.com.argousForms.model.persistencia.processos.FormularioVariavel;
 import br.com.argousForms.model.persistencia.processos.FormularioVariavelLocalizador;
@@ -537,6 +539,7 @@ public final class ProtocolosService {
 					} while ( query.next() );
 				}
 				for( FormularioVariavel campo : campos ) new FormularioVariavelNegocio( conexao, campo ).exclui();
+				for( Formulario formulario : formularios ) removerElementosFormulario( conexao, formulario.getIdFormulario() );
 				for( Formulario formulario : formularios ) new FormularioNegocio( conexao, formulario ).exclui();
 
 				List<ProtocoloVersaoVariavel> associacoes = new ArrayList<>();
@@ -625,6 +628,7 @@ public final class ProtocolosService {
 				}
 
 				for( UUID idFormulario : idsDoRascunho( conexao, "select ID_FORMULARIO from Processos.FORMULARIOS where ID_PROTOCOLO_VERSAO = ?", idVersao ) ) {
+					removerElementosFormulario( conexao, idFormulario );
 					for( UUID idVariavel : idsDoRascunho( conexao, "select ID_VARIAVEL from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?", idFormulario ) ) {
 						FormularioVariavel campo = new FormularioVariavel();
 						campo.setIdFormulario( idFormulario );
@@ -771,11 +775,38 @@ public final class ProtocolosService {
 
 	public JSONObject salvarFormulario( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idFormulario, String tituloInformado, String descricaoInformada, JSONArray campos ) throws Exception {
 
+		return salvarFormulario( usuario, idProtocolo, idFormulario, tituloInformado, descricaoInformada, campos, null );
+	}
+
+	public JSONObject salvarFormulario( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idFormulario, String tituloInformado, String descricaoInformada, JSONArray campos, JSONArray itens ) throws Exception {
+
 		exigirCriador( usuario );
 		String titulo = tituloInformado == null ? "" : tituloInformado.strip();
 		if( titulo.isEmpty() || titulo.length() > 255 ) throw new ArgousFormsApiException( 400, "FORMULARIO_INVALIDO", "Informe um título de formulário com até 255 caracteres." );
 		String descricao = descricaoInformada == null ? "" : descricaoInformada.strip();
-		if( campos.length() > Short.MAX_VALUE ) throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "O formulário contém campos demais." );
+		if( campos.length() > Short.MAX_VALUE || itens != null && itens.length() > Short.MAX_VALUE ) throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "O formulário contém itens demais." );
+		List<JSONObject> elementos = new ArrayList<>();
+		if( itens != null ) {
+			JSONArray ordenados = new JSONArray();
+			Set<String> codigos = new HashSet<>();
+			for( int indice = 0; indice < itens.length(); indice++ ) {
+				JSONObject item = itens.getJSONObject( indice );
+				String tipo = item.optString( "tipo", "" );
+				if( "campo".equals( tipo ) ) {
+					String id = item.getString( "idVariavel" );
+					if( !codigos.add( id ) ) throw new ArgousFormsApiException( 400, "CAMPOS_DUPLICADOS", "A mesma variável não pode aparecer duas vezes no formulário." );
+					JSONObject campo = item.getJSONObject( "campo" );
+					campo.put( "idVariavel", id ).put( "ordem", indice + 1 );
+					ordenados.put( campo );
+				} else if( "S".equals( tipo ) || "T".equals( tipo ) || "D".equals( tipo ) ) {
+					String tituloItem = item.optString( "titulo", "" ).strip();
+					String conteudo = item.optString( "conteudo", "" ).strip();
+					if( tituloItem.length() > 120 || "S".equals( tipo ) && tituloItem.isEmpty() || "T".equals( tipo ) && conteudo.isEmpty() ) throw new ArgousFormsApiException( 400, "ELEMENTO_INVALIDO", "Preencha o texto do item visual dentro do limite permitido." );
+					elementos.add( new JSONObject().put( "tipo", tipo ).put( "titulo", tituloItem ).put( "conteudo", conteudo ).put( "ordem", indice + 1 ) );
+				} else throw new ArgousFormsApiException( 400, "ELEMENTO_INVALIDO", "Tipo de item visual inválido." );
+			}
+			campos = ordenados;
+		}
 
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			conexao.beginTransaction();
@@ -819,15 +850,34 @@ public final class ProtocolosService {
 					vinculo.setTpAcesso( acesso );
 					vinculo.setTpApresentacao( apresentacao );
 					vinculo.setSnObrigatoria( campo.optBoolean( "obrigatorio", false ) );
-				String nomeAlternativo = campo.optString( "nomeAlternativo", "" ).strip();
-				String textoAjuda = campo.optString( "textoAjuda", "" ).strip();
-				if( nomeAlternativo.length() > 255 ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O rótulo do campo deve ter até 255 caracteres." );
-				vinculo.setDsNomeAlternativo( nomeAlternativo.isEmpty() ? null : nomeAlternativo );
-				vinculo.setDsTextoAjuda( textoAjuda.isEmpty() ? null : textoAjuda );
-					vinculo.setNrOrdem( indice + 1 );
+					if( "L".equals( acesso ) && campo.optBoolean( "obrigatorio", false ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "Campo só para exibição não pode ser obrigatório." );
+					String nomeAlternativo = campo.optString( "nomeAlternativo", "" ).strip();
+					String textoAjuda = campo.optString( "textoAjuda", "" ).strip();
+					if( nomeAlternativo.length() > 255 ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O rótulo do campo deve ter até 255 caracteres." );
+					vinculo.setDsNomeAlternativo( nomeAlternativo.isEmpty() ? null : nomeAlternativo );
+					vinculo.setDsTextoAjuda( textoAjuda.isEmpty() ? null : textoAjuda );
+					vinculo.setNrOrdem( campo.optInt( "ordem", indice + 1 ) );
+					if( itens != null ) {
+						vinculo.setTxScriptOnFocus( textoOpcional( campo.optString( "scriptAoEntrar", "" ) ) );
+						vinculo.setTxScriptOnChange( textoOpcional( campo.optString( "scriptAoMudar", "" ) ) );
+						vinculo.setTxScriptOnBlur( textoOpcional( campo.optString( "scriptAoSair", "" ) ) );
+					}
 					if( FormularioVariavelLocalizador.existe( conexao, formulario.getIdFormulario(), idVariavel ) ) new FormularioVariavelNegocio( conexao, vinculo ).altera();
 					else new FormularioVariavelNegocio( conexao, vinculo ).insere();
 				}
+				if( itens != null ) {
+					removerElementosFormulario( conexao, formulario.getIdFormulario() );
+					for( JSONObject item : elementos ) {
+						FormularioElemento elemento = new FormularioElemento();
+						elemento.setIdElemento( UUID.randomUUID() );
+						elemento.setIdFormulario( formulario.getIdFormulario() );
+						elemento.setTpElemento( item.getString( "tipo" ) );
+						elemento.setNrOrdem( item.getInt( "ordem" ) );
+						elemento.setDsTitulo( "S".equals( elemento.getTpElemento() ) ? item.getString( "titulo" ) : null );
+						elemento.setTxConteudo( "T".equals( elemento.getTpElemento() ) ? item.getString( "conteudo" ) : null );
+						new FormularioElementoNegocio( conexao, elemento ).insere();
+					}
+				} else reposicionarElementosFormulario( conexao, formulario.getIdFormulario(), campos.length() );
 				try ( Query query = new Query( conexao ) ) {
 					query.setSQL( "select * from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = :formulario" );
 					query.setParameter( "formulario", formulario.getIdFormulario().toString() );
@@ -852,6 +902,57 @@ public final class ProtocolosService {
 				throw e;
 			}
 		}
+	}
+
+	private void removerElementosFormulario( Conexao conexao, UUID idFormulario ) throws Exception {
+
+		List<FormularioElemento> elementos = new ArrayList<>();
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?" ) ) {
+			consulta.setObject( 1, idFormulario );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while ( linhas.next() ) {
+					FormularioElemento elemento = new FormularioElemento();
+					elemento.setIdElemento( linhas.getObject( 1, UUID.class ) );
+					elemento.setIdFormulario( idFormulario );
+					elemento.setTpElemento( linhas.getString( 2 ) );
+					elemento.setNrOrdem( linhas.getInt( 3 ) );
+					elemento.setDsTitulo( linhas.getString( 4 ) );
+					elemento.setTxConteudo( linhas.getString( 5 ) );
+					elementos.add( elemento );
+				}
+			}
+		}
+		for( FormularioElemento elemento : elementos ) new FormularioElementoNegocio( conexao, elemento ).exclui();
+	}
+
+	private void reposicionarElementosFormulario( Conexao conexao, UUID idFormulario, int primeiraOrdem ) throws Exception {
+
+		List<FormularioElemento> elementos = new ArrayList<>();
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ? order by NR_ORDEM" ) ) {
+			consulta.setObject( 1, idFormulario );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while ( linhas.next() ) {
+					FormularioElemento elemento = new FormularioElemento();
+					elemento.setIdElemento( linhas.getObject( 1, UUID.class ) );
+					elemento.setIdFormulario( idFormulario );
+					elemento.setTpElemento( linhas.getString( 2 ) );
+					elemento.setNrOrdem( linhas.getInt( 3 ) );
+					elemento.setDsTitulo( linhas.getString( 4 ) );
+					elemento.setTxConteudo( linhas.getString( 5 ) );
+					elementos.add( elemento );
+				}
+			}
+		}
+		for( FormularioElemento elemento : elementos ) {
+			elemento.setNrOrdem( ++primeiraOrdem );
+			new FormularioElementoNegocio( conexao, elemento ).altera();
+		}
+	}
+
+	private String textoOpcional( String texto ) {
+
+		String valor = texto == null ? "" : texto.strip();
+		return valor.isEmpty() ? null : valor;
 	}
 
 	private String exigirRascunho( Conexao conexao, UUID idUsuario, UUID idProtocolo ) throws Exception {
@@ -1785,8 +1886,9 @@ public final class ProtocolosService {
 					JSONObject formulario = new JSONObject().put( "id", query.getString( "ID_FORMULARIO" ) )
 						.put( "titulo", query.getString( "DS_TITULO" ) )
 						.put( "descricao", query.getString( "DS_DESCRICAO" ) == null ? "" : query.getString( "DS_DESCRICAO" ) )
-						.put( "campos", new JSONArray() );
+						.put( "campos", new JSONArray() ).put( "itens", new JSONArray() );
 					carregarCampos( conexao, formulario );
+					carregarElementos( conexao, formulario );
 					rascunho.getJSONArray( "formularios" ).put( formulario );
 				} while ( query.next() );
 			}
@@ -1796,20 +1898,45 @@ public final class ProtocolosService {
 	private void carregarCampos( Conexao conexao, JSONObject formulario ) throws Exception {
 
 		try ( Query query = new Query( conexao ) ) {
-			query.setSQL( "select ID_VARIAVEL, TP_ACESSO, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA "
+			query.setSQL( "select ID_VARIAVEL, TP_ACESSO, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, NR_ORDEM, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR "
 				+ "from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = :formulario order by NR_ORDEM" );
 			query.setParameter( "formulario", formulario.getString( "id" ) );
 			query.executeQuery();
 			if( !query.isEmpty() ) {
 				do {
-					formulario.getJSONArray( "campos" ).put( new JSONObject().put( "idVariavel", query.getString( "ID_VARIAVEL" ) )
+					JSONObject campo = new JSONObject().put( "idVariavel", query.getString( "ID_VARIAVEL" ) )
 						.put( "acesso", query.getString( "TP_ACESSO" ) ).put( "obrigatorio", query.getBoolean( "SN_OBRIGATORIA" ) )
 						.put( "apresentacao", query.getString( "TP_APRESENTACAO" ) )
 						.put( "nomeAlternativo", query.getString( "DS_NOME_ALTERNATIVO" ) == null ? "" : query.getString( "DS_NOME_ALTERNATIVO" ) )
-						.put( "textoAjuda", query.getString( "DS_TEXTO_AJUDA" ) == null ? "" : query.getString( "DS_TEXTO_AJUDA" ) ) );
+						.put( "textoAjuda", query.getString( "DS_TEXTO_AJUDA" ) == null ? "" : query.getString( "DS_TEXTO_AJUDA" ) )
+						.put( "ordem", query.getInt( "NR_ORDEM" ) )
+						.put( "scriptAoEntrar", query.getString( "TX_SCRIPT_ON_FOCUS" ) == null ? "" : query.getString( "TX_SCRIPT_ON_FOCUS" ) )
+						.put( "scriptAoMudar", query.getString( "TX_SCRIPT_ON_CHANGE" ) == null ? "" : query.getString( "TX_SCRIPT_ON_CHANGE" ) )
+						.put( "scriptAoSair", query.getString( "TX_SCRIPT_ON_BLUR" ) == null ? "" : query.getString( "TX_SCRIPT_ON_BLUR" ) );
+					formulario.getJSONArray( "campos" ).put( campo );
+					formulario.getJSONArray( "itens" ).put( new JSONObject().put( "tipo", "campo" ).put( "idVariavel", campo.getString( "idVariavel" ) ).put( "campo", campo ).put( "ordem", campo.getInt( "ordem" ) ) );
 				} while ( query.next() );
 			}
 		}
+	}
+
+	private void carregarElementos( Conexao conexao, JSONObject formulario ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ? order by NR_ORDEM" ) ) {
+			consulta.setObject( 1, UUID.fromString( formulario.getString( "id" ) ) );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while ( linhas.next() ) formulario.getJSONArray( "itens" ).put( new JSONObject().put( "tipo", linhas.getString( 2 ) ).put( "id", linhas.getString( 1 ) )
+					.put( "ordem", linhas.getInt( 3 ) ).put( "titulo", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) )
+					.put( "conteudo", linhas.getString( 5 ) == null ? "" : linhas.getString( 5 ) ) );
+			}
+		}
+		JSONArray itens = formulario.getJSONArray( "itens" );
+		List<JSONObject> ordenados = new ArrayList<>();
+		for( int i = 0; i < itens.length(); i++ ) ordenados.add( itens.getJSONObject( i ) );
+		ordenados.sort( ( a, b ) -> Integer.compare( a.optInt( "ordem" ), b.optInt( "ordem" ) ) );
+		JSONArray resultado = new JSONArray();
+		for( JSONObject item : ordenados ) resultado.put( item );
+		formulario.put( "itens", resultado );
 	}
 
 	private void exigirCriador( AutenticacaoLocalService.Usuario usuario ) throws ArgousFormsApiException {

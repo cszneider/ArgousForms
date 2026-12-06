@@ -20,7 +20,7 @@ import {
 } from '@mui/material';
 import { LanguageSelect, useI18n } from '../../components/i18n/i18n.js';
 export const UserSettingsContext = createContext({});
-export default function UserSettings() {
+export default function UserSettings({ aoSeguranca }) {
   const [contaReal, setContaReal] = useState(false);
   const [usuarioReal, setUsuarioReal] = useState(null);
   const initialState = useMemo(
@@ -95,13 +95,13 @@ export default function UserSettings() {
 
   return (
     <UserSettingsContext.Provider value={contextValues}>
-      <section className="panel">
+      <section className={contaReal ? 'configuracoes-conta-real' : 'panel'}>
         {message && (
           <Alert severity={message.error ? 'error' : 'success'}>
             {t(message.text)}
           </Alert>
         )}
-        {contaReal && <Box sx={{ p: 3 }}><MeuPerfil usuario={usuarioReal} /></Box>}
+        {contaReal && <MeuPerfil usuario={usuarioReal} aoSeguranca={aoSeguranca} />}
         {!contaReal && profile && (
           <Box
             component="form"
@@ -192,7 +192,7 @@ export default function UserSettings() {
           </Box>
         )}
 
-        <div className="panel-heading">
+        {!contaReal && <><div className="panel-heading">
           <h2>{t('Preferências do usuário')}</h2>
         </div>
         <Box
@@ -212,7 +212,7 @@ export default function UserSettings() {
             </Typography>
           </div>
           <LanguageSelect />
-        </Box>
+        </Box></>}
       </section>
     </UserSettingsContext.Provider>
   );

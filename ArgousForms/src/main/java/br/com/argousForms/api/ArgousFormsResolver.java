@@ -24,6 +24,8 @@ import org.json.JSONException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 
 import br.com.argousForms.cadastro.CadastroService;
 import br.com.argousForms.cadastro.InstituicaoService;
@@ -113,9 +115,44 @@ public final class ArgousFormsResolver extends HttpServlet {
 		} catch ( ArgousFormsApiException e ) {
 			ArgousFormsJson.enviarErro( response, e.getStatusHttp(), e.getCodigoErro(), e.getMessage() );
 		} catch ( Exception e ) {
+			String recusa = mensagemRegraOrganizacao( operacao, e );
+			if( recusa != null ) {
+				ArgousFormsJson.enviarErro( response, 409, "REGRA_ORGANIZACAO", recusa );
+				return;
+			}
+
 			LOG.log( Level.SEVERE, "Falha inesperada na operação " + operacao, e );
 			ArgousFormsJson.enviarErro( response, 500, "ERRO_INTERNO", "Não foi possível processar a requisição." );
 		}
+	}
+
+	private static String mensagemRegraOrganizacao( String operacao, Exception falha ) {
+
+		switch( operacao ) {
+			case "SALVAR_GRUPO", "REMOVER_GRUPO", "CRIAR_TAG", "ALTERAR_TAG", "REMOVER_TAG",
+				"SALVAR_VINCULO_GRUPO", "SALVAR_TAG_USUARIO", "SALVAR_TAG_VINCULO", "ATRIBUIR_TAG_NO_GRUPO" -> { }
+			default -> { return null; }
+		}
+
+		for( Throwable causa = falha; causa != null; causa = causa.getCause() ) {
+			if( !( causa instanceof PSQLException erro ) || !"P0001".equals( erro.getSQLState() ) ) continue;
+			ServerErrorMessage servidor = erro.getServerErrorMessage();
+			if( servidor == null || servidor.getWhere() == null ) continue;
+
+			// O primeiro contexto do PostgreSQL identifica a função que emitiu o RAISE.
+			String origem = servidor.getWhere().lines().findFirst().orElse( "" );
+			if( origem.contains( " cadastro.validar_organizacao_grupo(integer) " )
+				|| origem.contains( " cadastro.validar_alteracao_tag() " )
+				|| origem.contains( " cadastro.impedir_exclusao_tag_sistema() " )
+				|| origem.contains( " cadastro.validar_vinculo_grupo_tag() " )
+				|| origem.contains( " cadastro.validar_usuario_grupo() " )
+				|| origem.contains( " cadastro.validar_usuario_tag() " )
+				|| origem.contains( " cadastro.validar_vinculo_tag() " ) ) {
+				return servidor.getMessage();
+			}
+		}
+
+		return null;
 	}
 
 	private void executarOperacao( String operacao, JSONObject dados, HttpServletRequest request, HttpServletResponse response ) throws Exception {
@@ -369,7 +406,7 @@ public final class ArgousFormsResolver extends HttpServlet {
 				throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "Informe a lista de campos do formulário." );
 			}
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarFormulario( usuario, uuidObrigatorio( dados, "idProtocolo" ),
-				uuidOpcional( dados, "idFormulario" ), dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), campos ) );
+				uuidOpcional( dados, "idFormulario" ), dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), campos, dados.optJSONArray( "itens" ) ) );
 			return;
 		}
 
@@ -489,6 +526,26 @@ public final class ArgousFormsResolver extends HttpServlet {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvar( usuario, uuidObrigatorio( dados, "idProtocolo" ),
 				dados.optJSONArray( "etapas" ), dados.optJSONArray( "ligacoes" ), dados.optString( "inicio", null ) ) );
+			return;
+		}
+
+		if( "SALVAR_POSICOES_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			long inicioOperacao = System.nanoTime();
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			long hashCalculado = System.nanoTime();
+			JSONObject resultado = fluxoProtocolos.salvarPosicoes( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), dados.optJSONArray( "posicoes" ) );
+			long servicoConcluido = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "SALVAR_POSICOES_FLUXO_PROTOCOLO resolver: hash=" + ( hashCalculado - inicioOperacao ) / 1_000_000
+				+ " ms, servico=" + ( servicoConcluido - hashCalculado ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - servicoConcluido ) / 1_000_000 + " ms" );
+			return;
+		}
+		if( "SALVAR_DESTINATARIOS_ETAPA".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarDestinatarios( usuario, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idEtapa" ), dados.optJSONArray( "destinatarios" ) ) );
 			return;
 		}
 

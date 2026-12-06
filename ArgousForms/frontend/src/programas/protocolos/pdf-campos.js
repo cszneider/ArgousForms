@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListSubheader, MenuItem, TextField, Tooltip } from '@mui/material';
 import { AlignCenter, AlignEndHorizontal, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, ChevronLeft, ChevronRight, Eye, Italic, Underline } from 'lucide-react';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import { alinharCampos, apresentacaoCampo, moverCamposComSetas } from './pdf-campos-layout.js';
 import { openPdf } from '../editor/import-model.js';
 
@@ -180,9 +181,9 @@ export default function PdfCampos({ modelo, variaveis, erroCatalogo, aoFechar, a
     setAlterado(true);
   }
 
-  function fechar() {
+  async function fechar() {
     if (salvando) return;
-    if (alterado && !globalThis.confirm(t('Descartar alterações não salvas nos campos do PDF?'))) return;
+    if (alterado && !await confirmar({ titulo: t('Descartar alterações?'), mensagem: t('Descartar alterações não salvas nos campos do PDF?'), textoConfirmar: t('Descartar alterações'), perigo: true })) return;
     aoFechar();
   }
 

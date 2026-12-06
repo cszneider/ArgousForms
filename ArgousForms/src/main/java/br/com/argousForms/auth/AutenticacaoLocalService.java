@@ -19,8 +19,6 @@ import br.com.argousForms.model.negocio.cadastro.HistoricoLoginNegocio;
 import br.com.argousForms.model.negocio.cadastro.UsuarioSistemaNegocio;
 import br.com.argousForms.model.persistencia.cadastro.HistoricoLogin;
 import br.com.argousForms.model.persistencia.cadastro.HistoricoLoginLocalizador;
-import br.com.argousForms.model.persistencia.cadastro.Instituicao;
-import br.com.argousForms.model.persistencia.cadastro.InstituicaoLocalizador;
 import br.com.argousForms.model.persistencia.cadastro.UsuarioSistema;
 import br.com.argousForms.model.persistencia.cadastro.UsuarioSistemaLocalizador;
 import br.com.argousForms.security.PoliticaSenha;
@@ -156,14 +154,21 @@ public final class AutenticacaoLocalService {
 		}
 	}
 
+	public String hashSessaoParaGravacao( String token ) throws Exception {
+
+		if( token == null || token.isBlank() ) throw sessaoInvalida();
+		return hash( token );
+	}
+
 	private PoliticaSessao politicaSessao( Conexao conexao ) throws Exception {
 
-		Instituicao instituicao = InstituicaoLocalizador.buscaInstituicao( conexao, 1 );
-		if( instituicao == null || instituicao.getNrDiasSessaoMovel() == null || instituicao.getNrDiasSessaoAbsoluta() == null ) {
-			throw new ArgousFormsApiException( 503, "INSTITUICAO_NAO_CONFIGURADA", "A política de sessões da instituição não está configurada." );
+		String sql = "select NR_DIAS_SESSAO_MOVEL, NR_DIAS_SESSAO_ABSOLUTA, CD_FUSO_HORARIO from Cadastro.INSTITUICAO where ID_INSTITUICAO = 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ); ResultSet resultado = consulta.executeQuery() ) {
+			if( !resultado.next() || resultado.getObject( 1 ) == null || resultado.getObject( 2 ) == null || resultado.getString( 3 ) == null ) {
+				throw new ArgousFormsApiException( 503, "INSTITUICAO_NAO_CONFIGURADA", "A política de sessões da instituição não está configurada." );
+			}
+			return new PoliticaSessao( resultado.getInt( 1 ), resultado.getInt( 2 ), ZoneId.of( resultado.getString( 3 ) ) );
 		}
-		return new PoliticaSessao( instituicao.getNrDiasSessaoMovel(), instituicao.getNrDiasSessaoAbsoluta(),
-			ZoneId.of( instituicao.getCdFusoHorario() ) );
 	}
 
 	private Instant renovarSessao( Conexao conexao, UUID idLogin, String token, PoliticaSessao politica ) throws Exception {

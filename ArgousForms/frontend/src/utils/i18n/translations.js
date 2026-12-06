@@ -1384,6 +1384,7 @@ export const translations = {
     'Etapa completada. Documento enviado al siguiente grupo.',
   ],
   'SEU ESPAÇO DE TRABALHO': ['YOUR WORKSPACE', 'TU ESPACIO DE TRABAJO'],
+  'As senhas não conferem': ['Passwords do not match', 'Las contraseñas no coinciden'],
   'Olá,': ['Hello,', 'Hola,'],
   'Uma visão clara de tudo que está em movimento.': [
     'A clear view of everything in progress.',

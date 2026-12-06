@@ -4,6 +4,13 @@
 
 Este arquivo complementa o `../../AGENTS.md`, sem substituir suas regras. Antes de mudanças, ler `../../DECISOES_GERAIS.md` e `../../DESENVOLVIMENTO_FRONTEND.md`; para integração Java, ler também `../../DESENVOLVIMENTO_BACKEND.md`. Não consultar outros projetos sem autorização. Preservar alterações existentes e limitar o trabalho ao pedido do gestor. Propostas não são decisões aprovadas.
 
+## Divisão de responsabilidades
+
+- Este agente trabalha no frontend. O agente de backend cuida do código e das decisões técnicas do backend junto com Carlos, que tem a decisão final.
+- É permitido ler o backend para compreender operações e contratos usados pela interface. Não alterar arquivos do backend nem decidir unilateralmente mudanças em API, regras de negócio, persistência, autenticação ou autorização. Quando uma interface exigir mudança no backend, comunicar a necessidade e o contrato esperado a Carlos e ao agente de backend.
+- A implementação da interface e suas decisões técnicas dentro do escopo autorizado cabem ao agente de frontend. O agente de backend pode ler o frontend para apoiar a integração, mas não implementa mudanças de interface.
+- A modelagem e os scripts em `ArgousForms/banco/` continuam sob responsabilidade do Claude, conforme a governança do projeto.
+
 Este é o frontend principal, em `ArgousForms/frontend` dentro do repositório. O nome de apresentação atual é ArgousDocs. A antiga cópia do projeto é apenas backup e não deve receber alterações ou sincronização automática.
 
 ## Definições aprovadas nesta conversa

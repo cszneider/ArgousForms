@@ -1,9 +1,15 @@
-.seguranca-conta { max-width: 1120px; margin: 0 auto; padding: 16px 24px 48px; color: var(--foreground); }
+.seguranca-conta { width: 100%; box-sizing: border-box; margin: 0 auto; padding: 16px 24px 48px; color: var(--foreground); }
 .seguranca-conta-cabecalho, .seguranca-conta-cartao { background: var(--theme-surface, #fff); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
-.seguranca-conta-capa { height: 132px; background: linear-gradient(110deg, #174e56, #2d8b83 55%, #a8d8ba); }
-.seguranca-conta-identidade { display: flex; gap: 20px; align-items: end; padding: 0 28px 22px; margin-top: -30px; }
-.seguranca-conta-avatar.MuiAvatar-root { width: 76px; height: 76px; border: 4px solid var(--theme-surface, #fff); background: #145f5b; font-size: 26px; flex-shrink: 0; }
-.seguranca-conta-identidade h1 { font-size: 1.55rem; margin: 0 0 4px; }
+.seguranca-conta-capa { height: 132px; background-color: #dcebe4; background-image: radial-gradient(rgba(31,92,74,.18) 1.5px, transparent 1.5px); background-size: 16px 16px; }
+.seguranca-conta-identidade { display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap; padding: 0 28px 18px; margin-top: -60px; position: relative; }
+.seguranca-conta-foto { position: relative; flex-shrink: 0; }
+.seguranca-conta-avatar.MuiAvatar-root { width: 128px; height: 128px; border: 5px solid var(--theme-surface, #fff); background: #1f5c4a; font-size: 42px; font-weight: 700; box-shadow: 0 2px 10px #16211d26; }
+.seguranca-conta-camera { position: absolute; right: 2px; bottom: 6px; width: 40px; height: 40px; border-radius: 50%; border: 3px solid #fff; background: #16211d; color: #fff; display: grid; place-items: center; cursor: pointer; }
+.seguranca-conta-identificacao { flex: 1 1 240px; min-width: 0; padding-bottom: 6px; }
+.seguranca-conta-desde { color: #56655f; padding-bottom: 10px; }
+.seguranca-conta-vinculos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.seguranca-conta-vinculos span { font-size: 12px; font-weight: 600; color: #1f5c4a; background: #e6f0ec; border-radius: 6px; padding: 2px 8px; }
+.seguranca-conta-identidade h1 { font-size: 26px; font-weight: 700; margin: 0 0 4px; }
 .seguranca-conta-identidade p { margin: 0; color: var(--theme-text-secondary, #657987); overflow-wrap: anywhere; }
 .seguranca-conta-abas { display: flex; gap: 8px; padding: 0 24px; border-top: 1px solid var(--border); }
 .seguranca-conta-abas button { border: 0; border-bottom: 3px solid transparent; background: none; padding: 15px 18px; color: inherit; cursor: pointer; font: inherit; }
@@ -13,6 +19,7 @@
 .seguranca-conta-cartao h2 { margin: 0 0 6px; font-size: 1.2rem; }
 .seguranca-conta-cartao > p { margin: 0 0 24px; color: var(--theme-text-secondary, #657987); }
 .seguranca-conta-formulario { display: grid; gap: 17px; }
+.seguranca-conta-campo { display: grid; gap: 4px; font-size: 12px; color: #56655f; }
 .seguranca-conta-rodape-cartao { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0 12px; }
 .seguranca-conta-rodape-cartao small, .seguranca-conta-conexao small { color: var(--theme-text-secondary, #657987); }
 .seguranca-conta-lista { list-style: none; padding: 0; margin: 0; }
@@ -22,10 +29,31 @@
 .seguranca-conta-conexao strong { overflow-wrap: anywhere; }
 .seguranca-conta-conexao .MuiChip-root { width: fit-content; }
 .menu-conta-cabecalho { display: flex; gap: 12px; align-items: center; max-width: 280px; padding: 14px 18px; }
+.menu-conta-cabecalho .MuiAvatar-root { background: #1f5c4a; color: #fff; }
 .menu-conta-cabecalho div:last-child { display: grid; min-width: 0; }
+.menu-conta-perfil { border: 0; background: none; padding: 5px 0 0; width: fit-content; color: #1f5c4a; font-size: 12px; font-weight: 600; cursor: pointer; }
 .menu-conta-cabecalho strong, .menu-conta-cabecalho small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-conta-icone { flex-shrink: 0; margin-right: 12px; }
 .seguranca-conta-perfil { margin-top: 20px; }
 .seguranca-conta-perfil > .panel { max-width: none; border-radius: 18px; }
+.perfil-conta { display: grid; gap: 18px; }
+.perfil-colunas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 18px; align-items: start; }
+.perfil-coluna { display: grid; gap: 18px; }
+.perfil-coluna .MuiCard-root { border-radius: 16px; }
+.perfil-coluna .MuiCardContent-root { padding: 18px 20px; }
+.perfil-coluna .MuiCardContent-root > .MuiStack-root { width: 100%; align-items: center; margin-bottom: 14px; }
+.perfil-coluna .MuiCardContent-root > .MuiStack-root > .MuiButton-root { margin-left: auto; }
+.perfil-coluna .MuiCardContent-root h6 { font-size: 16px; font-weight: 700; }
+.perfil-dado { display: grid; grid-template-columns: 160px minmax(0,1fr); gap: 12px; padding: 8px 0; border-top: 1px solid #eef1ef; font-size: 14px; }
+.perfil-dado span { color: #56655f; }
+.perfil-dado strong { font-weight: 500; overflow-wrap: anywhere; }
+.perfil-documento { display: flex; gap: 12px; align-items: center; border: 1px solid #dce3df; border-radius: 12px; padding: 12px 14px; }
+.perfil-preferencia { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 14px; }
+.perfil-documento > span:nth-child(2) { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.perfil-documento small { color: #56655f; font-family: ui-monospace, Menlo, monospace; }
+.perfil-selo { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; background: #eef1f4; font-size: 12px; font-weight: 700; color: #475569; }
+.perfil-adicionar-documento.MuiButton-root { margin-top: 12px; border: 1px dashed #b8c5be; text-transform: none; }
+.perfil-rodape { font-size: 12px !important; color: #56655f; }
 @media (max-width: 850px) { .seguranca-conta-cartoes { grid-template-columns: 1fr; } }
-@media (max-width: 600px) { .seguranca-conta { padding: 8px 12px 32px; } .seguranca-conta-capa { height: 90px; } .seguranca-conta-identidade { padding: 0 16px 18px; gap: 12px; } .seguranca-conta-avatar.MuiAvatar-root { width: 60px; height: 60px; font-size: 20px; } .seguranca-conta-identidade h1 { font-size: 1.2rem; } .seguranca-conta-cartao { padding: 18px; } .seguranca-conta-lista li { flex-wrap: wrap; } .seguranca-conta-lista li > button { margin-left: 56px; } }
+@media (max-width: 850px) { .perfil-colunas { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .seguranca-conta { padding: 8px 12px 32px; } .seguranca-conta-capa { height: 90px; } .seguranca-conta-identidade { padding: 12px 16px 18px; gap: 12px; } .seguranca-conta-avatar.MuiAvatar-root { width: 60px; height: 60px; font-size: 20px; } .seguranca-conta-identidade h1 { font-size: 1.2rem; } .seguranca-conta-cartao { padding: 18px; } .seguranca-conta-lista li { flex-wrap: wrap; } .seguranca-conta-lista li > button { margin-left: 56px; } }

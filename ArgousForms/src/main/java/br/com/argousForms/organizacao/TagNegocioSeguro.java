@@ -21,7 +21,7 @@ final class TagNegocioSeguro extends TagNegocio {
 
 		if( !antesDeAlterar() ) throw new ErroDeNegocio( getMsgErro() );
 		Tag tag = (Tag) getTabelaBasica();
-		String sql = "update Cadastro.TAGS set DS_TAG = ?, SN_GRUPO = ?, SN_USUARIO = ?, SN_VINCULO = ?, SN_ATIVA = ?, DT_ALTERACAO = ? where CD_TAG = ?";
+		String sql = "update Cadastro.TAGS set DS_TAG = ?, SN_GRUPO = ?, SN_USUARIO = ?, SN_VINCULO = ?, SN_ATIVA = ?, DT_ALTERACAO = ?, DS_NOME_EXIBICAO = ?, SN_RESTRITA = ? where CD_TAG = ?";
 		try ( PreparedStatement comando = getConexao().getConnection().prepareStatement( sql ) ) {
 			comando.setString( 1, tag.getDsTag() );
 			comando.setBoolean( 2, tag.isSnGrupo() );
@@ -29,7 +29,9 @@ final class TagNegocioSeguro extends TagNegocio {
 			comando.setBoolean( 4, tag.isSnVinculo() );
 			comando.setBoolean( 5, tag.isSnAtiva() );
 			comando.setTimestamp( 6, QtData.getQtDataAsTimestamp( tag.getDtAlteracao() ) );
-			comando.setString( 7, tag.getCdTag() );
+			comando.setString( 7, tag.getDsNomeExibicao() );
+			comando.setBoolean( 8, tag.isSnRestrita() );
+			comando.setString( 9, tag.getCdTag() );
 			if( comando.executeUpdate() != 1 ) throw new QtSQLException( "Não foi possível alterar a tag." );
 		} catch ( SQLException e ) {
 			throw new QtSQLException( e );

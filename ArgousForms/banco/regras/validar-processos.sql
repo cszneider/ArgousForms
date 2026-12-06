@@ -47,6 +47,17 @@ BEGIN
             RAISE EXCEPTION 'Publicação requer uma etapa após o início e pelo menos uma etapa que leve ao fim.';
         END IF;
 
+        -- M-05: a etapa inicial define quem pode abrir o processo: só regras fixas de responsável.
+        IF EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS etapa
+                     JOIN Processos.PROTOCOLO_ETAPA_DESTINATARIOS d ON d.ID_PROTOCOLO_ETAPA = etapa.ID_PROTOCOLO_ETAPA
+                    WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
+                      AND NOT EXISTS (SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
+                                       WHERE caminho.ID_PROTOCOLO_VERSAO = etapa.ID_PROTOCOLO_VERSAO
+                                         AND caminho.ID_PROXIMA_ETAPA = etapa.ID_PROTOCOLO_ETAPA)
+                      AND (d.TP_REFERENCIA <> 'F' OR d.TP_PAPEL <> 'R')) THEN
+            RAISE EXCEPTION 'A etapa inicial define quem pode abrir o processo: aceita só regras fixas de responsável (sem substitutos e sem regras que dependem do processo).';
+        END IF;
+
         -- M-01: regras do concentrador.
         IF EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS j
                     WHERE j.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND j.TP_BLOCO = 'J'
@@ -96,8 +107,8 @@ BEGIN
         IF EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS e
                     WHERE e.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND e.TP_BLOCO = 'E'
                       AND NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
-                                      WHERE d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA)) THEN
-            RAISE EXCEPTION 'Cada etapa precisa ter pelo menos uma regra de destinatários.';
+                                      WHERE d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA AND d.TP_PAPEL = 'R')) THEN
+            RAISE EXCEPTION 'Cada etapa precisa ter pelo menos uma regra de responsáveis (substitutos não bastam).';
         END IF;
         IF EXISTS (SELECT 1 FROM Cadastro.INSTITUICAO WHERE ID_INSTITUICAO = 1 AND NOT SN_PERMITIR_DESTINATARIOS_UNICOS)
            AND EXISTS (
@@ -105,7 +116,7 @@ BEGIN
                 WHERE e.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND e.TP_BLOCO = 'E'
                   AND NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
                                    WHERE d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA
-                                     AND (d.ID_GRUPO IS NOT NULL OR d.CD_TAG_GRUPO IS NOT NULL
+                                     AND (d.TP_REFERENCIA <> 'F' OR d.ID_GRUPO IS NOT NULL OR d.CD_TAG_GRUPO IS NOT NULL
                                           OR d.CD_TAG_USUARIO IS NOT NULL OR d.CD_TAG_VINCULO IS NOT NULL))
            ) THEN
             RAISE EXCEPTION 'Política institucional exige destinatário não nominal em cada etapa.';
@@ -174,6 +185,7 @@ CREATE TRIGGER trg_encaminhamentos_publicados BEFORE INSERT OR UPDATE OR DELETE 
 CREATE TRIGGER trg_gestores_elegiveis_publicados BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_GESTORES_ELEGIVEIS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('direta');
 CREATE TRIGGER trg_versao_documentos_publicados BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_VERSAO_DOCUMENTOS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('direta');
 CREATE TRIGGER trg_formulario_variaveis_publicadas BEFORE INSERT OR UPDATE OR DELETE ON Processos.FORMULARIO_VARIAVEIS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('formulario');
+CREATE TRIGGER trg_formulario_elementos_publicados BEFORE INSERT OR UPDATE OR DELETE ON Processos.FORMULARIO_ELEMENTOS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('formulario');
 CREATE TRIGGER trg_etapa_destinatarios_publicados BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_ETAPA_DESTINATARIOS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('etapa');
 CREATE TRIGGER trg_variavel_versoes_publicadas BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_VARIAVEL_VERSOES FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('variavel');
 CREATE TRIGGER trg_documento_versoes_publicadas BEFORE UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_VERSOES FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
@@ -269,6 +281,30 @@ $$;
 CREATE TRIGGER trg_validar_formulario_variavel BEFORE INSERT OR UPDATE ON Processos.FORMULARIO_VARIAVEIS
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_formulario_variavel();
 
+-- M-04: campos e itens visuais do formulário dividem uma só sequência de NR_ORDEM, sem repetição.
+-- Conferido ao fim da transação, para a aplicação poder reordenar linha a linha.
+CREATE OR REPLACE FUNCTION Processos.validar_ordem_formulario() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE repetida smallint;
+BEGIN
+    SELECT ordem INTO repetida FROM (
+        SELECT NR_ORDEM AS ordem FROM Processos.FORMULARIO_VARIAVEIS WHERE ID_FORMULARIO = NEW.ID_FORMULARIO
+        UNION ALL
+        SELECT NR_ORDEM FROM Processos.FORMULARIO_ELEMENTOS WHERE ID_FORMULARIO = NEW.ID_FORMULARIO
+    ) ordens GROUP BY ordem HAVING count(*) > 1 LIMIT 1;
+    IF repetida IS NOT NULL THEN
+        RAISE EXCEPTION 'Dois itens do formulário estão na mesma posição (%). Campos e itens visuais dividem a mesma ordem.', repetida;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_ordem_formulario_variaveis ON Processos.FORMULARIO_VARIAVEIS;
+CREATE CONSTRAINT TRIGGER trg_ordem_formulario_variaveis AFTER INSERT OR UPDATE OF ID_FORMULARIO, NR_ORDEM ON Processos.FORMULARIO_VARIAVEIS
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION Processos.validar_ordem_formulario();
+DROP TRIGGER IF EXISTS trg_ordem_formulario_elementos ON Processos.FORMULARIO_ELEMENTOS;
+CREATE CONSTRAINT TRIGGER trg_ordem_formulario_elementos AFTER INSERT OR UPDATE OF ID_FORMULARIO, NR_ORDEM ON Processos.FORMULARIO_ELEMENTOS
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION Processos.validar_ordem_formulario();
+
 CREATE OR REPLACE FUNCTION Processos.validar_versao_documento() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSOES v JOIN Processos.PROTOCOLO_DOCUMENTOS d
@@ -284,7 +320,8 @@ FOR EACH ROW EXECUTE FUNCTION Processos.validar_versao_documento();
 
 CREATE OR REPLACE FUNCTION Processos.validar_regra_participacao() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.ID_USUARIO_SISTEMA IS NULL AND NEW.ID_GRUPO IS NULL
+    -- Nos destinatários, o preenchimento depende de TP_REFERENCIA (Processos.validar_referencia_destinatario).
+    IF TG_TABLE_NAME = 'protocolo_gestores_elegiveis' AND NEW.ID_USUARIO_SISTEMA IS NULL AND NEW.ID_GRUPO IS NULL
        AND NEW.CD_TAG_GRUPO IS NULL AND NEW.CD_TAG_USUARIO IS NULL AND NEW.CD_TAG_VINCULO IS NULL THEN
         RAISE EXCEPTION 'Regra de participação precisa indicar usuário, grupo ou tag.';
     END IF;
@@ -307,6 +344,50 @@ CREATE TRIGGER trg_destinatario_tags BEFORE INSERT OR UPDATE ON Processos.PROTOC
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_regra_participacao();
 CREATE TRIGGER trg_gestor_elegivel_tags BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_GESTORES_ELEGIVEIS
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_regra_participacao();
+
+-- M-05: combinações válidas de TP_REFERENCIA nas regras de destinatário.
+CREATE OR REPLACE FUNCTION Processos.validar_referencia_destinatario() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    versao uuid;
+BEGIN
+    IF NEW.TP_REFERENCIA <> 'E' AND NEW.ID_ETAPA_REFERENCIA IS NOT NULL THEN
+        RAISE EXCEPTION 'Etapa de referência só se usa na regra "quem executou a etapa".';
+    END IF;
+    IF NEW.TP_REFERENCIA = 'F' THEN
+        IF NEW.ID_USUARIO_SISTEMA IS NULL AND NEW.ID_GRUPO IS NULL
+           AND NEW.CD_TAG_GRUPO IS NULL AND NEW.CD_TAG_USUARIO IS NULL AND NEW.CD_TAG_VINCULO IS NULL THEN
+            RAISE EXCEPTION 'Regra de destinatário precisa indicar pessoa, grupo ou tag.';
+        END IF;
+    ELSIF NEW.TP_REFERENCIA = 'O' THEN
+        IF NEW.ID_USUARIO_SISTEMA IS NOT NULL OR NEW.ID_GRUPO IS NOT NULL OR NEW.CD_TAG_GRUPO IS NOT NULL THEN
+            RAISE EXCEPTION 'Regra "grupo de origem" aceita só tag de pessoa ou de vínculo (ex.: gestor), sem pessoa, grupo ou tag de grupo.';
+        END IF;
+    ELSIF NEW.TP_REFERENCIA = 'I' THEN
+        IF NEW.ID_USUARIO_SISTEMA IS NOT NULL OR NEW.ID_GRUPO IS NOT NULL OR NEW.CD_TAG_GRUPO IS NOT NULL
+           OR NEW.CD_TAG_USUARIO IS NOT NULL OR NEW.CD_TAG_VINCULO IS NOT NULL THEN
+            RAISE EXCEPTION 'Regra "quem iniciou o processo" não aceita pessoa, grupo nem tag.';
+        END IF;
+    ELSIF NEW.TP_REFERENCIA = 'E' THEN
+        IF NEW.ID_ETAPA_REFERENCIA IS NULL THEN
+            RAISE EXCEPTION 'Regra "quem executou a etapa" precisa indicar a etapa.';
+        END IF;
+        IF NEW.ID_USUARIO_SISTEMA IS NOT NULL OR NEW.ID_GRUPO IS NOT NULL OR NEW.CD_TAG_GRUPO IS NOT NULL
+           OR NEW.CD_TAG_USUARIO IS NOT NULL OR NEW.CD_TAG_VINCULO IS NOT NULL THEN
+            RAISE EXCEPTION 'Regra "quem executou a etapa" não aceita pessoa, grupo nem tag.';
+        END IF;
+        SELECT ID_PROTOCOLO_VERSAO INTO versao FROM Processos.PROTOCOLOS_ETAPAS WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA;
+        IF NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS
+                        WHERE ID_PROTOCOLO_ETAPA = NEW.ID_ETAPA_REFERENCIA
+                          AND ID_PROTOCOLO_VERSAO = versao AND TP_BLOCO = 'E') THEN
+            RAISE EXCEPTION 'A etapa de referência precisa ser uma etapa de execução da mesma versão do Protocolo.';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_destinatario_referencia ON Processos.PROTOCOLO_ETAPA_DESTINATARIOS;
+CREATE TRIGGER trg_destinatario_referencia BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_ETAPA_DESTINATARIOS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_referencia_destinatario();
 
 -- A etapa executada e o documento gerado precisam pertencer à versão do Processo.
 CREATE OR REPLACE FUNCTION Processos.validar_processo_protocolo() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -607,6 +688,58 @@ END;
 $$;
 CREATE TRIGGER trg_definir_limite_etapa BEFORE INSERT ON Processos.PROCESSO_ETAPAS
 FOR EACH ROW EXECUTE FUNCTION Processos.definir_limite_etapa();
+
+-- M-05: prazo do substituto = DT_LIMITE + o mesmo prazo da etapa. Sempre calculado pelo banco
+-- (valor informado é ignorado); nulo sem prazo ou sem regra de substituto na etapa.
+CREATE OR REPLACE FUNCTION Processos.definir_limite_substituto() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.DT_LIMITE_SUBSTITUTO := NULL;
+    IF NEW.DT_LIMITE IS NOT NULL AND EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS
+                                              WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA AND TP_PAPEL = 'S') THEN
+        SELECT Processos.calcular_limite(NEW.DT_LIMITE, NR_PRAZO, TP_UNIDADE_PRAZO) INTO NEW.DT_LIMITE_SUBSTITUTO
+          FROM Processos.PROTOCOLOS_ETAPAS WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_definir_limite_substituto ON Processos.PROCESSO_ETAPAS;
+CREATE TRIGGER trg_definir_limite_substituto BEFORE INSERT OR UPDATE OF DT_LIMITE, DT_LIMITE_SUBSTITUTO ON Processos.PROCESSO_ETAPAS
+FOR EACH ROW EXECUTE FUNCTION Processos.definir_limite_substituto();
+
+-- M-05: ações do gestor do processo. Só o gestor do processo, em etapa aberta, com destino ativo.
+-- DT_INCLUSAO gerado pelo banco; o histórico não se altera nem se apaga.
+CREATE OR REPLACE FUNCTION Processos.registrar_acao_gestor() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    gestor uuid;
+    finalizada timestamptz;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Ações do gestor são histórico: não podem ser alteradas nem apagadas.';
+    END IF;
+    SELECT p.ID_USUARIO_GESTOR, e.DT_FINALIZACAO INTO gestor, finalizada
+      FROM Processos.PROCESSO_ETAPAS e JOIN Processos.PROCESSOS p ON p.ID_PROCESSO = e.ID_PROCESSO
+     WHERE e.ID_PROCESSO_ETAPA = NEW.ID_PROCESSO_ETAPA;
+    IF gestor IS DISTINCT FROM NEW.ID_USUARIO_GESTOR THEN
+        RAISE EXCEPTION 'Só o gestor do processo pode devolver, transferir ou assumir a etapa.';
+    END IF;
+    IF finalizada IS NOT NULL THEN
+        RAISE EXCEPTION 'A etapa já foi concluída.';
+    END IF;
+    IF NEW.ID_USUARIO_DESTINO IS NOT NULL AND NOT EXISTS
+       (SELECT 1 FROM Cadastro.USUARIOS_SISTEMA WHERE ID_USUARIO_SISTEMA = NEW.ID_USUARIO_DESTINO AND DT_EXCLUSAO IS NULL) THEN
+        RAISE EXCEPTION 'A pessoa de destino não está ativa.';
+    END IF;
+    IF NEW.ID_GRUPO IS NOT NULL AND NOT EXISTS
+       (SELECT 1 FROM Cadastro.GRUPOS WHERE ID_GRUPO = NEW.ID_GRUPO AND SN_ATIVO) THEN
+        RAISE EXCEPTION 'O grupo de destino não está ativo.';
+    END IF;
+    NEW.DT_INCLUSAO := CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_registrar_acao_gestor ON Processos.PROCESSO_ETAPA_ACOES_GESTOR;
+CREATE TRIGGER trg_registrar_acao_gestor BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROCESSO_ETAPA_ACOES_GESTOR
+FOR EACH ROW EXECUTE FUNCTION Processos.registrar_acao_gestor();
 
 -- Opção única (O) usa PROCESSO_VARIAVEL_VALORES.CD_OPCAO; múltipla escolha (C) usa PROCESSO_VARIAVEL_OPCOES.
 CREATE OR REPLACE FUNCTION Processos.validar_valor_opcao() RETURNS trigger LANGUAGE plpgsql AS $$

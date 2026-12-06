@@ -4,6 +4,13 @@
 
 Este documento reúne as definições e questões relacionadas ao frontend. Nenhuma tecnologia ou comportamento indicado como recomendação deve ser tratado como aprovado sem decisão expressa do gestor.
 
+## Responsabilidades de desenvolvimento
+
+- O agente de frontend responde pela implementação e pelas decisões técnicas do frontend, dentro do escopo autorizado por Carlos.
+- O agente de backend responde pela implementação e pelas decisões técnicas do backend, em conjunto com Carlos, que mantém a palavra final. O agente de frontend não decide contratos, regras de negócio, persistência, autenticação ou autorização do backend por conta própria.
+- Para integrar a interface, o agente de frontend pode ler os contratos e o código do backend. Se precisar de mudança no backend, apresenta a necessidade e o contrato esperado a Carlos e ao agente de backend antes de depender dessa alteração.
+- O agente de backend pode consultar o frontend para entender a integração, mas as mudanças de interface cabem ao agente de frontend. A divisão de trabalho não altera a responsabilidade do Claude pela modelagem e pelos scripts em `ArgousForms/banco/`.
+
 ## Definições aprovadas
 
 - O frontend será desenvolvido em React.

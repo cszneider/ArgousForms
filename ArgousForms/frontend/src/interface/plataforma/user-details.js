@@ -21,6 +21,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import {
   readProfile,
   validateProfile,
@@ -66,8 +67,8 @@ export default function UserDetails() {
   const { t } = useI18n();
 
   const active = user.id === 'platform-admin' || isEnabled(user.id);
-  const back = () => {
-    if (!editing || window.confirm(t('Descartar alterações não salvas?')))
+  const back = async () => {
+    if (!editing || await confirmar({ titulo: t('Descartar alterações?'), mensagem: t('Descartar alterações não salvas?'), textoConfirmar: t('Descartar alterações'), perigo: true }))
       onBack();
   };
   return (

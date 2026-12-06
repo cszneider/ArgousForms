@@ -236,7 +236,7 @@ public final class NotificacoesService {
 					etapa.setDtDisponibilizacao( agora );
 					new ProcessoEtapaNegocio( conexao, etapa ).altera();
 					historico.setDtFim( agora );
-					historico.setTpFim( "5" );
+					historico.setTpFim( "T" );
 					historico.setDsObservacoes( "Responsabilidade encerrada por decisão do gestor após perda de vínculo." );
 					new ProcessoEtapaResponsavelNegocio( conexao, historico ).altera();
 				}

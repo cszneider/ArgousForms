@@ -11,6 +11,7 @@ import {
   FormControlLabel,
 } from '@mui/material';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import { createId } from '../../utils/uid.js';
 import { RichEditor } from './rich-editor.js';
 import { importModel } from './import-model.js';
@@ -60,11 +61,12 @@ export function ModelDesigner() {
       .length > 1;
   const update = (patch) =>
     onChange({ ...template, layout: { ...layout, ...patch } });
-  const changeSource = () =>
-    !layout ||
-    window.confirm(
-      t('Substituir o conteúdo visual? Os campos e o fluxo serão mantidos.'),
-    );
+  const changeSource = async () => !layout || await confirmar({
+    titulo: t('Substituir conteúdo visual?'),
+    mensagem: t('Substituir o conteúdo visual? Os campos e o fluxo serão mantidos.'),
+    textoConfirmar: t('Substituir'),
+    perigo: true,
+  });
   const patchPlacement = (patch) =>
     update({
       placements: layout.placements.map((p) =>
@@ -72,7 +74,7 @@ export function ModelDesigner() {
       ),
     });
   async function importFile(file) {
-    if (!file || !changeSource()) return;
+    if (!file || !await changeSource()) return;
     dispatch({ field: 'busy', value: true });
     updateDesigner('error', '');
     try {
@@ -104,8 +106,8 @@ export function ModelDesigner() {
         <Button
           disabled={busy}
           variant="outlined"
-          onClick={() => {
-            if (changeSource())
+          onClick={async () => {
+            if (await changeSource())
               onChange({
                 ...template,
                 layout: {

@@ -12,6 +12,7 @@ import {
 } from '../../programas/plataforma/access.js';
 import { executar, sair, sessaoAtual } from '../../programas/login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import {
   useEffect,
   createContext,
@@ -170,6 +171,8 @@ export default function Workspace() {
       editor: null,
       mobile: false,
       sidebarCollapsed: false,
+      editorProtocoloNovoAberto: false,
+      protocoloEditorAtual: null,
       toast: null,
       newOpen: false,
       newTemplate: '',
@@ -234,6 +237,7 @@ export default function Workspace() {
     editor,
     mobile,
     sidebarCollapsed,
+    editorProtocoloNovoAberto,
     toast,
     newOpen,
     newTemplate,
@@ -274,6 +278,7 @@ export default function Workspace() {
     (value) => dispatch({ field: 'dirty', value }),
     [],
   );
+  const aoEditorProtocoloNovoAlterado = useCallback((aberto) => dispatch({ field: 'editorProtocoloNovoAberto', value: aberto }), []);
 
   const { t: tr, locale, system } = useI18n();
 
@@ -466,14 +471,12 @@ export default function Workspace() {
     }
   };
 
-  const mayLeave = useCallback(
-    () =>
-      !dirty ||
-      window.confirm(
-        tr('Você tem alterações não salvas. Deseja sair e descartá-las?'),
-      ),
-    [dirty, tr],
-  );
+  const mayLeave = useCallback(async () => !dirty || await confirmar({
+    titulo: tr('Descartar alterações?'),
+    mensagem: tr('Você tem alterações não salvas. Deseja sair e descartá-las?'),
+    textoConfirmar: tr('Descartar alterações'),
+    perigo: true,
+  }), [dirty, tr]);
 
   useEffect(() => {
     async function carregar() {
@@ -644,8 +647,8 @@ export default function Workspace() {
     }
     return () => controller.abort();
   }, [state, pageState.usuario]);
-  const closeTemplate = useCallback(() => {
-    if (mayLeave()) dispatch({ field: 'editor', value: null });
+  const closeTemplate = useCallback(async () => {
+    if (await mayLeave()) dispatch({ field: 'editor', value: null });
   }, [mayLeave]);
   const saveTemplate = useCallback(
     (t, startDocument = false) => {
@@ -699,15 +702,15 @@ export default function Workspace() {
     [state, actorId, commit, tr, pageState.usuario],
   );
   const switchPerson = useCallback(
-    (id) => {
-      if (!mayLeave() || !state.people.some((p) => p.id === id)) return;
+    async (id) => {
+      if (!state.people.some((p) => p.id === id) || !await mayLeave()) return;
       dispatch({ field: 'actorId', value: id });
       sessionStorage.setItem('argousdocs:actor', id);
     },
     [state, mayLeave],
   );
-  const closeDocument = useCallback(() => {
-    if (mayLeave()) dispatch({ field: 'documentId', value: null });
+  const closeDocument = useCallback(async () => {
+    if (await mayLeave()) dispatch({ field: 'documentId', value: null });
   }, [mayLeave]);
   const performDocumentAction = useCallback(
     (action, values, reason) => {
@@ -841,9 +844,9 @@ export default function Workspace() {
     ? managementSection
     : managementAreas[0]?.[0];
   const doc = state.documents.find((d) => d.id === documentId);
-  const navigate = (v) => {
+  const navigate = async (v) => {
     if (!canView(v)) return;
-    if (!mayLeave()) return;
+    if (!await mayLeave()) return;
     dispatch({ field: 'view', value: v });
     if (v === 'security') window.history.pushState({}, '', '/ArgousForms/conta/seguranca');
     else if (window.location.pathname.replace(/\/$/, '').endsWith('/conta/seguranca')) window.history.pushState({}, '', '/ArgousForms/app');
@@ -857,7 +860,7 @@ export default function Workspace() {
     navigate('security');
   };
   const encerrarSessao = async () => {
-    if (!mayLeave()) return;
+    if (!await mayLeave()) return;
     dispatch({ field: 'menuPessoalAnchor', value: null });
     try {
       if (isLocalSession()) await sair();
@@ -969,18 +972,17 @@ export default function Workspace() {
               <small title={usuario?.perfis?.join(', ')}>{usuario ? profileSummary(usuario.perfis) : tr(roleLabel(person))}</small>
             </div>
           </Button>}
-          {canManageOwnData && <MuiMenu anchorEl={menuPessoalAnchor} open={Boolean(menuPessoalAnchor)} onClose={() => dispatch({ field: 'menuPessoalAnchor', value: null })} MenuListProps={{ 'aria-label': tr('Menu da conta') }}>
+          {canManageOwnData && <MuiMenu anchorEl={menuPessoalAnchor} open={Boolean(menuPessoalAnchor)} onClose={() => dispatch({ field: 'menuPessoalAnchor', value: null })} slotProps={{ list: { 'aria-label': tr('Menu da conta') } }}>
             <div className="menu-conta-cabecalho">
               <Avatar src={usuario ? `/ArgousForms/foto-pessoa?v=${fotoVersaoMenu}` : undefined}>{initials(usuario?.nome || person.name)}</Avatar>
-              <div><strong>{usuario?.nome || person.name}</strong><small>{usuario?.email}</small></div>
+              <div><strong>{usuario?.nome || person.name}</strong><small>{usuario?.email}</small><button type="button" className="menu-conta-perfil" onClick={() => { dispatch({ field: 'menuPessoalAnchor', value: null }); navigate('settings'); }}>{tr('Ver meu perfil')}</button></div>
             </div>
-            <MenuItem onClick={() => { dispatch({ field: 'menuPessoalAnchor', value: null }); navigate('settings'); }}>{tr('Ver meu perfil')}</MenuItem>
             <Divider />
             <MenuItem onClick={() => { dispatch({ field: 'menuPessoalAnchor', value: null }); navigate('settings'); }}><UserRound className="menu-conta-icone" size={18} aria-hidden="true" />{tr('Dados cadastrais')}</MenuItem>
             {usuario && <MenuItem onClick={() => abrirSeguranca('senha')}><KeyRound className="menu-conta-icone" size={18} aria-hidden="true" />{tr('Trocar senha')}</MenuItem>}
             {usuario && <MenuItem onClick={() => abrirSeguranca('conexoes')}><MonitorSmartphone className="menu-conta-icone" size={18} aria-hidden="true" />{tr('Conexões ativas')}</MenuItem>}
             <Divider />
-            <MenuItem onClick={encerrarSessao}><LogOut className="menu-conta-icone" size={18} aria-hidden="true" />{tr('Sair')}</MenuItem>
+            <MenuItem onClick={encerrarSessao} sx={{ color: '#b3261e' }}><LogOut className="menu-conta-icone" size={18} aria-hidden="true" />{tr('Sair')}</MenuItem>
           </MuiMenu>}
           {!canManageOwnData && <IconButton
             aria-label={tr('Sair')}
@@ -1123,7 +1125,7 @@ export default function Workspace() {
   );
   return (
     <WorkspaceContext.Provider value={contextValues}>
-      <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${view === 'protocols-new' && editorProtocoloNovoAberto ? ' editor-protocolo-novo-aberto' : ''}`}>
         <aside className="desktop-sidebar">{sidebar}</aside>
         <Drawer
           open={mobile}
@@ -1210,22 +1212,7 @@ export default function Workspace() {
               />
             ) : (
               <>
-                {view === 'settings' && canManageOwnData && (
-                  <div className="seguranca-conta">
-                    <header className="seguranca-conta-cabecalho">
-                      <div className="seguranca-conta-capa" />
-                      <div className="seguranca-conta-identidade">
-                        <Avatar className="seguranca-conta-avatar">{initials(usuario?.nome || person.name)}</Avatar>
-                        <div><h1>{usuario?.nome || person.name}</h1><p>{usuario?.email || ''}</p></div>
-                      </div>
-                      <nav className="seguranca-conta-abas" aria-label={tr('Seções da conta')}>
-                        <button type="button" aria-current="page">{tr('Perfil')}</button>
-                        <button type="button" onClick={() => navigate('security')}>{tr('Segurança')}</button>
-                      </nav>
-                    </header>
-                    <div className="seguranca-conta-perfil"><UserSettings /></div>
-                  </div>
-                )}
+                {view === 'settings' && canManageOwnData && <UserSettings aoSeguranca={() => navigate('security')} />}
                 {view === 'security' && canManageOwnData && usuario && <SegurancaConta usuario={usuario} foco={segurancaFoco} aoPerfil={() => navigate('settings')} />}
                 {view === 'integrations' && canView('integrations') && <Integracao desenvolvedor={hasRole('DESENVOLVEDOR')} />}
                 {view === 'home' && (
@@ -1236,8 +1223,7 @@ export default function Workspace() {
                           {tr('SEU ESPAÇO DE TRABALHO')}
                         </span>
                         <h1>
-                          {tr('Olá,')}
-                          {(usuario?.nome || person.name).trim().split(/\s+/)[0]}{' '}
+                          {tr('Olá,')}{' '}{(usuario?.nome || person.name).trim().split(/\s+/)[0]}
                           <span className="greeting-dot">.</span>
                         </h1>
                         <p>
@@ -1299,8 +1285,14 @@ export default function Workspace() {
                   aoNotificacoesAlteradas={() => carregarNotificacoes()} aoAbrirProcesso={(idProcesso) => {
                   dispatch({ field: 'processoNotificacao', value: idProcesso }); navigate('processes');
                 }} aoAbrirTarefas={() => navigate('tasks')} />}
-                {view === 'protocols' && protocolCreator && <Protocolos key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []} />}
-                {view === 'protocols-new' && protocolCreator && <ProtocolosNovo key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []} />}
+                {view === 'protocols' && protocolCreator && <Protocolos key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id}
+                  usuarioPapeis={usuario?.papeis || []} protocoloInicial={pageState.protocoloEditorAtual?.idProtocolo}
+                  formularioInicial={pageState.protocoloEditorAtual?.idFormulario} />}
+                {view === 'protocols-new' && protocolCreator && <ProtocolosNovo key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []}
+                  aoEditorAlterado={aoEditorProtocoloNovoAlterado} aoAbrirFormulario={(idProtocolo, idFormulario) => {
+                    dispatch({ field: 'protocoloEditorAtual', value: { idProtocolo, idFormulario } });
+                    navigate('protocols');
+                  }} />}
                 {view === 'templates' && designer && (
                   <>
                     <div className="page-heading">
@@ -1643,12 +1635,9 @@ export default function Workspace() {
                 )}
               </>
             )}
-            <div className="workspace-footer no-print">
+            {!['protocols-new', 'settings', 'security'].includes(view) && <div className="workspace-footer no-print">
               <span>ArgousDocs</span>
-              <span>
-                {tr('Ambiente local de demonstração · Salvo neste navegador')}
-              </span>
-            </div>
+            </div>}
           </main>
         </div>
         <Dialog

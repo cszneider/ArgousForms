@@ -1,15 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Stack, TextField, Typography, Checkbox } from '@mui/material';
-import { Camera, LockKeyhole, Pencil, Trash2 } from 'lucide-react';
+import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography, Checkbox } from '@mui/material';
+import { LockKeyhole, Pencil, Trash2 } from 'lucide-react';
 import { executar } from '../login/autenticacao.js';
 import { identificacaoCorresponde } from '../pessoas/regex-identificacao.js';
+import CabecalhoConta from '../../interface/argous/cabecalho-conta.js';
+import { LanguageSelect } from '../../components/i18n/i18n.js';
 
 const fotoUrl = '/ArgousForms/foto-pessoa';
-const iniciais = (nome) => (nome || '').trim().split(/\s+/).slice(0, 2).map((parte) => parte[0]).join('').toUpperCase();
-
-export default function MeuPerfil({ usuario }) {
+export default function MeuPerfil({ usuario, aoSeguranca }) {
   const [dados, setDados] = useState(null);
   const [catalogo, setCatalogo] = useState(null);
   const [organizacao, setOrganizacao] = useState({ grupos: [] });
@@ -18,8 +18,6 @@ export default function MeuPerfil({ usuario }) {
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const [salvando, setSalvando] = useState(false);
-  const [fotoVersao, setFotoVersao] = useState(0);
-  const [fotoFalhou, setFotoFalhou] = useState(false);
   const [emailPendente, setEmailPendente] = useState('');
   const [codigoEmail, setCodigoEmail] = useState('');
   const [celularPendente, setCelularPendente] = useState('');
@@ -34,16 +32,18 @@ export default function MeuPerfil({ usuario }) {
       setDados(perfil);
       setCatalogo(opcoes);
       setOrganizacao(contexto);
-      setFotoFalhou(false);
     } catch (falha) { setErro(falha.message); }
   }, []);
 
   useEffect(() => { queueMicrotask(carregar); }, [carregar]);
 
-  function abrir(secao) {
+  function abrir(secao, adicionarDocumento = false) {
     setErro('');
     setEdicao(secao);
-    setRascunho({ ...dados, nacionalidades: [...(dados.nacionalidades || [])], identificacoes: (dados.identificacoes || []).map((item) => ({ ...item })) });
+    setRascunho({ ...dados, nacionalidades: [...(dados.nacionalidades || [])], identificacoes: [
+      ...(dados.identificacoes || []).map((item) => ({ ...item })),
+      ...(adicionarDocumento ? [{ idPais: '', idTipo: '', numero: '' }] : []),
+    ] });
   }
 
   function alterar(chave, valor) { setRascunho((anterior) => ({ ...anterior, [chave]: valor })); }
@@ -79,8 +79,6 @@ export default function MeuPerfil({ usuario }) {
       const resposta = await fetch(fotoUrl, { method: 'POST', body: corpo, credentials: 'same-origin' });
       const resultado = await resposta.json();
       if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || 'Não foi possível enviar a foto.');
-      setFotoVersao(Date.now());
-      setFotoFalhou(false);
       window.dispatchEvent(new Event('foto-perfil-alterada'));
       setAviso('Foto atualizada.');
       await carregar();
@@ -95,10 +93,8 @@ export default function MeuPerfil({ usuario }) {
       const resposta = await fetch(fotoUrl, { method: 'DELETE', credentials: 'same-origin' });
       const resultado = await resposta.json();
       if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || 'Não foi possível remover a foto.');
-      setFotoFalhou(true);
       window.dispatchEvent(new Event('foto-perfil-alterada'));
       await carregar();
-      setFotoFalhou(true);
       setAviso('Foto removida.');
     } catch (falha) { setErro(falha.message); }
     finally { setSalvando(false); }
@@ -151,27 +147,28 @@ export default function MeuPerfil({ usuario }) {
   }
 
   if (!dados || !catalogo) return <Box sx={{ p: 3 }}>{erro ? <Alert severity="error">{erro}</Alert> : <Typography>Carregando perfil…</Typography>}</Box>;
-  const nome = dados.nomeSocial || dados.nome;
-  return <Box sx={{ display: 'grid', gap: 2, maxWidth: 1120 }}>
+  const linha = (rotulo, valor) => <div className="perfil-dado"><span>{rotulo}</span><strong>{valor || 'Não informado'}</strong></div>;
+  const nacionalidades = dados.nacionalidades.map((id) => catalogo.paises.find((pais) => pais.idPais === id)?.nome).filter(Boolean).join(', ');
+  const nomesPerfis = (dados.perfis || []).map((id) => catalogo.perfis.find((perfil) => perfil.idPerfil === id)?.nome).filter(Boolean).join(', ');
+  return <Box className="seguranca-conta perfil-conta">
     {erro && <Alert severity="error" onClose={() => setErro('')}>{erro}</Alert>}
     {aviso && <Alert severity="success" onClose={() => setAviso('')}>{aviso}</Alert>}
-    <Stack direction={{ xs: 'column', sm: 'row' }} gap={3} alignItems={{ xs: 'flex-start', sm: 'center' }}>
-      <Box sx={{ position: 'relative' }}><Avatar src={fotoFalhou ? undefined : `${fotoUrl}?v=${fotoVersao}`} onError={() => setFotoFalhou(true)} sx={{ width: 112, height: 112, fontSize: 38 }}>{iniciais(nome)}</Avatar>
-        <IconButton aria-label="Trocar foto" title="Trocar foto" onClick={() => arquivoRef.current?.click()} sx={{ position: 'absolute', right: -5, bottom: -5, bgcolor: 'background.paper', boxShadow: 2 }}><Camera size={20} /></IconButton>
-        <input ref={arquivoRef} type="file" accept="image/jpeg,image/png" hidden onChange={(evento) => enviarFoto(evento.target.files?.[0])} /></Box>
-      <Box sx={{ flex: 1 }}><Typography variant="overline">MEU PERFIL</Typography><Typography variant="h4" component="h1">{nome}</Typography><Typography color="text.secondary">{dados.email}</Typography></Box>
-      {dados.idFoto && <Button color="error" startIcon={<Trash2 size={17} />} disabled={salvando} onClick={removerFoto}>Remover foto</Button>}
-    </Stack>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-      <Card variant="outlined"><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="h6">Sobre você</Typography><Button startIcon={<Pencil size={16} />} onClick={() => abrir('sobre')}>Editar</Button></Stack>
-        <Typography>Nome completo: {dados.nome}</Typography><Typography>Nome social: {dados.nomeSocial || 'Não informado'}</Typography>
-        <Typography>Nascimento: {dados.nascimento ? new Date(`${dados.nascimento.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR') : 'Não informado'}</Typography>
-        <Typography>Sexo: {({ F: 'Feminino', M: 'Masculino', O: 'Outro', P: 'Prefiro não informar' })[dados.sexo] || 'Não informado'}</Typography>
-        <Typography>Nacionalidades: {dados.nacionalidades.map((id) => catalogo.paises.find((pais) => pais.idPais === id)?.nome).filter(Boolean).join(', ') || 'Não informadas'}</Typography></CardContent></Card>
-      <Card variant="outlined"><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="h6">Documentos de identificação</Typography><Button startIcon={<Pencil size={16} />} onClick={() => abrir('documentos')}>Editar</Button></Stack>
-        {dados.identificacoes.length ? dados.identificacoes.map((item) => <Typography key={`${item.idPais}-${item.idTipo}`}>{catalogo.tipos.find((tipo) => tipo.idTipo === item.idTipo)?.nome || 'Documento'}: {item.numero}</Typography>) : <Typography color="text.secondary">Nenhum documento cadastrado.</Typography>}</CardContent></Card>
+    <CabecalhoConta usuario={usuario} dados={dados} organizacao={organizacao} aba="perfil" aoPerfil={() => {}} aoSeguranca={aoSeguranca} aoFoto={() => arquivoRef.current?.click()} />
+    <input ref={arquivoRef} type="file" accept="image/jpeg,image/png" hidden onChange={(evento) => enviarFoto(evento.target.files?.[0])} />
+    {dados.idFoto && <Button color="error" startIcon={<Trash2 size={17} />} disabled={salvando} onClick={removerFoto} sx={{ alignSelf: 'end' }}>Remover foto</Button>}
+    <Box className="perfil-colunas">
+      <Box className="perfil-coluna">
+      <Card variant="outlined"><CardContent><Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography variant="h6">Sobre você</Typography><Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => abrir('sobre')}>Editar</Button></Stack>
+        {linha('Nome completo', dados.nome)}{linha('Nome social', dados.nomeSocial)}
+        {linha('Nascimento', dados.nascimento ? new Date(`${dados.nascimento.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR') : null)}
+        {linha('Sexo', ({ F: 'Feminino', M: 'Masculino', O: 'Outro', P: 'Prefiro não informar' })[dados.sexo])}
+        {linha('Nacionalidades', nacionalidades)}</CardContent></Card>
+      <Card variant="outlined"><CardContent><Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography variant="h6">Documentos de identificação</Typography><Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => abrir('documentos')}>Editar</Button></Stack>
+        {dados.identificacoes.length ? dados.identificacoes.map((item) => <div className="perfil-documento" key={`${item.idPais}-${item.idTipo}`}><span className="perfil-selo">{catalogo.paises.find((pais) => pais.idPais === item.idPais)?.sigla || catalogo.paises.find((pais) => pais.idPais === item.idPais)?.nome?.slice(0, 2).toUpperCase() || 'ID'}</span><span><strong>{catalogo.tipos.find((tipo) => tipo.idTipo === item.idTipo)?.nome || 'Documento'}</strong><small>{item.numero}</small></span><Button size="small" variant="outlined" onClick={() => abrir('documentos')}>Editar</Button></div>) : <Typography color="text.secondary">Nenhum documento cadastrado.</Typography>}
+        <Button className="perfil-adicionar-documento" onClick={() => abrir('documentos', true)}>+ Adicionar identificação de outro país</Button></CardContent></Card>
+      </Box><Box className="perfil-coluna">
       <Card variant="outlined"><CardContent><Typography variant="h6">Contato</Typography>
-        <Stack direction="row" gap={1} alignItems="center"><Typography>E-mail: {dados.email}</Typography>{dados.emailInstitucional && <Chip size="small" icon={<LockKeyhole size={14} />} label="Institucional" />}</Stack>
+        <Stack direction="row" gap={1} sx={{ alignItems: 'center' }}><Typography>E-mail: {dados.email}</Typography>{dados.emailInstitucional && <Chip size="small" icon={<LockKeyhole size={14} />} label="Institucional" />}</Stack>
         {!dados.emailInstitucional && <><TextField fullWidth size="small" type="email" label="Novo e-mail" value={emailPendente} onChange={(evento) => setEmailPendente(evento.target.value)} sx={{ mt: 2 }} /><Button disabled={!emailPendente || salvando} onClick={solicitarEmail}>Enviar código</Button>{emailPendente && <Stack direction="row" gap={1} sx={{ mt: 1 }}><TextField size="small" label="Código recebido" value={codigoEmail} onChange={(evento) => setCodigoEmail(evento.target.value)} /><Button disabled={!codigoEmail || salvando} onClick={confirmarEmail}>Confirmar</Button></Stack>}</>}
         {dados.emailInstitucional && <Typography variant="body2" color="text.secondary">Gerenciado pela empresa. Para trocar, fale com o administrador.</Typography>}
         <Typography sx={{ mt: 2 }}>Celular: {dados.celular || 'Não informado'}</Typography>{dados.celularInstitucional && <Typography variant="body2" color="text.secondary">Celular gerenciado pela empresa. Para trocar, fale com o administrador.</Typography>}
@@ -179,11 +176,15 @@ export default function MeuPerfil({ usuario }) {
       </CardContent></Card>
       <Card variant="outlined"><CardContent><Typography variant="h6">Na empresa</Typography>
         <Typography color="text.secondary" variant="body2">Mantido pelo administrador</Typography>
-        <Typography sx={{ mt: 1 }}>Lotação: {organizacao.grupos.filter((grupo) => grupo.lotacao).map((grupo) => grupo.nome).join(', ') || 'Não informada'}</Typography>
-        <Typography>Gestor(es): {organizacao.grupos.filter((grupo) => grupo.lotacao).flatMap((grupo) => grupo.gestores || []).join(', ') || 'Não informado'}</Typography>
-        <Typography>Vínculos: {organizacao.grupos.map((grupo) => grupo.nome).join(', ') || 'Nenhum'}</Typography>
-        <Typography>Perfis: {usuario?.perfis?.join(', ') || 'Não informados'}</Typography></CardContent></Card>
+        {linha('Lotação', organizacao.grupos.filter((grupo) => grupo.lotacao).map((grupo) => grupo.nome).join(', '))}
+        {linha('Gestor(es)', organizacao.grupos.filter((grupo) => grupo.lotacao).flatMap((grupo) => grupo.gestores || []).join(', '))}
+        {linha('Vínculos', organizacao.grupos.map((grupo) => grupo.nome).join(', '))}
+        {linha('Perfis de acesso', nomesPerfis)}</CardContent></Card>
+      <Card variant="outlined"><CardContent><Typography variant="h6">Preferências</Typography>
+        <div className="perfil-preferencia"><span>Idioma</span><LanguageSelect /></div></CardContent></Card>
+      </Box>
     </Box>
+    <Typography className="perfil-rodape">Quando você altera seus dados, a empresa é avisada automaticamente.</Typography>
     <Dialog open={edicao === 'sobre'} onClose={() => setEdicao(null)} fullWidth maxWidth="sm"><DialogTitle>Sobre você</DialogTitle><DialogContent sx={{ display: 'grid', gap: 2, pt: '16px !important' }}>
       <TextField label="Nome completo" required value={rascunho?.nome || ''} onChange={(evento) => alterar('nome', evento.target.value)} />
       <TextField label="Nome social" value={rascunho?.nomeSocial || ''} onChange={(evento) => alterar('nomeSocial', evento.target.value)} />

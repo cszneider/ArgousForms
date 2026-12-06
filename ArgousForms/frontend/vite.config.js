@@ -57,7 +57,7 @@ export default defineConfig(({ mode }) => {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
     optimizeDeps: {
-      entries: ['index.html'],
+      entries: ['index.html', 'src/**/*.js'],
       include: ['@xyflow/react'],
       rolldownOptions: { plugins: [jsxInJs] },
     },

@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Avatar, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
+import { Alert, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { Laptop, Smartphone } from 'lucide-react';
 import ForcaSenha from '../../components/acesso/forca-senha.js';
 import { avaliarSenha } from '../../programas/login/politica-senha.js';
 import { executar } from '../../programas/login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
+import CabecalhoConta from './cabecalho-conta.js';
 import './seguranca-conta.css';
 
 export function nomeDispositivo(agente = '') {
@@ -42,6 +43,7 @@ export default function SegurancaConta({ usuario, foco, aoPerfil }) {
   const [senhaAtual, setSenhaAtual] = useState('');
   const [senhaNova, setSenhaNova] = useState('');
   const [confirmacao, setConfirmacao] = useState('');
+  const senhasDiferentes = confirmacao !== '' && confirmacao !== senhaNova;
   const [erroSenha, setErroSenha] = useState('');
   const [sucessoSenha, setSucessoSenha] = useState('');
   const [salvandoSenha, setSalvandoSenha] = useState(false);
@@ -102,38 +104,28 @@ export default function SegurancaConta({ usuario, foco, aoPerfil }) {
     finally { setExecutando(false); }
   }
 
-  const iniciais = (usuario?.nome || '').trim().split(/\s+/).slice(0, 2).map((parte) => parte[0] || '').join('').toUpperCase();
   const outras = conexoes.filter((conexao) => !conexao.atual);
 
   return <div className="seguranca-conta">
-    <header className="seguranca-conta-cabecalho">
-      <div className="seguranca-conta-capa" />
-      <div className="seguranca-conta-identidade">
-        <Avatar className="seguranca-conta-avatar">{iniciais}</Avatar>
-        <div><h1>{usuario?.nome}</h1><p>{[usuario?.lotacao, usuario?.email].filter(Boolean).join(' · ')}</p></div>
-      </div>
-      <nav className="seguranca-conta-abas" aria-label={t('Seções da conta')}>
-        <button type="button" onClick={aoPerfil}>{t('Perfil')}</button>
-        <button type="button" aria-current="page">{t('Segurança')}</button>
-      </nav>
-    </header>
+    <CabecalhoConta usuario={usuario} aba="seguranca" aoPerfil={aoPerfil} aoSeguranca={() => {}} />
 
     <div className="seguranca-conta-cartoes">
       <section className="seguranca-conta-cartao" id="seguranca-senha" ref={secaoSenha} aria-labelledby="seguranca-senha-titulo">
         <h2 id="seguranca-senha-titulo">{t('Senha')}</h2>
         <p>{t('Altere sua senha para proteger o acesso à conta.')}</p>
         <form onSubmit={trocarSenha} className="seguranca-conta-formulario">
-          <TextField label={t('Senha atual')} type="password" autoComplete="current-password" required fullWidth value={senhaAtual}
-            disabled={salvandoSenha} onChange={(evento) => setSenhaAtual(evento.target.value)} />
-          <TextField label={t('Nova senha')} type="password" autoComplete="new-password" required fullWidth value={senhaNova}
-            disabled={salvandoSenha} onChange={(evento) => setSenhaNova(evento.target.value)} slotProps={{ htmlInput: { minLength: 8, maxLength: 1024 } }} />
+          <label className="seguranca-conta-campo">{t('Senha atual')}<TextField type="password" autoComplete="current-password" required fullWidth value={senhaAtual}
+            disabled={salvandoSenha} onChange={(evento) => setSenhaAtual(evento.target.value)} /></label>
+          <label className="seguranca-conta-campo">{t('Nova senha')}<TextField type="password" autoComplete="new-password" required fullWidth value={senhaNova}
+            disabled={salvandoSenha} onChange={(evento) => setSenhaNova(evento.target.value)} slotProps={{ htmlInput: { minLength: 8, maxLength: 1024 } }} /></label>
           <ForcaSenha senha={senhaNova} />
-          <TextField label={t('Confirmar nova senha')} type="password" autoComplete="new-password" required fullWidth value={confirmacao}
-            disabled={salvandoSenha} onChange={(evento) => setConfirmacao(evento.target.value)} />
+          <label className="seguranca-conta-campo">{t('Confirmar nova senha')}<TextField type="password" autoComplete="new-password" required fullWidth value={confirmacao}
+            disabled={salvandoSenha} onChange={(evento) => setConfirmacao(evento.target.value)}
+            error={senhasDiferentes} helperText={senhasDiferentes ? t('As senhas não conferem') : undefined} /></label>
           {erroSenha && <Alert severity="error">{system(erroSenha)}</Alert>}
           {sucessoSenha && <Alert severity="success">{sucessoSenha}</Alert>}
           <div className="seguranca-conta-rodape-cartao">
-            <Button type="submit" variant="contained" disabled={salvandoSenha || !senhaAtual || !senhaNova || !confirmacao}>{t('Alterar senha')}</Button>
+            <Button type="submit" variant="contained" disabled={salvandoSenha || !senhaAtual || !senhaNova || !confirmacao || senhasDiferentes}>{t('Alterar senha')}</Button>
             <small>{t('As outras conexões serão encerradas.')}</small>
           </div>
         </form>

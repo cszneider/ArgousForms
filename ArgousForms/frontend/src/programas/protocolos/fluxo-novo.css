@@ -1,0 +1,56 @@
+.protocolos-novo-fluxo { position: relative; width: 100%; height: 100%; min-height: 500px; background: #f7f8f7; }
+.protocolos-novo-fluxo .react-flow__node { width: auto; }
+.fluxo-novo-cartao { display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; width: 232px; min-height: 48px; padding: 11px 12px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px #16211d10; font-family: inherit; text-align: left; cursor: grab; overflow: visible; }
+.fluxo-novo-cartao strong { overflow: hidden; color: #16211d; font-size: 14px; font-weight: 650; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fluxo-novo-cartao small { color: #56655f; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fluxo-novo-cartao.compacto { gap: 1px; padding-top: 6px; padding-bottom: 6px; }
+.fluxo-novo-cartao.compacto small, .fluxo-novo-cartao.compacto em { display: none; }
+.fluxo-novo-cartao em { align-self: start; padding: 2px 6px; border-radius: 6px; background: #fdf1e1; color: #8a4a0b; font-size: 11px; font-style: normal; }
+.fluxo-novo-cartao.pendente { border-color: #d5a357; }
+.fluxo-novo-cartao.selecionado, .react-flow__node.selected .fluxo-novo-cartao { border: 2px solid #1f5c4a; box-shadow: 0 0 0 4px #1f5c4a24; }
+.fluxo-novo-cartao:focus-visible { outline: 3px solid #1f5c4a; outline-offset: 3px; }
+.fluxo-novo-tipo { color: #1f5c4a; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.fluxo-novo-inicio { min-height: 48px; }
+.fluxo-novo-inicio .fluxo-novo-tipo { color: #334155; }
+.fluxo-novo-aviso { color: #8a4a0b !important; }
+.fluxo-novo-concentrador { border-color: #8dacee; }
+.fluxo-novo-concentrador .fluxo-novo-tipo { color: #1d4ed8; }
+.fluxo-novo-losango { box-sizing: border-box; display: grid; place-items: center; position: relative; cursor: grab; }
+.fluxo-novo-losango::before { content: ''; position: absolute; top: 14.65%; left: 14.65%; width: 70.7%; height: 70.7%; box-sizing: border-box; border: 2px solid #c77a1f; border-radius: 5px; background: #fdf1e1; transform: rotate(45deg); }
+.fluxo-novo-losango > span { font-size: 19px; font-weight: 700; color: #8a4a0b; }
+.fluxo-novo-losango .react-flow__handle { z-index: 2; }
+.fluxo-novo-alca { width: 9px; height: 9px; border: 1px solid #126d58; border-radius: 2px; background: #fff; }
+.fluxo-novo-alca-decisao { position: absolute; right: 0; bottom: 0; z-index: 4; width: 17px; height: 17px; border: 1px solid #126d58; background: #fff; color: #126d58; cursor: nwse-resize; clip-path: none; }
+.fluxo-novo-losango.selecionado::before, .react-flow__node.selected .fluxo-novo-losango::before { border-color: #1f5c4a; }
+.fluxo-novo-losango.selecionado, .react-flow__node.selected .fluxo-novo-losango { filter: drop-shadow(0 0 5px #1f5c4a55); }
+.fluxo-novo-losango.pendente { background: #fdf1e1; }
+.fluxo-novo-paralelo { box-sizing: border-box; border: 1.5px dashed #8ea6ee; border-radius: 14px; background: #e7edfc88; color: #1d4ed8; font-size: 11px; font-weight: 700; cursor: pointer; }
+.fluxo-novo-paralelo span { display: block; padding: 9px 12px; }
+.fluxo-novo-final { display: grid; box-sizing: border-box; width: 180px; height: 48px; padding: 5px 12px; place-items: center; border: 0; border-radius: 24px; background: #253c33; color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: grab; }
+.fluxo-novo-final small { font-size: 10px; font-weight: 400; }
+.fluxo-novo-final.positivo { background: #1f5c4a; }
+.fluxo-novo-final.negativo { background: #b42318; }
+.fluxo-novo-final.pendente { border: 2px solid #d5a357; background: #334155; }
+.fluxo-novo-fim-aviso { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #fdf1e1; color: #8a4a0b; font-size: 12px; }
+.protocolos-novo-fluxo .react-flow__handle { opacity: 0; pointer-events: none; }
+.fluxo-novo-rotulo, .fluxo-novo-mais-ligacao { position: absolute; z-index: 5; transform: translate(-50%, -50%); }
+.fluxo-novo-rotulo { max-width: 150px; overflow: hidden; padding: 2px 7px; border-radius: 6px; background: #fdf1e1; color: #8a4a0b; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.fluxo-novo-mais-ligacao { width: 24px; height: 24px; padding: 0; border: 1px solid #9db0a8; border-radius: 50%; background: #fff; color: #1f5c4a; font-size: 17px; line-height: 1; cursor: pointer; pointer-events: all; }
+.fluxo-novo-mais-ligacao:focus-visible { outline: 3px solid #1f5c4a; }
+.fluxo-novo-controles { position: absolute; bottom: 16px; left: 16px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 2px 6px #16211d14; }
+.fluxo-novo-controles button { min-width: 28px; height: 28px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: #16211d; font-size: 12px; font-weight: 600; cursor: pointer; }
+.fluxo-novo-controles button:hover { background: #e6f0ec; }
+.fluxo-novo-controles span { width: 42px; color: #56655f; font-size: 12px; font-weight: 600; text-align: center; }
+.fluxo-novo-controles i { width: 1px; height: 20px; margin: 0 4px; background: #dce3df; }
+.fluxo-novo-primeira { position: absolute; top: 40%; left: 50%; z-index: 5; display: grid; gap: 24px; width: 350px; transform: translateX(-50%); }
+.fluxo-novo-primeira > button { display: grid; justify-items: center; gap: 8px; padding: 25px; border: 2px dashed #9db0a8; border-radius: 12px; background: #fff; color: #1f5c4a; font-weight: 650; cursor: pointer; }
+.fluxo-novo-primeira > button strong { font-size: 28px; }
+.fluxo-novo-primeira > button small { color: #56655f; font-weight: 400; }
+.fluxo-novo-passos { display: grid; gap: 8px; padding: 18px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; font-size: 13px; }
+.fluxo-novo-passos > button { justify-self: end; border: 0; background: transparent; color: #56655f; cursor: pointer; }
+.fluxo-novo-menu { position: absolute; top: 50%; left: 50%; z-index: 9; display: grid; gap: 4px; min-width: 180px; padding: 12px; transform: translate(-50%, -50%); border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 10px 30px #0002; }
+.fluxo-novo-menu strong { margin: 4px 8px; font-size: 12px; }
+.fluxo-novo-menu button { padding: 8px; border: 0; border-radius: 6px; background: transparent; color: #16211d; text-align: left; cursor: pointer; }
+.fluxo-novo-menu button:hover { background: #e6f0ec; }
+.fluxo-novo-erro { position: absolute; top: 15px; left: 50%; z-index: 10; max-width: 90%; transform: translateX(-50%); }
+.fluxo-novo-salvando { position: absolute; top: 15px; right: 15px; z-index: 5; padding: 6px 10px; border-radius: 8px; background: #fff; color: #56655f; font-size: 12px; }

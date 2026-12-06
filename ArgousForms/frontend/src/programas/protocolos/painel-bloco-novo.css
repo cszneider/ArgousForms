@@ -1,0 +1,62 @@
+.painel-bloco-novo { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 26px 20px 28px; color: #1b3029; }
+.painel-bloco-novo h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+.painel-bloco-titulo .MuiOutlinedInput-notchedOutline { border-color: transparent; }
+.painel-bloco-titulo .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: transparent; }
+.painel-bloco-titulo .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: #1f5c4a; }
+.painel-bloco-titulo input { font-size: 18px; font-weight: 600; padding-left: 0; }
+.painel-bloco-novo p { margin: 0; color: #64746d; font-size: 13px; line-height: 1.5; }
+.painel-bloco-topo { color: #126756; font-size: 11px; font-weight: 800; letter-spacing: .09em; }
+.painel-bloco-topo.decisao { color: #a6680c; }
+.painel-bloco-fechar { position: absolute; top: 14px; right: 15px; border: 0; background: transparent; color: #74827c; font-size: 23px; cursor: pointer; }
+.painel-bloco-secao { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #e5ebe8; padding-top: 16px; }
+.painel-bloco-secao h3 { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; }
+.painel-bloco-secao-topo { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.painel-bloco-secao:has(.painel-bloco-lista) h3 { font-size: 11px; font-weight: 700; letter-spacing: .065em; }
+.painel-bloco-cartao, .painel-bloco-lista, .painel-bloco-escada, .painel-bloco-caminho { border: 1px solid #e0e8e3; border-radius: 9px; padding: 11px; background: #fff; }
+.painel-bloco-cartao { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.painel-bloco-cartao small, .painel-bloco-lista small { color: #718079; }
+.painel-bloco-campos { display: grid; gap: 0; margin-top: 7px; }
+.painel-bloco-campos > div { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid #eef2ef; }
+.painel-bloco-campos span { font-size: 12px; }
+.painel-bloco-campos small { border-radius: 4px; background: #eef5f0; color: #355c4b; padding: 3px 6px; font-size: 11px; }
+.painel-bloco-regra { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; border-bottom: 1px solid #eef2ef; }
+.painel-bloco-regra:last-child { border-bottom: 0; }
+.painel-bloco-regra-icone { display: grid; place-items: center; flex: 0 0 25px; height: 25px; border-radius: 6px; background: #e7f3ec; color: #176d55; }
+.painel-bloco-regra div { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; }
+.painel-bloco-regra button, .painel-bloco-caminho-acoes button { border: 0; background: transparent; color: #6f8078; cursor: pointer; }
+.painel-bloco-regra button { font-size: 20px; }
+.painel-bloco-link { align-self: flex-start; border: 0; background: transparent; color: #096a54; font-size: 13px; font-weight: 600; cursor: pointer; padding: 3px 0; }
+.painel-bloco-secao-topo .painel-bloco-link { font-size: 13px; }
+.painel-bloco-regra-nova { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #f6f9f7; border-radius: 8px; }
+.painel-bloco-tipos { display: grid; gap: 4px; }
+.painel-bloco-tipos > p { margin: 10px 8px 3px; color: #6b7a72; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.painel-bloco-tipos button { display: flex; gap: 10px; align-items: center; padding: 9px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; color: #1b3029; }
+.painel-bloco-tipos button:hover { background: #e6f0ec; }
+.painel-bloco-tipos span { display: grid; gap: 2px; }
+.painel-bloco-tipos small { color: #64746d; }
+.painel-bloco-tipos strong { font-size: 13px; font-weight: 600; }
+.painel-bloco-acao { border: 0; border-radius: 7px; background: #126d58; color: white; padding: 9px; cursor: pointer; }
+.painel-bloco-prazo { display: flex; gap: 8px; }
+.painel-bloco-prazo > * { flex: 1; min-width: 0; }
+.painel-bloco-escada { display: flex; flex-direction: column; gap: 6px; background: #f6f9f7; font-size: 12px; }
+.painel-bloco-escada small { color: #667c70; }
+.painel-bloco-caminho { display: flex; flex-direction: column; gap: 10px; }
+.painel-bloco-caminho strong { font-size: 12px; }
+.painel-bloco-caminho-topo { display: flex; justify-content: space-between; gap: 8px; }
+.painel-bloco-caminho-topo span { font-size: 12px; color: #56655f; }
+.painel-bloco-caminho-topo .painel-bloco-caminho-rotulo { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 12px; background: #fff2d6; color: #855600; font-weight: 700; }
+.painel-bloco-caminho-rotulo input { min-width: 0; width: 130px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
+.painel-bloco-caminho code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #56655f; }
+.painel-bloco-aviso { color: #8a4a0b; }
+.painel-bloco-switch { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.painel-bloco-caminho-acoes { display: flex; justify-content: flex-end; gap: 10px; }
+.painel-bloco-saida { display: grid; grid-template-columns: 34px 100px minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; padding: 10px; border: 1px solid #dce3df; border-radius: 10px; }
+.painel-bloco-saida strong { font-size: 11px; color: #1f5c4a; }
+.painel-bloco-saida .MuiFormControl-root { min-width: 0; }
+.painel-bloco-secao > small { color: #64746d; font-size: 11px; line-height: 1.5; }
+.painel-bloco-resultado { display: block; width: 100%; text-align: left; border: 1px solid #d9e4de; border-radius: 8px; background: white; padding: 12px; cursor: pointer; }
+.painel-bloco-resultado.ativo { border: 2px solid #116d54; background: #ecf7f0; }
+.painel-bloco-resultado small { display: block; margin: 4px 0 0 26px; color: #64746d; }
+.painel-bloco-ponto { display: inline-block; width: 14px; height: 14px; margin-right: 10px; border: 1px solid #9db0a8; border-radius: 50%; vertical-align: -2px; }
+.painel-bloco-resultado.ativo .painel-bloco-ponto { border: 4px solid #116d54; }
+.painel-bloco-remover { align-self: flex-start; border: 0; background: transparent; color: #aa3c36; font-weight: 700; cursor: pointer; padding: 10px 0; }

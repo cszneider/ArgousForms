@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.6 · 23/11/2026**
+**Versão 1.11 · 05/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -145,6 +145,42 @@ Ajustes na trigger de publicação:
 - Cadeias validadas pelos três tipos permitidos (seção 4.1), incluindo o "caso contrário" obrigatório na decisão.
 - Avisos (não bloqueiam): ramos paralelos que terminam sem passar por um concentrador; concentrador alcançável por um único caminho.
 
+**a2) Decisão sem nome e rótulo do ramo — DECIDIDO (Carlos, 24/11/2026).** A decisão não é um registro: é a cadeia ordenada de saídas de uma etapa (`ENCAMINHAMENTOS` T/C/E), por isso **não tem nome**. Cada ramo pode ter um **rótulo curto**, que pertence a um único encaminhamento:
+
+```sql
+-- ENCAMINHAMENTOS
+DS_ROTULO Varchar(40) NULL  CHECK (DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> '')
+  -- ex.: "Sim", "Não", "Acima de R$ 10 mil", "caso contrário"; sem rótulo, a tela mostra a condição encurtada
+```
+No fluxo (revisto em 04/12/2026, ver a3): **cada teste `T` da cadeia é um losango**, sem título, com uma entrada e duas saídas, **Sim** e **Não**. O Sim leva à etapa do teste. O Não leva ao losango do teste seguinte; no último losango, leva ao destino do "caso contrário" (o `E` que fecha a cadeia). Mais condições = losangos encadeados; a regra de execução da cadeia não muda. Rótulos: o Sim usa o `DS_ROTULO` do seu `T`; o Não do último losango usa o `DS_ROTULO` do `E`; o Não que leva a outro losango não tem rótulo. Padrões "Sim" e "Não", editáveis. Clicar no losango mostra no painel a sua condição e os rótulos. Saídas só `E` (ou `E` e `C`) aparecem como um símbolo "Em paralelo" até o concentrador. "Decisão" e "Em paralelo" na coluna de blocos são atalhos que criam o padrão de saídas.
+
+**a3) Posição e tamanho no fluxo — DECIDIDO (Carlos, 24/11/2026; revisto em 04/12/2026).** **Nada se move sozinho:** cada elemento fica onde o modelador o deixou. A posição só muda quando ele arrasta o elemento ou usa o botão "Organizar", que reposiciona todo o fluxo uma vez; depois ele volta a mover livremente. Os elementos do fluxo são: **Etapa** (e concentrador), **Decisão** (losango), **Em paralelo** e **Fim**. Losango e Fim não são registros próprios, mas têm posição própria; mover uma etapa não move nenhum deles. **Em paralelo** é a moldura tracejada que envolve os ramos: é calculada a partir das etapas que contém e não tem posição própria. O antigo cartão "Conclusão" ("Gestor confirma", quando `SN_GESTOR_FINALIZA`) deixa de ser um elemento: o Fim passa a mostrar "Gestor confirma" quando for o caso. (A versão anterior dizia que losango, Conclusão e Fim acompanhavam a etapa, o que causava movimentos automáticos indesejados.)
+
+```sql
+-- PROTOCOLO_VERSOES: tamanho de todos os losangos do fluxo (nulo = padrão do editor, 72)
+VL_TAMANHO_DECISAO Integer NULL  CHECK (VL_TAMANHO_DECISAO IS NULL OR VL_TAMANHO_DECISAO >= 48)
+
+-- PROTOCOLOS_ETAPAS: tamanho da etapa (nulo = padrão do editor); o concentrador tem tamanho fixo
+VL_LARGURA Integer NULL  CHECK (VL_LARGURA IS NULL OR VL_LARGURA >= 120)
+VL_ALTURA  Integer NULL  CHECK (VL_ALTURA IS NULL OR VL_ALTURA >= 48)
+  CHECK ((VL_LARGURA IS NULL) = (VL_ALTURA IS NULL))
+-- PROTOCOLOS_ETAPAS: posição do Fim (só em etapa final)
+NR_POSICAO_FIM_X Integer NULL
+NR_POSICAO_FIM_Y Integer NULL
+  CHECK ((NR_POSICAO_FIM_X IS NULL) = (NR_POSICAO_FIM_Y IS NULL))
+
+-- ENCAMINHAMENTOS: posição do losango (só testes T)
+NR_POSICAO_X Integer NULL
+NR_POSICAO_Y Integer NULL
+  CHECK ((NR_POSICAO_X IS NULL) = (NR_POSICAO_Y IS NULL))
+  CHECK (TP_ENCAMINHAMENTO = 'T' OR NR_POSICAO_X IS NULL)
+```
+
+- **Tamanho:** o modelador redimensiona cada etapa. O losango tem um tamanho único por fluxo: redimensionar qualquer losango muda todos. O Fim tem tamanho fixo; a moldura Em paralelo segue as etapas que contém.
+- **Posição nula** (fluxo antigo, elemento recém-criado): o editor sugere uma posição uma vez e grava; a partir daí vale a regra acima.
+- **"Organizar"** respeita o tamanho de cada etapa.
+- Situação: nos scripts oficiais e em `ajustes/2026-12-04-adequar-posicao-livre.sql` (pendente de aplicação), conferido com o DDL do CASE de 04/12; testes em `testes/testar-posicao-livre.sql`.
+
 **b) Prazo da etapa — DECIDIDO (20/11/2026).** Unidades: `U` dias úteis (segunda a sexta, por enquanto sem feriados), `C` dias corridos, `H` horas. `U` e `C` vencem no fim do dia (23:59:59) no fuso da instituição; `H` é exato. O banco grava `PROCESSO_ETAPAS.DT_LIMITE` ao disponibilizar a etapa, para mudanças no protocolo não alterarem processos em andamento. Feriados ficam para um cadastro próprio. `SN_AVISAR_GESTOR_VENCIDA` não entrou (avisos serão tratados com as notificações).
 
 ```sql
@@ -189,7 +225,9 @@ Quem preenche:
 
 > Verificar: qual valor de `PROCESSOS.TP_SITUACAO` representa "aguardando finalização do gestor"? O domínio de `TP_SITUACAO` não tem `CHECK` (ver P-12).
 
-### M-02 · Geração de documento: atividade da etapa — PROPOSTA (a discutir)
+### M-02 · Geração de documento: atividade da etapa — formato PROPOSTO (a discutir); sem bloco no fluxo DECIDIDO
+
+**Confirmado pelo Carlos (24/11/2026):** o fluxo **não tem** blocos "Gerar documento" nem "Notificar". Gerar documento é atividade da etapa; enviar notificação será uma função JavaScript disponível nos scripts da etapa (a oferecer no futuro). As telas do canvas que ainda mostram esses blocos (01, 08, 09, 22) serão corrigidas.
 
 A geração continua sendo **uma atividade da etapa** (não é bloco do fluxo). O ponto em aberto é só o formato: hoje é um JSON (`JS_GERACAO_DOCUMENTOS`), sem integridade com o modelo de documento. Proposta: trocar por uma tabela filha, uma linha por documento gerado na etapa.
 
@@ -215,44 +253,78 @@ CREATE TABLE Processos.PROTOCOLO_ETAPA_DOCUMENTOS (
 - `PROCESSOS.CD_NUMERO` gerado pelo banco no início do processo; imutável; nunca reutilizado, nem em cancelamento.
 - Fora por enquanto: `ID_GRUPO_ORIGEM` (depende da discussão de organização, M-06).
 
-### M-04 · Formulário: elementos visuais, ajuda e condição — T08
+### M-04 · Formulário: itens visuais, acesso e condição — DECIDIDO (Carlos, 05/12/2026)
+
+Diretriz: poucos elementos de organização, inseridos por um botão e reordenados na lista; nada de editor gráfico.
 
 ```sql
-ALTER TABLE Processos.FORMULARIO_VARIAVEIS
-  ADD CONSTRAINT ck_formulario_acesso CHECK (TP_ACESSO IN ('P','E','C')),  -- preenche | só exibe | pode corrigir
-  ADD COLUMN DS_NOME_ALTERNATIVO Varchar(255) NULL,
-  ADD COLUMN DS_AJUDA Varchar(500) NULL,
-  ADD COLUMN JS_CONDICAO_EXIBICAO JSONB NULL,
-  ADD COLUMN ID_SECAO UUID NULL;
-CREATE TABLE Processos.FORMULARIO_ELEMENTOS (          -- seções, textos de orientação, imagens, divisores
-  ID_ELEMENTO UUID PRIMARY KEY, ID_FORMULARIO UUID NOT NULL,
-  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','I','D')),
-  NR_ORDEM Smallint NOT NULL, DS_TITULO Varchar(255) NULL, TX_CONTEUDO Text NULL,
-  ID_PROTOCOLO_RECURSO UUID NULL);
+CREATE TABLE Processos.FORMULARIO_ELEMENTOS (           -- itens visuais do formulário da etapa
+  ID_ELEMENTO UUID PRIMARY KEY, ID_FORMULARIO UUID NOT NULL REFERENCES Processos.FORMULARIOS,
+  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','D')),   -- S título de seção · T texto de orientação · D divisor
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),
+  DS_TITULO Varchar(120) NULL,                          -- só em S
+  TX_CONTEUDO Text NULL);                               -- só em T (texto simples, sem formatação)
+-- FORMULARIO_VARIAVEIS: TP_ACESSO IN ('E','L') e NR_ORDEM > 0
 ```
-- A ordem final do formulário intercala elementos e campos. Sugestão: `NR_ORDEM` numa sequência única por formulário, cobrindo as duas tabelas, ou um índice de ordem só em `FORMULARIO_ELEMENTOS`, com os campos referenciados como elemento tipo `'V'`.
+- **Itens visuais:** título de seção, texto de orientação e divisor. A **imagem** fica para quando houver a Biblioteca › Imagens (tela 13), pois depende dos recursos do protocolo.
+- **Ordem compartilhada:** campos e itens visuais dividem uma só sequência de `NR_ORDEM` por formulário, sem repetição. Garantida por trigger conferida ao fim da transação (`validar_ordem_formulario`), para a aplicação poder reordenar linha a linha; por isso não há índice único na ordem.
+- **Acesso do campo na etapa:** só `E` (preenche; se o campo já tinha valor de etapa anterior, a tela indica que pode ser corrigido) e `L` (só exibe). "Pode corrigir" não é código próprio.
+- **Condição de exibição ("Mostrar somente se…"):** continua no script "ao mudar" do campo no formulário (`TX_SCRIPT_ON_CHANGE`, decidido em 23/11). Montador visual só com o motor de scripts, como na decisão. `JS_CONDICAO_EXIBICAO` e `ID_SECAO` da proposta antiga não entram.
+- **Scripts do campo** (ao entrar, ao mudar, ao sair) são **por formulário** (`FORMULARIO_VARIAVEIS`), não da definição do campo.
+- **Origem do valor** (calculado, do usuário, integração): fora do editor por ora; todo campo é preenchido em formulário. A integração será priorizada (Carlos, 05/12/2026), em item próprio.
+- Itens visuais de versões publicadas são imutáveis (mesma trava das demais definições). A cópia para uma nova versão é da aplicação.
+- Situação: nos scripts oficiais e em `ajustes/2026-12-05-adequar-formulario-elementos.sql` (pendente de aplicação); testes em `testes/testar-formulario-elementos.sql`.
 
 ### M-05 · Regra de pessoas: "quem executa" — T03, T04 e visão de equipe
 
-Substitui as colunas soltas de `PROTOCOLO_ETAPA_DESTINATARIOS` e de `PROTOCOLO_GESTORES_ELEGIVEIS`, e serve também às permissões de pasta e arquivo (P-09).
+**DECIDIDO (24/11/2026).** Acrescenta a `PROTOCOLO_ETAPA_DESTINATARIOS` a **referência** (a quem a regra se aplica) e o **papel** (responsável ou substituto). As colunas atuais (`ID_USUARIO_SISTEMA`, `ID_GRUPO`, `CD_TAG_GRUPO`, `CD_TAG_USUARIO`, `CD_TAG_VINCULO`) continuam e passam a ser lidas junto com a referência. `PROTOCOLO_GESTORES_ELEGIVEIS` fica como está.
 
 ```sql
--- Em PROTOCOLO_ETAPA_DESTINATARIOS (e equivalentes):
-ADD COLUMN TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F'
-  CHECK (TP_REFERENCIA IN ('F','O','S','U')),
-  -- F grupo fixo (ID_GRUPO) · O grupo de origem do processo · S grupo superior ao de origem
-  -- U subir a partir da origem até um grupo com a tag CD_TAG_GRUPO_ALVO
-ADD COLUMN NR_NIVEIS Smallint NULL,                    -- para 'S': quantos níveis acima
-ADD COLUMN CD_TAG_GRUPO_ALVO Varchar(30) NULL;         -- para 'U'
+-- PROTOCOLO_ETAPA_DESTINATARIOS
+TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F'
+  CHECK (TP_REFERENCIA IN ('F','O','I','E')),
+  -- F fixo: como hoje (pessoa, grupo e/ou tags)
+  -- O grupo de origem do processo (PROCESSOS.ID_GRUPO_ORIGEM); sem tag = todas as pessoas do grupo, ou filtrado por tag de pessoa/vínculo (ex.: CD_TAG_VINCULO 'gestor')
+  -- I quem iniciou o processo
+  -- E quem executou a etapa ID_ETAPA_REFERENCIA (última passagem concluída)
+ID_ETAPA_REFERENCIA UUID NULL,   -- FK PROTOCOLOS_ETAPAS; só para 'E', etapa da mesma versão
+TP_PAPEL Char(1) NOT NULL DEFAULT 'R'
+  CHECK (TP_PAPEL IN ('R','S'))  -- R responsável · S substituto (escada por tempo)
 
--- Políticas da etapa (PROTOCOLOS_ETAPAS):
-ADD COLUMN TP_MULTIPLOS Char(1) NOT NULL DEFAULT 'F' CHECK (TP_MULTIPLOS IN ('F','T','U')),
-  -- F fila (qualquer um assume) · T todos concluem · U basta um aprovar
-ADD COLUMN TP_SEM_DESTINATARIO Char(1) NOT NULL DEFAULT 'G' CHECK (TP_SEM_DESTINATARIO IN ('G','S','B')),
-  -- G gestores elegíveis do protocolo · S sobe um nível · B bloqueia com aviso
-ADD COLUMN TP_AUTOAPROVACAO Char(1) NOT NULL DEFAULT 'P' CHECK (TP_AUTOAPROVACAO IN ('P','S','O','G'));
-  -- P permite · S substituto · O outro gestor do grupo · G gestores elegíveis
+-- PROCESSO_ETAPAS
+DT_LIMITE_SUBSTITUTO Timestamp with time zone NULL  -- GERADO_NO_BANCO: DT_LIMITE + o mesmo prazo
 ```
+- **Combinações válidas (regra no banco):** `F` exige ao menos uma das colunas atuais; `O` aceita só tag de pessoa ou de vínculo, opcional (sem tag = todas as pessoas do grupo de origem), e não aceita `ID_USUARIO_SISTEMA`, `ID_GRUPO` nem `CD_TAG_GRUPO`; `I` não aceita nenhuma outra coluna; `E` exige `ID_ETAPA_REFERENCIA` (da mesma versão do protocolo) e não aceita as outras. `ID_ETAPA_REFERENCIA` só com `E`.
+- **Publicação:** cada etapa precisa de ao menos uma regra de **responsável** (substituto não basta). A política `SN_PERMITIR_DESTINATARIOS_UNICOS = false` aceita como não nominais as regras `O`, `I` e `E` (não apontam uma pessoa fixa). `DT_LIMITE_SUBSTITUTO` é nulo quando a etapa não tem prazo ou não tem regra de substituto.
+- **Escrito nos scripts oficiais (24/11/2026)** a partir do DDL do CASE: `estrutura-processos.sql`, `regras/validar-processos.sql` (`validar_referencia_destinatario`, `definir_limite_substituto`, `registrar_acao_gestor`), `ajustes/2026-11-24-adequar-quem-executa.sql`, `testes/testar-quem-executa.sql` (40 casos).
+- **Etapa inicial (03/12/2026):** define quem pode abrir o processo; aceita só regras fixas (`F`) de responsável (`R`). "Grupo de quem iniciou", "quem iniciou", "quem executou" e substitutos não fazem sentido antes de o processo existir. Verificado na publicação.
+- **Processo sem grupo de origem** (quem iniciou não tem lotação): a regra `O` não encontra ninguém e segue a política de etapa sem ninguém (abaixo). Etapa de referência ainda não executada (`E`): idem.
+- **Uma pessoa por vez, sempre fila:** quando a regra encontra várias pessoas, todas veem a etapa em "Para assumir" e **a primeira que assume vira a responsável**. Não há "todos concluem" nem "basta um": a política `TP_MULTIPLOS` sai (KISS). Trabalho que precisa de várias pessoas é modelado em etapas.
+- **Devolver à fila — DECIDIDO:** o próprio responsável pode devolver a etapa (ex.: começou o orçamento e o turno acabou). O que ele preencheu fica salvo, a etapa volta para "Para assumir" das mesmas pessoas e quem assumir continua de onde parou. Registro: `PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM = 'D'`.
+- **`PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM`** passa a ter domínio: `C` concluiu · `D` devolveu à fila · `A` outra pessoa assumiu (substituto ou gestor) · `T` o gestor transferiu.
+- **Ações do gestor do processo — DECIDIDO (24/11/2026):** por ser o último recurso, o gestor **não fica preso às regras da etapa**. A qualquer momento ele pode:
+  1. **devolver à fila** (as pessoas das regras da etapa);
+  2. **transferir para uma pessoa** qualquer (ela passa a ser a responsável);
+  3. **transferir para um grupo** qualquer (a etapa vai para "Para assumir" das pessoas vinculadas ao grupo, no lugar das regras da etapa);
+  4. **assumir ele mesmo**.
+  Motivo obrigatório. Cada ação fica numa tabela própria, que também diz para onde a etapa foi:
+
+```sql
+-- Nova: PROCESSO_ETAPA_ACOES_GESTOR
+ID_ACAO_GESTOR UUID NOT NULL,           -- PK
+ID_PROCESSO_ETAPA UUID NOT NULL,        -- FK PROCESSO_ETAPAS
+ID_USUARIO_GESTOR UUID NOT NULL,        -- FK USUARIOS_SISTEMA; precisa ser o gestor do processo
+TP_ACAO Char(1) NOT NULL CHECK (TP_ACAO IN ('D','P','G','A')),
+  -- D devolveu à fila · P transferiu para pessoa · G transferiu para grupo · A assumiu
+ID_USUARIO_DESTINO UUID NULL,           -- FK USUARIOS_SISTEMA; só para 'P'
+ID_GRUPO Integer NULL,                  -- FK GRUPOS; só para 'G' (nome do DDL do CASE)
+DS_MOTIVO Text NOT NULL,
+DT_INCLUSAO Timestamp with time zone NOT NULL   -- GERADO_NO_BANCO
+```
+  - Quem pode assumir a etapa agora sai da **última ação** do gestor: `G` → pessoas do grupo; `D` → regras da etapa; `P` e `A` → a pessoa já é a responsável.
+  - Grupo ou pessoa de destino precisa estar ativo. Ação do gestor fecha a linha do responsável atual (`TP_FIM 'T'`, ou `'A'` quando ele assume).
+- **Gestores elegíveis com "grupo de origem":** fora, por ora. Como o gestor do processo pode mandar a etapa para qualquer pessoa ou grupo, a lista fixa de gestores resolve o começo. Se fizer falta, as mesmas colunas `TP_REFERENCIA` entram em `PROTOCOLO_GESTORES_ELEGIVEIS`.
+
 - **Política da instituição já existente:** `INSTITUICAO.SN_PERMITIR_DESTINATARIOS_UNICOS = false` obriga cada etapa a ter ao menos uma regra **não nominal** (grupo ou tag). Manter a política e refleti-la na UX: ao escolher uma pessoa específica em "Quem executa", o painel avisa e a validação da publicação (T06) aponta a pendência.
 - **Fotografia da resolução:** `PROCESSO_ETAPA_CANDIDATOS (ID_PROCESSO_ETAPA, ID_USUARIO_SISTEMA, DT_RESOLUCAO, CD_REGRA)`. Grava quem era elegível no momento em que a etapa ficou disponível. Mudanças futuras nos vínculos não reescrevem a história.
 
@@ -264,8 +336,8 @@ ADD COLUMN TP_AUTOAPROVACAO Char(1) NOT NULL DEFAULT 'P' CHECK (TP_AUTOAPROVACAO
   5. O **gestor pode agir a qualquer momento**, sem esperar a escada: **devolver à fila**, **transferir** para outro elegível ou **assumir ele mesmo**, mesmo sem ser elegível. Motivo obrigatório; tudo no histórico do processo.
   6. **Notificações** em cada degrau: substituto acionado, etapa chegou ao gestor, tarefa assumida por outro.
   - Escolha do modelador: **vários responsáveis** (todos veem desde o início, sem atraso) servem a trabalho que qualquer um faz; **responsável + substituto** serve a etapa com dono. O painel da etapa mostra o custo ("com substituto, o gestor é acionado em até 2× o prazo") e avisa quando só uma pessoa é nomeada.
-  - Impacto: em `PROCESSO_ETAPAS`, o limite do substituto (calculado pelo banco com `calcular_limite` a partir de `DT_LIMITE`) e o degrau atual; na aplicação, uma **rotina agendada** que verifica vencimentos e sobe a escada (peça nova). Estrutura exata a escrever com o restante do M-05.
-  - A opção `S` (substituto) de `TP_AUTOAPROVACAO` será revista na discussão do M-05.
+  - Impacto: `PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO` (calculado pelo banco com `calcular_limite` a partir de `DT_LIMITE`, mesmo prazo; nulo sem prazo). O degrau atual **não é gravado**: sai da comparação de agora com `DT_LIMITE` e `DT_LIMITE_SUBSTITUTO` (sem substituto na etapa, o gestor entra em `DT_LIMITE`). Na aplicação, uma **rotina agendada** que verifica vencimentos e envia as notificações (peça nova).
+  - **Autoaprovação — DECIDIDO (24/11/2026):** o sistema não fiscaliza o gestor nem o modelador. Se a regra (ou a transferência do gestor) cai em quem iniciou o processo, essa pessoa executa a etapa normalmente. Quem quiser outra coisa modela outra regra. A política `TP_AUTOAPROVACAO` sai; o histórico mostra quem executou cada etapa.
 - **Etapa sem ninguém para executar — DECIDIDO (23/11/2026).** Quando a resolução das regras de uma etapa não encontra nenhum usuário (grupo desfalcado, sem gestor, sem lotados etc.):
   1. a etapa vai **direto para o gestor do processo**, que fica com ela em "Para fazer";
   2. o sistema gera **alerta para o gestor do processo e para os administradores do sistema**, dizendo qual etapa, qual regra e qual grupo ficou sem ninguém.
@@ -490,3 +562,8 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.5.2 | 23/11/2026 | M-16: e-mail obrigatório (celular é canal adicional); P-06 corrigido (nome e nascimento só em `PESSOAS`); estrutura proposta para o CASE. |
 | 1.5.3 | 23/11/2026 | M-16: meu perfil — foto em `PESSOAS.ID_FOTO` (armazenamento de arquivos, fora de Documentos); trocar a senha encerra as outras conexões; encerrar conexão desfaz a confiança no dispositivo. |
 | 1.6 | 23/11/2026 | M-06 e M-16 escritos nos scripts oficiais a partir do DDL do CASE: `estrutura-inicial.sql` e `estrutura-processos.sql` (colunas, `LotacaoUnicaPorUsuario`), `regras/validar-organizacao.sql` (novo), tags de sistema em `regras/validar-alteracao-tags.sql`, `definir_grupo_origem` em `regras/validar-processos.sql`, `cargas/carga-tags-sistema.sql` (novo), `ajustes/2026-11-23-adequar-organizacao-usuarios.sql` e `testes/testar-organizacao.sql` (24 casos). Foto: `PESSOAS.ID_FOTO`, sem FK. `PESSOAS.DT_NASCIMENTO` passa a `Date`. |
+| 1.7 | 24/11/2026 | M-05 "quem executa" decidido: `TP_REFERENCIA` (F fixo, O grupo de origem, I quem iniciou, E executor de etapa) com `ID_ETAPA_REFERENCIA`, `TP_PAPEL` (responsável/substituto), `PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO`; sempre fila, primeiro que assume é o responsável (`TP_MULTIPLOS` sai); devolver à fila pelo próprio responsável; domínio de `TP_FIM`; ações do gestor do processo sem restrição (devolver, transferir para pessoa ou grupo, assumir) na nova `PROCESSO_ETAPA_ACOES_GESTOR`; gestores elegíveis sem grupo de origem por ora. Autoaprovação permitida (`TP_AUTOAPROVACAO` sai). |
+| 1.8 | 24/11/2026 | M-05 escrito nos scripts oficiais a partir do DDL do CASE (estrutura, regras, ajuste `2026-11-24-adequar-quem-executa.sql`, 40 testes). Ajustes: "grupo de origem" sem tag vale para todo o grupo; coluna do grupo na ação do gestor é `ID_GRUPO`; publicação exige responsável em cada etapa; política de destinatários não nominais aceita O, I e E. |
+| 1.9 | 24/11/2026 | M-01 (a2): decisão sem nome; rótulo opcional por ramo em `ENCAMINHAMENTOS.DS_ROTULO` (a modelar no CASE). M-02: sem blocos "Gerar documento" e "Notificar" no fluxo (confirmado pelo Carlos). |
+| 1.10 | 04/12/2026 | M-01 (a2/a3) revisto (Carlos): nada se move sozinho; losango e Fim com posição própria (Em paralelo é moldura calculada); "Conclusão" incorporada ao Fim; um losango por teste `T`, com saídas Sim e Não, encadeados; tamanho da etapa e tamanho único do losango por fluxo. Sete colunas novas (aguardando o DDL do CASE). |
+| 1.11 | 05/12/2026 | M-04 decidido: `FORMULARIO_ELEMENTOS` (seção, texto de orientação, divisor) com ordem compartilhada com os campos; `TP_ACESSO` só E/L; condição de exibição por script; scripts do campo por formulário; origem do valor fora do editor por ora (integração a priorizar). |

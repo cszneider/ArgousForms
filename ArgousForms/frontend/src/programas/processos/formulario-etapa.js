@@ -107,7 +107,8 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       setValores((anteriores) => ({ ...anteriores, [campo.id]: novo }));
       setErrosCampos((anteriores) => ({ ...anteriores, [campo.id]: '' }));
     };
-    const ajuda = errosCampos[campo.id] || campo.textoAjuda || (campo.acesso === 'L' ? t('Somente leitura') : '');
+    const ajuda = errosCampos[campo.id] || campo.textoAjuda || (campo.preenchidoEm ? `${t('Já preenchido em')} ${campo.preenchidoEm}` : '')
+      || (campo.acesso === 'L' ? t('Somente leitura') : '');
     if (campo.tipo === 'O' || campo.tipo === 'C') {
       const opcoesDefinidas = campo.definicao?.opcoes || [];
       const codigosAnteriores = campo.tipo === 'O' ? [valor] : Array.isArray(valor) ? valor : [];
@@ -176,7 +177,13 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
         {etapa.situacao === 'S' && !alterado && <Alert severity="success">{t('Formulário salvo e validado.')}</Alert>}
         {etapa.situacao === 'S' && alterado && <Alert severity="warning">{t('O formulário foi alterado. Salve e valide novamente para confirmar os novos valores.')}</Alert>}
         {etapa.podeAssumir && <Alert severity="info">{t('Assuma esta etapa para preencher o formulário.')}</Alert>}
-        {(etapa.campos || []).map(campoVisual)}
+        {(etapa.itens?.length ? etapa.itens : (etapa.campos || []).map((campo) => ({ tipo: 'campo', idVariavel: campo.id }))).map((item, indice) => {
+          if (item.tipo === 'S') return <h3 key={`item-${indice}`}>{item.titulo}</h3>;
+          if (item.tipo === 'T') return <p key={`item-${indice}`} style={{ margin: 0 }}>{item.conteudo}</p>;
+          if (item.tipo === 'D') return <hr key={`item-${indice}`} style={{ width: '100%', border: 0, borderTop: '1px solid #cbd5d0' }} />;
+          const campo = etapa.campos?.find((entrada) => entrada.id === item.idVariavel);
+          return campo ? campoVisual(campo) : null;
+        })}
       </>}
     </DialogContent>
     <DialogActions>

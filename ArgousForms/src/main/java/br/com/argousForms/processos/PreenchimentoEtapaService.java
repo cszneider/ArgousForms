@@ -305,7 +305,7 @@ public final class PreenchimentoEtapaService {
 				if( !linha.next() ) throw new ArgousFormsApiException( 409, "RESPONSABILIDADE_AUSENTE", "A etapa não possui responsabilidade vigente." );
 				ProcessoEtapaResponsavel historico = ProcessoEtapaResponsavelLocalizador.buscaProcessoEtapaResponsavel( conexao, linha.getObject( 1, UUID.class ) );
 				historico.setDtFim( agora );
-				historico.setTpFim( "9" );
+				historico.setTpFim( "C" );
 				new ProcessoEtapaResponsavelNegocio( conexao, historico ).altera();
 			}
 		}
@@ -491,6 +491,7 @@ public final class PreenchimentoEtapaService {
 				UUID idFormulario = linha.getObject( "ID_FORMULARIO", UUID.class );
 				UUID idVersao = linha.getObject( "ID_PROTOCOLO_VERSAO", UUID.class );
 				dados.put( "campos", campos( conexao, idEtapa, UUID.fromString( dados.getString( "idProcesso" ) ), idFormulario, idVersao ) );
+				dados.put( "itens", itensFormulario( conexao, idFormulario, dados.getJSONArray( "campos" ) ) );
 				return dados;
 			}
 		}
@@ -500,13 +501,15 @@ public final class PreenchimentoEtapaService {
 
 		JSONArray campos = new JSONArray();
 		Map<String, JSONArray> opcoes = opcoesDoFormulario( conexao, idEtapa, idProcesso, idFormulario );
-		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, "
+		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, fv.NR_ORDEM, origemEtapa.DS_TITULO as ETAPA_ANTERIOR, atual.ID_PROCESSO_ETAPA as ID_ETAPA_ANTERIOR, "
 			+ "v.VL_TEXTO, v.VL_INTEIRO, v.VL_DECIMAL, v.CD_MOEDA, v.CD_VALOR_MONETARIO, v.VL_BOOLEANO, v.CD_OPCAO, v.VL_DATA, v.VL_HORA, v.VL_DATA_HORA "
 			+ "from Processos.FORMULARIO_VARIAVEIS fv join Processos.PROTOCOLO_VARIAVEIS x on x.ID_VARIAVEL = fv.ID_VARIAVEL "
 			+ "join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = x.ID_VARIAVEL "
 			+ "join Processos.PROTOCOLO_VARIAVEL_VERSOES vv on vv.ID_VARIAVEL = x.ID_VARIAVEL and vv.NR_VERSAO = pv.NR_VERSAO "
 			+ "left join Processos.PROCESSO_VARIAVEL_VALORES localv on localv.ID_PROCESSO_ETAPA = ? and localv.ID_VARIAVEL = x.ID_VARIAVEL "
 			+ "left join Processos.PROCESSO_VARIAVEIS_ATUAIS atual on atual.ID_PROCESSO = ? and atual.ID_VARIAVEL = x.ID_VARIAVEL "
+			+ "left join Processos.PROCESSO_ETAPAS origemExec on origemExec.ID_PROCESSO_ETAPA = atual.ID_PROCESSO_ETAPA "
+			+ "left join Processos.PROTOCOLOS_ETAPAS origemEtapa on origemEtapa.ID_PROTOCOLO_ETAPA = origemExec.ID_PROTOCOLO_ETAPA "
 			+ "left join Processos.PROCESSO_VARIAVEL_VALORES v on v.ID_PROCESSO_ETAPA = coalesce(localv.ID_PROCESSO_ETAPA, atual.ID_PROCESSO_ETAPA) and v.ID_VARIAVEL = x.ID_VARIAVEL "
 			+ "where fv.ID_FORMULARIO = ? order by fv.NR_ORDEM";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
@@ -532,6 +535,9 @@ public final class PreenchimentoEtapaService {
 						default -> null;
 					};
 					campos.put( new JSONObject().put( "id", linha.getString( "ID_VARIAVEL" ) ).put( "codigo", linha.getString( "CD_VARIAVEL" ) )
+						.put( "ordem", linha.getInt( "NR_ORDEM" ) )
+						.put( "preenchidoEm", linha.getString( "ID_ETAPA_ANTERIOR" ) != null && !idEtapa.toString().equals( linha.getString( "ID_ETAPA_ANTERIOR" ) )
+							? linha.getString( "ETAPA_ANTERIOR" ) : "" )
 						.put( "nome", linha.getString( "DS_NOME_ALTERNATIVO" ) == null ? linha.getString( "DS_NOME" ) : linha.getString( "DS_NOME_ALTERNATIVO" ) )
 						.put( "textoAjuda", linha.getString( "DS_TEXTO_AJUDA" ) == null ? "" : linha.getString( "DS_TEXTO_AJUDA" ) )
 						.put( "tipo", tipo ).put( "acesso", linha.getString( "TP_ACESSO" ) )
@@ -542,6 +548,27 @@ public final class PreenchimentoEtapaService {
 			}
 		}
 		return campos;
+	}
+
+	private JSONArray itensFormulario( Conexao conexao, UUID idFormulario, JSONArray campos ) throws Exception {
+
+		List<JSONObject> itens = new ArrayList<>();
+		for( int i = 0; i < campos.length(); i++ ) {
+			JSONObject campo = campos.getJSONObject( i );
+			itens.add( new JSONObject().put( "tipo", "campo" ).put( "idVariavel", campo.getString( "id" ) ).put( "ordem", campo.getInt( "ordem" ) ) );
+		}
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?" ) ) {
+			consulta.setObject( 1, idFormulario );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while ( linhas.next() ) itens.add( new JSONObject().put( "tipo", linhas.getString( 1 ) ).put( "ordem", linhas.getInt( 2 ) )
+					.put( "titulo", linhas.getString( 3 ) == null ? "" : linhas.getString( 3 ) )
+					.put( "conteudo", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) ) );
+			}
+		}
+		itens.sort( ( a, b ) -> Integer.compare( a.optInt( "ordem" ), b.optInt( "ordem" ) ) );
+		JSONArray resultado = new JSONArray();
+		for( JSONObject item : itens ) resultado.put( item );
+		return resultado;
 	}
 
 	private Map<String, JSONArray> opcoesDoFormulario( Conexao conexao, UUID idEtapa, UUID idProcesso, UUID idFormulario ) throws Exception {

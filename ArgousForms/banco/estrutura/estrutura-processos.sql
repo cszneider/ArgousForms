@@ -63,6 +63,7 @@ CREATE TABLE Processos.PROTOCOLO_VERSOES
 	SN_GESTOR_FINALIZA Boolean NOT NULL,
 	TX_SCRIPT_INICIALIZACAO Text NULL ,
 	TX_SCRIPT_FINALIZACAO Text NULL ,
+	VL_TAMANHO_DECISAO Smallint NULL CONSTRAINT ck_versao_tamanho_decisao CHECK (VL_TAMANHO_DECISAO IS NULL OR VL_TAMANHO_DECISAO >= 48),
     CONSTRAINT ck_protocolo_versao_publicacao CHECK ((NR_VERSAO = -1 AND TP_SITUACAO = 'R' AND ID_USUARIO_PUBLICOU IS NULL AND DT_PUBLICACAO IS NULL) OR (NR_VERSAO > 0 AND TP_SITUACAO = 'P' AND ID_USUARIO_PUBLICOU IS NOT NULL AND DT_PUBLICACAO IS NOT NULL)),
  primary key (ID_PROTOCOLO_VERSAO)
 );
@@ -78,6 +79,8 @@ CREATE TABLE Processos.FORMULARIOS
 	TX_SCRIPT_AO_FECHAR Text NULL ,
  primary key (ID_FORMULARIO)
 );
+
+COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.VL_TAMANHO_DECISAO IS 'M-01 (a3): tamanho, em px, de todos os losangos de decisão deste fluxo (mínimo 48). Nulo: padrão do editor (72).';
 
 COMMENT ON COLUMN Processos.FORMULARIOS.TX_SCRIPT_AO_ABRIR IS 'Script executado a cada abertura do formulário (distinto do script de inicialização da etapa, que roda uma vez por passagem).';
 COMMENT ON COLUMN Processos.FORMULARIOS.TX_SCRIPT_AO_FECHAR IS 'Script executado a cada fechamento do formulário.';
@@ -99,7 +102,14 @@ CREATE TABLE Processos.PROTOCOLOS_ETAPAS
 	TP_RESULTADO_PADRAO Char(1) NULL Check (TP_RESULTADO_PADRAO IS NULL OR TP_RESULTADO_PADRAO IN ('P', 'N')),
 	NR_PRAZO Smallint NULL Check (NR_PRAZO IS NULL OR NR_PRAZO > 0),
 	TP_UNIDADE_PRAZO Char(1) NULL Check (TP_UNIDADE_PRAZO IS NULL OR TP_UNIDADE_PRAZO IN ('U', 'C', 'H')),
+	VL_LARGURA Smallint NULL CONSTRAINT ck_etapa_largura CHECK (VL_LARGURA IS NULL OR VL_LARGURA >= 120),
+	VL_ALTURA Smallint NULL CONSTRAINT ck_etapa_altura CHECK (VL_ALTURA IS NULL OR VL_ALTURA >= 48),
+	NR_POSICAO_FIM_X Integer NULL ,
+	NR_POSICAO_FIM_Y Integer NULL ,
  primary key (ID_PROTOCOLO_ETAPA),
+	-- M-01 (a3): largura e altura juntas; posição do Fim com X e Y juntos.
+	CONSTRAINT ck_etapa_tamanho CHECK ((VL_LARGURA IS NULL) = (VL_ALTURA IS NULL)),
+	CONSTRAINT ck_etapa_posicao_fim CHECK ((NR_POSICAO_FIM_X IS NULL) = (NR_POSICAO_FIM_Y IS NULL)),
 	-- M-01 (b): prazo e unidade juntos; concentrador não tem prazo.
 	CONSTRAINT ck_etapa_prazo CHECK ((NR_PRAZO IS NULL) = (TP_UNIDADE_PRAZO IS NULL) AND (TP_BLOCO = 'E' OR NR_PRAZO IS NULL)),
 	-- M-01: etapa (E) tem formulário; concentrador (J) não tem formulário, documento nem resultado padrão.
@@ -107,6 +117,9 @@ CREATE TABLE Processos.PROTOCOLOS_ETAPAS
 	CONSTRAINT ck_concentrador CHECK (TP_BLOCO = 'E' OR (JS_GERACAO_DOCUMENTOS IS NULL AND TP_RESULTADO_PADRAO IS NULL))
 );
 
+COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.VL_LARGURA IS 'M-01 (a3): largura do bloco no fluxo, em px (mínimo 120). Nulo: tamanho padrão do editor. O concentrador tem tamanho fixo.';
+COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.VL_ALTURA IS 'M-01 (a3): altura do bloco no fluxo, em px (mínimo 48). Preenchida junto com VL_LARGURA.';
+COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.NR_POSICAO_FIM_X IS 'M-01 (a3): posição do ícone de Fim desta etapa final no fluxo. Nulo: o editor sugere uma posição uma vez e grava. Mover a etapa não move o Fim.';
 COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.TP_BLOCO IS 'E: etapa (formulário e ação humana); J: concentrador (junção de ramos paralelos, sem formulário nem destinatários).';
 COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.TP_UNIDADE_PRAZO IS 'U: dias úteis (segunda a sexta, ainda sem feriados), vence no fim do dia; C: dias corridos, vence no fim do dia; H: horas exatas. Fuso: Cadastro.INSTITUICAO.CD_FUSO_HORARIO.';
 COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.TP_RESULTADO_PADRAO IS 'Resultado do Processo quando termina nesta etapa final: P positivo, N negativo. Obrigatório em toda etapa final na publicação.';
@@ -154,8 +167,34 @@ CREATE TABLE Processos.FORMULARIO_VARIAVEIS
 	TX_SCRIPT_ON_BLUR Text NULL ,
 	DS_NOME_ALTERNATIVO Varchar(255) NULL ,
 	DS_TEXTO_AJUDA Text NULL ,
- primary key (ID_FORMULARIO,ID_VARIAVEL)
+ primary key (ID_FORMULARIO,ID_VARIAVEL),
+	-- M-04: E preenche (ou corrige) nesta etapa; L só exibe. Ordem compartilhada com FORMULARIO_ELEMENTOS.
+	CONSTRAINT ck_formulario_acesso CHECK (TP_ACESSO IN ('E', 'L')),
+	CONSTRAINT ck_formulario_ordem CHECK (NR_ORDEM > 0)
 );
+
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.TP_ACESSO IS 'M-04: E o campo é preenchido nesta etapa (se já tinha valor de etapa anterior, pode ser corrigido); L só exibe.';
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.NR_ORDEM IS 'Posição no formulário, numa sequência única com FORMULARIO_ELEMENTOS (validada por trigger ao fim da transação).';
+
+CREATE TABLE Processos.FORMULARIO_ELEMENTOS
+(
+	ID_ELEMENTO UUID NOT NULL,
+	ID_FORMULARIO UUID NOT NULL,
+	TP_ELEMENTO Char(1) NOT NULL CONSTRAINT ck_elemento_tipo CHECK (TP_ELEMENTO IN ('S', 'T', 'D')),
+	NR_ORDEM Smallint NOT NULL CONSTRAINT ck_elemento_ordem CHECK (NR_ORDEM > 0),
+	DS_TITULO Varchar(120) NULL ,
+	TX_CONTEUDO Text NULL ,
+ primary key (ID_ELEMENTO),
+	-- M-04: S título de seção (só título); T texto de orientação (só texto, sem formatação); D divisor (nada).
+	CONSTRAINT ck_elemento_conteudo CHECK ((TP_ELEMENTO = 'S' AND BTRIM(COALESCE(DS_TITULO, '')) <> '' AND TX_CONTEUDO IS NULL)
+	  OR (TP_ELEMENTO = 'T' AND BTRIM(COALESCE(TX_CONTEUDO, '')) <> '' AND DS_TITULO IS NULL)
+	  OR (TP_ELEMENTO = 'D' AND DS_TITULO IS NULL AND TX_CONTEUDO IS NULL))
+);
+
+CREATE INDEX ElementoPorOrdem ON Processos.FORMULARIO_ELEMENTOS (ID_FORMULARIO, NR_ORDEM);
+
+COMMENT ON TABLE Processos.FORMULARIO_ELEMENTOS IS 'M-04: itens visuais do formulário da etapa (título de seção, texto de orientação, divisor), intercalados com os campos pela ordem compartilhada com FORMULARIO_VARIAVEIS.';
+COMMENT ON COLUMN Processos.FORMULARIO_ELEMENTOS.TP_ELEMENTO IS 'S título de seção; T texto de orientação; D divisor.';
 
 COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.TX_SCRIPT_ON_CHANGE IS 'Script do campo neste formulário ao mudar o valor; pode controlar visibilidade e obrigatoriedade de outros campos. O backend reproduz o estado efetivo antes de aceitar os dados.';
 COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.DS_NOME_ALTERNATIVO IS 'Rótulo do campo neste formulário, quando diferente do nome da variável.';
@@ -168,12 +207,19 @@ CREATE TABLE Processos.ENCAMINHAMENTOS
 	TX_TESTE Text NULL ,
 	ID_PROXIMA_ETAPA UUID   NOT NULL,
 	ID_PROXIMO_ENCAMINHAMENTO UUID   NULL ,
+	DS_ROTULO Varchar(40) NULL CONSTRAINT ck_encaminhamento_rotulo CHECK (DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> ''),
+	NR_POSICAO_X Integer NULL ,
+	NR_POSICAO_Y Integer NULL ,
  primary key (ID_ENCAMINHAMENTO),
+	-- M-01 (a3): posição do losango, X e Y juntos, só em teste (T): cada T é um losango.
+	CONSTRAINT ck_encaminhamento_posicao CHECK ((NR_POSICAO_X IS NULL) = (NR_POSICAO_Y IS NULL) AND (TP_ENCAMINHAMENTO = 'T' OR NR_POSICAO_X IS NULL)),
 	-- E direto: sem teste. T teste (verdadeiro dispara e para a cadeia) e C condicional (verdadeiro dispara e continua): teste obrigatório.
 	CONSTRAINT ck_encaminhamento_teste CHECK ((TP_ENCAMINHAMENTO = 'E' AND TX_TESTE IS NULL)
 	  OR (TP_ENCAMINHAMENTO IN ('T', 'C') AND BTRIM(COALESCE(TX_TESTE, '')) <> ''))
 );
 
+COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.DS_ROTULO IS 'M-01 (a2): rótulo curto do ramo no fluxo ("Sim", "Não", "Acima de R$ 10 mil"). Opcional; sem rótulo, a tela mostra a condição encurtada. A decisão em si não tem nome.';
+COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.NR_POSICAO_X IS 'M-01 (a3): posição do losango deste teste (T) no fluxo. Nulo: o editor sugere uma posição uma vez e grava. Só em T.';
 COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.TP_ENCAMINHAMENTO IS 'E direto (dispara e continua a cadeia); T teste (verdadeiro dispara e para; falso continua); C condicional (verdadeiro dispara e continua; falso continua sem disparar).';
 
 CREATE TABLE Processos.PROTOCOLO_ETAPA_DESTINATARIOS
@@ -185,8 +231,15 @@ CREATE TABLE Processos.PROTOCOLO_ETAPA_DESTINATARIOS
 	CD_TAG_GRUPO Varchar(30) NULL ,
 	CD_TAG_USUARIO Varchar(30) NULL ,
 	CD_TAG_VINCULO Varchar(30) NULL ,
+	TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F' CONSTRAINT ck_destinatario_referencia CHECK (TP_REFERENCIA IN ('F', 'O', 'I', 'E')),
+	ID_ETAPA_REFERENCIA UUID NULL ,
+	TP_PAPEL Char(1) NOT NULL DEFAULT 'R' CONSTRAINT ck_destinatario_papel CHECK (TP_PAPEL IN ('R', 'S')),
  primary key (ID_ETAPA_DESTINATARIO)
 );
+
+COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.TP_REFERENCIA IS 'M-05: F fixo (pessoa, grupo e/ou tags); O grupo de origem do processo, opcionalmente filtrado por tag de usuário ou de vínculo; I quem iniciou o processo; E quem executou a etapa ID_ETAPA_REFERENCIA (última passagem concluída). Combinações validadas por Processos.validar_referencia_destinatario.';
+COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.ID_ETAPA_REFERENCIA IS 'M-05: só para TP_REFERENCIA = E; etapa (de execução) da mesma versão do Protocolo.';
+COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.TP_PAPEL IS 'M-05: R responsável (vê a etapa desde o início); S substituto (acionado quando DT_LIMITE vence). Cada etapa precisa de ao menos uma regra R para publicar.';
 
 CREATE TABLE Processos.PROTOCOLO_GESTORES_ELEGIVEIS
 (
@@ -335,9 +388,11 @@ CREATE TABLE Processos.PROCESSO_ETAPAS
 	DT_ASSUMIU Timestamp with time zone NULL  Check (DT_ASSUMIU > DT_DISPONIBILIZACAO ),
 	DT_FINALIZACAO Timestamp with time zone NULL  Check (DT_FINALIZACAO > DT_ASSUMIU ),
 	DT_LIMITE Timestamp with time zone NULL Check (DT_LIMITE IS NULL OR DT_LIMITE > DT_DISPONIBILIZACAO),
+	DT_LIMITE_SUBSTITUTO Timestamp with time zone NULL Check (DT_LIMITE_SUBSTITUTO IS NULL OR DT_LIMITE_SUBSTITUTO > DT_LIMITE),
  primary key (ID_PROCESSO_ETAPA)
 );
 
+COMMENT ON COLUMN Processos.PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO IS 'M-05: prazo do substituto, calculado pelo banco (Processos.definir_limite_substituto): DT_LIMITE + o mesmo prazo da etapa. Nulo sem prazo ou sem regra de substituto; aí o gestor do processo é acionado em DT_LIMITE.';
 COMMENT ON COLUMN Processos.PROCESSO_ETAPAS.DT_LIMITE IS 'Prazo desta passagem, calculado pelo banco ao inserir (Processos.definir_limite_etapa) a partir do prazo da etapa do Protocolo.';
 
 CREATE TABLE Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS
@@ -408,10 +463,35 @@ CREATE TABLE Processos.PROCESSO_ETAPA_RESPONSAVEIS
 	ID_USUARIO_SISTEMA UUID   NOT NULL,
 	DT_INICIO Timestamp with time zone NOT NULL,
 	DT_FIM Timestamp with time zone NULL ,
-	TP_FIM Char(1) NULL ,
+	TP_FIM Char(1) NULL CONSTRAINT ck_responsavel_fim CHECK (TP_FIM IN ('C', 'D', 'A', 'T')),
 	DS_OBSERVACOES Text NULL ,
  primary key (ID_ETAPA_RESPONSAVEL)
 );
+
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM IS 'M-05: C concluiu; D devolveu à fila (o que preencheu fica salvo); A outra pessoa assumiu (substituto ou gestor); T o gestor do processo transferiu.';
+
+CREATE TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR
+(
+	ID_ACAO_GESTOR UUID NOT NULL,
+	ID_PROCESSO_ETAPA UUID NOT NULL,
+	ID_USUARIO_GESTOR UUID NOT NULL,
+	TP_ACAO Char(1) NOT NULL CONSTRAINT ck_acao_gestor_tipo CHECK (TP_ACAO IN ('D', 'P', 'G', 'A')),
+	ID_USUARIO_DESTINO UUID NULL ,
+	ID_GRUPO Integer NULL ,
+	DS_MOTIVO Text NOT NULL CONSTRAINT ck_acao_gestor_motivo CHECK (BTRIM(DS_MOTIVO) <> ''),
+	DT_INCLUSAO Timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ primary key (ID_ACAO_GESTOR),
+	CONSTRAINT ck_acao_gestor_destino CHECK (
+	     (TP_ACAO = 'P' AND ID_USUARIO_DESTINO IS NOT NULL AND ID_GRUPO IS NULL)
+	  OR (TP_ACAO = 'G' AND ID_GRUPO IS NOT NULL AND ID_USUARIO_DESTINO IS NULL)
+	  OR (TP_ACAO IN ('D', 'A') AND ID_USUARIO_DESTINO IS NULL AND ID_GRUPO IS NULL))
+);
+
+CREATE INDEX AcoesGestorPorEtapa ON Processos.PROCESSO_ETAPA_ACOES_GESTOR (ID_PROCESSO_ETAPA, DT_INCLUSAO);
+
+COMMENT ON TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR IS 'M-05: ações do gestor do processo sobre uma etapa, com motivo. Histórico imutável. A última ação diz quem pode assumir: G pessoas vinculadas ao grupo; D regras da etapa; P e A a pessoa já é a responsável.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ACOES_GESTOR.TP_ACAO IS 'D devolveu à fila; P transferiu para pessoa (ID_USUARIO_DESTINO); G transferiu para grupo (ID_GRUPO); A assumiu ele mesmo.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ACOES_GESTOR.DT_INCLUSAO IS 'Gerado pelo banco (Processos.registrar_acao_gestor).';
 
 CREATE TABLE Processos.PROCESSO_CONSULTAS
 (
@@ -634,6 +714,7 @@ ALTER TABLE Processos.PROCESSOS add  foreign key (ID_PROTOCOLO_VERSAO) REFERENCE
 ALTER TABLE Processos.PROTOCOLOS_ETAPAS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.FORMULARIO_VARIAVEIS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.FORMULARIO_ELEMENTOS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.ENCAMINHAMENTOS add  foreign key (ID_PROXIMA_ETAPA) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA)  on update restrict  on delete restrict ;
 
@@ -707,6 +788,16 @@ ALTER TABLE Processos.PROCESSO_VARIAVEL_OPCOES add foreign key (ID_PROCESSO_ETAP
 ALTER TABLE Processos.PROCESSO_VARIAVEL_VALORES add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROCESSO_VARIAVEIS_ATUAIS add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
+
+ALTER TABLE Processos.PROTOCOLO_ETAPA_DESTINATARIOS add  foreign key (ID_ETAPA_REFERENCIA) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA)  on update restrict  on delete restrict ;
+
+ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
+
+ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_USUARIO_GESTOR) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA)  on update restrict  on delete restrict ;
+
+ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_USUARIO_DESTINO) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA)  on update restrict  on delete restrict ;
+
+ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_GRUPO) REFERENCES Cadastro.GRUPOS (ID_GRUPO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROCESSO_ETAPA_RESPONSAVEIS add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
 

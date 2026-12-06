@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Backdrop,
@@ -104,8 +104,9 @@ function Vazio({ titulo, descricao, acao, aoClicar }) {
   );
 }
 
-export default function Protocolos({ usuarioId, usuarioPapeis = [] }) {
+export default function Protocolos({ usuarioId, usuarioPapeis = [], protocoloInicial, formularioInicial }) {
   const { t, locale } = useI18n();
+  const encaminhamentoAplicado = useRef(false);
   const [carregado, setCarregado] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [protocolos, setProtocolos] = useState([]);
@@ -145,6 +146,20 @@ export default function Protocolos({ usuarioId, usuarioPapeis = [] }) {
       .finally(() => { if (!cancelado) setCarregado(true); });
     return () => { cancelado = true; };
   }, [usuarioId]);
+
+  useEffect(() => {
+    if (encaminhamentoAplicado.current || !protocoloInicial || !protocolos.some((item) => item.id === protocoloInicial)) return;
+    encaminhamentoAplicado.current = true;
+    executar('CONSULTAR_PROTOCOLO', { idProtocolo: protocoloInicial })
+      .then((completo) => {
+        if (!completo.rascunho) throw new Error(t('Este Protocolo não possui rascunho para edição.'));
+        setProtocolos((atuais) => atuais.map((item) => item.id === protocoloInicial ? completo : item));
+        setSelecionado(protocoloInicial);
+        setArea('formularios');
+        setFormularioAberto(formularioInicial || null);
+      })
+      .catch((falha) => setErro(falha.message));
+  }, [protocoloInicial, formularioInicial, protocolos]);
 
   useEffect(() => {
     if (!buscandoVariaveis) return;

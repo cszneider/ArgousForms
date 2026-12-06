@@ -3,6 +3,7 @@ package br.com.argousForms.pessoas;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Logger;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -12,6 +13,8 @@ import quatro.sql.PoolDeConexoes;
 import quatro.sql.Query;
 
 public final class PessoasUsuariosService {
+
+	private static final Logger LOG = Logger.getLogger( PessoasUsuariosService.class.getName() );
 
 	public JSONObject contextoOrganizacao( UUID idUsuario ) throws Exception {
 
@@ -81,13 +84,14 @@ public final class PessoasUsuariosService {
 
 	public JSONObject consultar( UUID idPessoa, UUID idUsuario ) throws Exception {
 
+		long inicioMedicao = System.nanoTime();
 		if( idPessoa == null && idUsuario == null ) throw new IllegalArgumentException( "Informe a Pessoa ou o Usuário." );
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			JSONObject dados;
 			try ( Query query = new Query( conexao ) ) {
 				query.setSQL( idUsuario == null
-					? "select p.*, u.ID_USUARIO_SISTEMA, u.DS_EMAIL, u.DS_CELULAR, u.SN_EMAIL_INSTITUCIONAL, u.SN_CELULAR_INSTITUCIONAL, u.DT_EXCLUSAO as DT_EXCLUSAO_USUARIO from Cadastro.PESSOAS p left join Cadastro.USUARIOS_SISTEMA u on u.ID_PESSOA = p.ID_PESSOA where p.ID_PESSOA = :id and p.DT_EXCLUSAO is null"
-					: "select p.*, u.ID_USUARIO_SISTEMA, u.DS_EMAIL, u.DS_CELULAR, u.SN_EMAIL_INSTITUCIONAL, u.SN_CELULAR_INSTITUCIONAL, u.DT_EXCLUSAO as DT_EXCLUSAO_USUARIO from Cadastro.PESSOAS p join Cadastro.USUARIOS_SISTEMA u on u.ID_PESSOA = p.ID_PESSOA where u.ID_USUARIO_SISTEMA = :id" );
+					? "select p.*, to_char(u.DT_INCLUSAO, 'YYYY-MM-DD') as DT_CADASTRO, u.ID_USUARIO_SISTEMA, u.DS_EMAIL, u.DS_CELULAR, u.SN_EMAIL_INSTITUCIONAL, u.SN_CELULAR_INSTITUCIONAL, u.DT_EXCLUSAO as DT_EXCLUSAO_USUARIO from Cadastro.PESSOAS p left join Cadastro.USUARIOS_SISTEMA u on u.ID_PESSOA = p.ID_PESSOA where p.ID_PESSOA = :id and p.DT_EXCLUSAO is null"
+					: "select p.*, to_char(u.DT_INCLUSAO, 'YYYY-MM-DD') as DT_CADASTRO, u.ID_USUARIO_SISTEMA, u.DS_EMAIL, u.DS_CELULAR, u.SN_EMAIL_INSTITUCIONAL, u.SN_CELULAR_INSTITUCIONAL, u.DT_EXCLUSAO as DT_EXCLUSAO_USUARIO from Cadastro.PESSOAS p join Cadastro.USUARIOS_SISTEMA u on u.ID_PESSOA = p.ID_PESSOA where u.ID_USUARIO_SISTEMA = :id" );
 				query.setParameter( "id", ( idUsuario == null ? idPessoa : idUsuario ).toString() );
 				query.executeQuery();
 				if( query.isEmpty() ) return null;
@@ -97,6 +101,7 @@ public final class PessoasUsuariosService {
 				dados.put( "contaExcluida", query.getString( "ID_USUARIO_SISTEMA" ) != null && query.getDate( "DT_EXCLUSAO_USUARIO" ) != null );
 				dados.put( "nome", query.getString( "DS_NOME_PESSOA" ) );
 				dados.put( "nomeSocial", query.getString( "DS_NOME_SOCIAL" ) );
+				dados.put( "inclusao", query.getString( "DT_CADASTRO" ) );
 				dados.put( "idFoto", query.getString( "ID_FOTO" ) );
 				dados.put( "sexo", query.getString( "TP_SEXO" ) );
 				String emailPessoa = query.getString( "DS_END_EMAIL" );
@@ -139,6 +144,7 @@ public final class PessoasUsuariosService {
 				if( !query.isEmpty() ) do { perfis.put( query.getString( "ID_PERFIL" ) ); } while ( query.next() );
 			}
 			dados.put( "perfis", perfis );
+			LOG.info( "CONSULTAR_PERFIL: " + ( System.nanoTime() - inicioMedicao ) / 1_000_000 + " ms" );
 			return dados;
 		}
 	}
