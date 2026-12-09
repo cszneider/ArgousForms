@@ -529,6 +529,60 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "INCLUIR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.incluirEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados ) );
+			return;
+		}
+
+		if( "INCLUIR_DECISAO_SOLTA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.incluirDecisaoSolta( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados ) );
+			return;
+		}
+
+		if( "EXCLUIR_DECISAO_SOLTA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirDecisaoSolta( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idDecisao" ) ) );
+			return;
+		}
+
+		if( "ALTERAR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.alterarEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idEtapa" ), dados ) );
+			return;
+		}
+
+		if( "EXCLUIR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_LIGACAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirLigacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idLigacao" ) ) );
+			return;
+		}
+
+		if( "DEFINIR_ETAPA_INICIAL_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.definirInicio( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.isNull( "idEtapa" ) ? null : uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "DEFINIR_SAIDAS_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.definirSaidas( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idOrigem" ), dados.optJSONArray( "saidas" ) ) );
+			return;
+		}
+
+		if( "VERIFICAR_RASCUNHO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.verificarRascunho( usuario, uuidObrigatorio( dados, "idProtocolo" ) ) );
+			return;
+		}
+
 		if( "SALVAR_POSICOES_FLUXO_PROTOCOLO".equals( operacao ) ) {
 			long inicioOperacao = System.nanoTime();
 			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );

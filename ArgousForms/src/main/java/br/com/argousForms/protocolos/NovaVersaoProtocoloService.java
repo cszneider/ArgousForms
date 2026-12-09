@@ -103,7 +103,19 @@ public final class NovaVersaoProtocoloService {
 				copiarVariaveis( conexao, origem, nova.getIdProtocoloVersao() );
 				Map<UUID, UUID> formularios = copiarFormularios( conexao, origem, nova.getIdProtocoloVersao(), agora );
 				Map<UUID, UUID> documentos = copiarDocumentos( conexao, origem, nova.getIdProtocoloVersao(), agora );
-				copiarFluxo( conexao, origem, nova.getIdProtocoloVersao(), formularios, documentos );
+				Map<UUID, UUID> etapasCopiadas = copiarFluxo( conexao, origem, nova.getIdProtocoloVersao(), formularios, documentos );
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ETAPA_INICIAL, NR_POSICAO_INICIO_X, NR_POSICAO_INICIO_Y from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+					consulta.setObject( 1, origem );
+					try ( ResultSet linha = consulta.executeQuery() ) {
+						if( linha.next() ) {
+							UUID inicioAntigo = linha.getObject( 1, UUID.class );
+							nova.setIdEtapaInicial( inicioAntigo == null ? null : etapasCopiadas.get( inicioAntigo ) );
+							nova.setNrPosicaoInicioX( linha.getObject( 2 ) == null ? null : linha.getInt( 2 ) );
+							nova.setNrPosicaoInicioY( linha.getObject( 3 ) == null ? null : linha.getInt( 3 ) );
+							new ProtocoloVersaoNegocio( conexao, nova ).altera();
+						}
+					}
+				}
 				copiarGestores( conexao, origem, nova.getIdProtocoloVersao() );
 				conexao.commit();
 				return new JSONObject().put( "idProtocolo", idProtocolo.toString() ).put( "idVersao", nova.getIdProtocoloVersao().toString() );
@@ -325,7 +337,7 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
-	private void copiarFluxo( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> formularios, Map<UUID, UUID> documentos ) throws Exception {
+	private Map<UUID, UUID> copiarFluxo( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> formularios, Map<UUID, UUID> documentos ) throws Exception {
 
 		Map<UUID, UUID> etapas = new HashMap<>();
 		Map<UUID, UUID> saidas = new HashMap<>();
@@ -334,12 +346,13 @@ public final class NovaVersaoProtocoloService {
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
 					UUID antigo = linhas.getObject( 1, UUID.class );
+					String bloco = linhas.getString( 11 );
 					UUID formulario = formularios.get( linhas.getObject( 2, UUID.class ) );
-					if( formulario == null ) throw new ArgousFormsApiException( 409, "FLUXO_INCONSISTENTE", "Uma etapa do fluxo não possui formulário nesta versão." );
+					if( "E".equals( bloco ) && formulario == null ) throw new ArgousFormsApiException( 409, "FLUXO_INCONSISTENTE", "Uma etapa do fluxo não possui formulário nesta versão." );
 					ProtocoloEtapa etapa = new ProtocoloEtapa();
 					etapa.setIdProtocoloEtapa( UUID.randomUUID() );
 					etapa.setIdProtocoloVersao( destino );
-					etapa.setTpBloco( linhas.getString( 11 ) );
+					etapa.setTpBloco( bloco );
 					etapa.setIdFormulario( formulario );
 					etapa.setTpResultadoPadrao( linhas.getString( 12 ) );
 					etapa.setNrPrazo( linhas.getObject( 13 ) == null ? null : linhas.getInt( 13 ) );
@@ -370,6 +383,7 @@ public final class NovaVersaoProtocoloService {
 			etapa.setIdEncaminhamento( encaminhamentos.get( item.getValue() ) );
 			new ProtocoloEtapaNegocio( conexao, etapa ).altera();
 		}
+		return etapas;
 	}
 
 	private String remapearDocumentos( String definicao, Map<UUID, UUID> documentos ) throws Exception {

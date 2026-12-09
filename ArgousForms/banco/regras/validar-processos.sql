@@ -8,6 +8,7 @@ DECLARE
     iniciais integer;
     finais integer;
     no_fluxo record;
+    sem_fim text;
     atual uuid;
     tipos text[];
     passos integer;
@@ -26,6 +27,10 @@ BEGIN
     IF NEW.NR_VERSAO = -1 AND (NEW.ID_USUARIO_PUBLICOU IS NOT NULL OR NEW.DT_PUBLICACAO IS NOT NULL) THEN
         RAISE EXCEPTION 'Rascunho não pode conter dados de publicação.';
     END IF;
+    IF NEW.ID_ETAPA_INICIAL IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS
+            WHERE ID_PROTOCOLO_ETAPA = NEW.ID_ETAPA_INICIAL AND ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND TP_BLOCO = 'E') THEN
+        RAISE EXCEPTION 'O Início deve apontar para uma etapa (não concentrador) desta versão.';
+    END IF;
     IF NEW.NR_VERSAO > 0 THEN
         IF NEW.ID_USUARIO_PUBLICOU IS NULL OR NEW.DT_PUBLICACAO IS NULL THEN
             RAISE EXCEPTION 'Versão publicada requer publicador e data de publicação.';
@@ -35,25 +40,68 @@ BEGIN
             RAISE EXCEPTION 'Defina o prefixo do número dos processos antes de publicar o Protocolo.';
         END IF;
 
-        -- Início: exatamente um nó sem entrada, e ele deve ser uma etapa. Fim: etapas sem encaminhamento.
-        SELECT count(*) FILTER (WHERE NOT EXISTS (
-                   SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
-                    WHERE caminho.ID_PROTOCOLO_VERSAO = etapa.ID_PROTOCOLO_VERSAO
-                      AND caminho.ID_PROXIMA_ETAPA = etapa.ID_PROTOCOLO_ETAPA)),
-               count(*) FILTER (WHERE etapa.TP_BLOCO = 'E' AND etapa.ID_ENCAMINHAMENTO IS NULL)
-          INTO iniciais, finais FROM Processos.PROTOCOLOS_ETAPAS etapa
+        -- M-01: o rótulo Início aponta para a etapa inicial; ela não recebe ligações; há ao menos uma etapa final.
+        IF NEW.ID_ETAPA_INICIAL IS NULL THEN
+            RAISE EXCEPTION 'Ligue o Início a uma etapa antes de publicar.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
+                    WHERE caminho.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND caminho.ID_PROXIMA_ETAPA = NEW.ID_ETAPA_INICIAL) THEN
+            RAISE EXCEPTION 'A etapa inicial (apontada pelo Início) não pode receber ligações de outras etapas.';
+        END IF;
+        SELECT count(*) FILTER (WHERE etapa.TP_BLOCO = 'E' AND etapa.ID_ENCAMINHAMENTO IS NULL)
+          INTO finais FROM Processos.PROTOCOLOS_ETAPAS etapa
          WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO;
-        IF iniciais <> 1 OR finais < 1 THEN
-            RAISE EXCEPTION 'Publicação requer uma etapa após o início e pelo menos uma etapa que leve ao fim.';
+        IF finais < 1 THEN
+            RAISE EXCEPTION 'Publicação requer pelo menos uma etapa que leve ao fim.';
+        END IF;
+        -- M-01 (T16): o Fim é um marcador colocado pelo modelador; etapa sem saída e sem Fim não leva a lugar nenhum.
+        SELECT string_agg(etapa.DS_TITULO, ', ' ORDER BY etapa.DS_TITULO) INTO sem_fim
+          FROM Processos.PROTOCOLOS_ETAPAS etapa
+         WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND etapa.TP_BLOCO = 'E'
+           AND etapa.ID_ENCAMINHAMENTO IS NULL AND etapa.NR_POSICAO_FIM_X IS NULL;
+        IF sem_fim IS NOT NULL THEN
+            RAISE EXCEPTION 'Etapa sem saída e sem Fim (não leva a lugar nenhum): %.', sem_fim;
+        END IF;
+
+        -- T16: no rascunho uma ligação pode ficar sem destino (losango sem saída); a publicação exige destino.
+        IF EXISTS (SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
+                    WHERE caminho.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND caminho.ID_PROXIMA_ETAPA IS NULL) THEN
+            RAISE EXCEPTION 'Há ligação sem destino (decisão ou ramo sem etapa ligada). Ligue ou exclua antes de publicar.';
+        END IF;
+
+        -- M-01: toda etapa e todo concentrador alcançáveis a partir do Início (rascunho aceita etapas soltas).
+        WITH RECURSIVE cadeia AS (
+                SELECT etapa.ID_PROTOCOLO_ETAPA AS origem, etapa.ID_ENCAMINHAMENTO AS enc
+                  FROM Processos.PROTOCOLOS_ETAPAS etapa
+                 WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND etapa.ID_ENCAMINHAMENTO IS NOT NULL
+                UNION
+                SELECT c.origem, x.ID_PROXIMO_ENCAMINHAMENTO
+                  FROM cadeia c JOIN Processos.ENCAMINHAMENTOS x ON x.ID_ENCAMINHAMENTO = c.enc
+                 WHERE x.ID_PROXIMO_ENCAMINHAMENTO IS NOT NULL),
+             arestas AS (
+                SELECT c.origem, x.ID_PROXIMA_ETAPA AS destino
+                  FROM cadeia c JOIN Processos.ENCAMINHAMENTOS x ON x.ID_ENCAMINHAMENTO = c.enc),
+             alcancadas AS (
+                SELECT NEW.ID_ETAPA_INICIAL AS id
+                UNION
+                SELECT a.destino FROM alcancadas JOIN arestas a ON a.origem = alcancadas.id)
+        SELECT count(*) INTO iniciais FROM Processos.PROTOCOLOS_ETAPAS etapa
+         WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
+           AND etapa.ID_PROTOCOLO_ETAPA NOT IN (SELECT id FROM alcancadas);
+        IF iniciais > 0 THEN
+            RAISE EXCEPTION 'Há % etapa(s) não ligada(s) ao fluxo que sai do Início. Ligue ou exclua antes de publicar.', iniciais;
+        END IF;
+
+        -- M-01: decisão e paralelo condicional precisam de condição na publicação (no rascunho podem ficar vazios).
+        IF EXISTS (SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
+                    WHERE caminho.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND caminho.TP_ENCAMINHAMENTO IN ('T', 'C')
+                      AND BTRIM(COALESCE(caminho.TX_TESTE, '')) = '') THEN
+            RAISE EXCEPTION 'Há decisão ou ramo condicional sem condição. Preencha a condição antes de publicar.';
         END IF;
 
         -- M-05: a etapa inicial define quem pode abrir o processo: só regras fixas de responsável.
-        IF EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS etapa
-                     JOIN Processos.PROTOCOLO_ETAPA_DESTINATARIOS d ON d.ID_PROTOCOLO_ETAPA = etapa.ID_PROTOCOLO_ETAPA
-                    WHERE etapa.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
-                      AND NOT EXISTS (SELECT 1 FROM Processos.ENCAMINHAMENTOS caminho
-                                       WHERE caminho.ID_PROTOCOLO_VERSAO = etapa.ID_PROTOCOLO_VERSAO
-                                         AND caminho.ID_PROXIMA_ETAPA = etapa.ID_PROTOCOLO_ETAPA)
+        IF EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
+                    WHERE d.ID_PROTOCOLO_ETAPA = NEW.ID_ETAPA_INICIAL
                       AND (d.TP_REFERENCIA <> 'F' OR d.TP_PAPEL <> 'R')) THEN
             RAISE EXCEPTION 'A etapa inicial define quem pode abrir o processo: aceita só regras fixas de responsável (sem substitutos e sem regras que dependem do processo).';
         END IF;
@@ -240,7 +288,7 @@ FOR EACH ROW EXECUTE FUNCTION Processos.validar_etapa_formulario();
 
 CREATE OR REPLACE FUNCTION Processos.validar_encaminhamento() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROXIMA_ETAPA
+    IF NEW.ID_PROXIMA_ETAPA IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROXIMA_ETAPA
                    AND ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO) THEN
         RAISE EXCEPTION 'Destino do encaminhamento pertence a outra versão do Protocolo.';
     END IF;

@@ -176,7 +176,7 @@ public final class ProtocolosService {
 		}
 	}
 
-	private void validarOpcoesPublicaveis( Conexao conexao, UUID idVersao ) throws Exception {
+	void validarOpcoesPublicaveis( Conexao conexao, UUID idVersao ) throws Exception {
 
 		String sql = "select v.DS_NOME, v.JS_DEFINICAO from Processos.PROTOCOLO_VERSAO_VARIAVEIS pv "
 			+ "join Processos.PROTOCOLO_VARIAVEIS x on x.ID_VARIAVEL = pv.ID_VARIAVEL "
@@ -197,6 +197,11 @@ public final class ProtocolosService {
 
 	private void validarFluxoPublicavel( Conexao conexao, UUID idVersao ) throws Exception {
 
+		JSONArray pendenciasFluxo = new FluxoProtocolosService().pendenciasEstrutura( conexao, idVersao );
+		if( pendenciasFluxo.length() > 0 ) {
+			JSONObject primeira = pendenciasFluxo.getJSONObject( 0 );
+			throw new ArgousFormsApiException( 409, primeira.getString( "codigo" ), primeira.getString( "mensagem" ) );
+		}
 		if( !existeSql( conexao, "select 1 from Processos.PROTOCOLO_GESTORES_ELEGIVEIS where ID_PROTOCOLO_VERSAO = ?", idVersao ) ) {
 			throw new ArgousFormsApiException( 409, "GESTOR_ELEGIVEL_OBRIGATORIO", "Defina ao menos uma regra de gestor elegível antes de publicar." );
 		}
@@ -209,10 +214,10 @@ public final class ProtocolosService {
 				}
 			}
 		}
-		if( existeSql( conexao, "select 1 from Processos.PROTOCOLOS_ETAPAS e where e.ID_PROTOCOLO_VERSAO = ? and not exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d where d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA)", idVersao ) ) {
+		if( existeSql( conexao, "select 1 from Processos.PROTOCOLOS_ETAPAS e where e.ID_PROTOCOLO_VERSAO = ? and e.TP_BLOCO = 'E' and not exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d where d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA)", idVersao ) ) {
 			throw new ArgousFormsApiException( 409, "ETAPA_SEM_DESTINATARIO", "Defina ao menos um destinatário em cada etapa antes de publicar." );
 		}
-		if( existeSql( conexao, "select 1 from Processos.PROTOCOLOS_ETAPAS e cross join Cadastro.INSTITUICAO i where e.ID_PROTOCOLO_VERSAO = ? and i.ID_INSTITUICAO = 1 and not i.SN_PERMITIR_DESTINATARIOS_UNICOS and not exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d where d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA and (d.ID_GRUPO is not null or d.CD_TAG_GRUPO is not null or d.CD_TAG_USUARIO is not null or d.CD_TAG_VINCULO is not null))", idVersao ) ) {
+		if( existeSql( conexao, "select 1 from Processos.PROTOCOLOS_ETAPAS e cross join Cadastro.INSTITUICAO i where e.ID_PROTOCOLO_VERSAO = ? and e.TP_BLOCO = 'E' and i.ID_INSTITUICAO = 1 and not i.SN_PERMITIR_DESTINATARIOS_UNICOS and not exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d where d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA and (d.TP_REFERENCIA <> 'F' or d.ID_GRUPO is not null or d.CD_TAG_GRUPO is not null or d.CD_TAG_USUARIO is not null or d.CD_TAG_VINCULO is not null))", idVersao ) ) {
 			throw new ArgousFormsApiException( 409, "DESTINATARIO_NOMINAL", "A política da instituição exige uma regra de destinatários não limitada a um único usuário em cada etapa." );
 		}
 	}

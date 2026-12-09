@@ -1,12 +1,18 @@
 .protocolos-novo-fluxo { position: relative; width: 100%; height: 100%; min-height: 500px; background: #f7f8f7; }
+.protocolos-novo-fluxo.fluxo-novo-posicionando,
+.protocolos-novo-fluxo.fluxo-novo-posicionando .react-flow__pane { cursor: crosshair; }
 .protocolos-novo-fluxo .react-flow__node { width: auto; }
-.fluxo-novo-cartao { display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; width: 232px; min-height: 48px; padding: 11px 12px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px #16211d10; font-family: inherit; text-align: left; cursor: grab; overflow: visible; }
+.fluxo-novo-cartao { position: relative; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; width: 232px; min-height: 48px; padding: 11px 12px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px #16211d10; font-family: inherit; text-align: left; cursor: grab; overflow: visible; }
 .fluxo-novo-cartao strong { overflow: hidden; color: #16211d; font-size: 14px; font-weight: 650; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .fluxo-novo-cartao small { color: #56655f; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fluxo-novo-cartao.compacto { gap: 1px; padding-top: 6px; padding-bottom: 6px; }
 .fluxo-novo-cartao.compacto small, .fluxo-novo-cartao.compacto em { display: none; }
 .fluxo-novo-cartao em { align-self: start; padding: 2px 6px; border-radius: 6px; background: #fdf1e1; color: #8a4a0b; font-size: 11px; font-style: normal; }
 .fluxo-novo-cartao.pendente { border-color: #d5a357; }
+.fluxo-novo-cartao.fora-percurso { border-style: dashed; border-color: #9db0a8; opacity: .92; }
+.fluxo-novo-rotulo-inicio { display: grid; place-items: center; min-width: 88px; height: 36px; padding: 0 14px; border: 1px solid #dce3df; border-radius: 18px; background: #fff; box-shadow: 0 1px 2px #16211d10; color: #334155; font-size: 13px; font-weight: 650; cursor: grab; }
+.fluxo-novo-rotulo-inicio.pendente { border-color: #d5a357; }
+.fluxo-novo-rotulo-inicio.selecionado, .react-flow__node.selected .fluxo-novo-rotulo-inicio { border: 2px solid #1f5c4a; box-shadow: 0 0 0 4px #1f5c4a24; }
 .fluxo-novo-cartao.selecionado, .react-flow__node.selected .fluxo-novo-cartao { border: 2px solid #1f5c4a; box-shadow: 0 0 0 4px #1f5c4a24; }
 .fluxo-novo-cartao:focus-visible { outline: 3px solid #1f5c4a; outline-offset: 3px; }
 .fluxo-novo-tipo { color: #1f5c4a; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
@@ -33,6 +39,7 @@
 .fluxo-novo-final.pendente { border: 2px solid #d5a357; background: #334155; }
 .fluxo-novo-fim-aviso { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #fdf1e1; color: #8a4a0b; font-size: 12px; }
 .protocolos-novo-fluxo .react-flow__handle { opacity: 0; pointer-events: none; }
+.protocolos-novo-fluxo.fluxo-novo-editavel .react-flow__handle { opacity: 1; pointer-events: all; width: 10px; height: 10px; border: 1px solid #126d58; background: #fff; }
 .fluxo-novo-rotulo, .fluxo-novo-mais-ligacao { position: absolute; z-index: 5; transform: translate(-50%, -50%); }
 .fluxo-novo-rotulo { max-width: 150px; overflow: hidden; padding: 2px 7px; border-radius: 6px; background: #fdf1e1; color: #8a4a0b; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .fluxo-novo-mais-ligacao { width: 24px; height: 24px; padding: 0; border: 1px solid #9db0a8; border-radius: 50%; background: #fff; color: #1f5c4a; font-size: 17px; line-height: 1; cursor: pointer; pointer-events: all; }
@@ -43,9 +50,10 @@
 .fluxo-novo-controles span { width: 42px; color: #56655f; font-size: 12px; font-weight: 600; text-align: center; }
 .fluxo-novo-controles i { width: 1px; height: 20px; margin: 0 4px; background: #dce3df; }
 .fluxo-novo-primeira { position: absolute; top: 40%; left: 50%; z-index: 5; display: grid; gap: 24px; width: 350px; transform: translateX(-50%); }
-.fluxo-novo-primeira > button { display: grid; justify-items: center; gap: 8px; padding: 25px; border: 2px dashed #9db0a8; border-radius: 12px; background: #fff; color: #1f5c4a; font-weight: 650; cursor: pointer; }
-.fluxo-novo-primeira > button strong { font-size: 28px; }
-.fluxo-novo-primeira > button small { color: #56655f; font-weight: 400; }
+.fluxo-novo-primeira > button, .fluxo-novo-primeira-dica { display: grid; justify-items: center; gap: 8px; padding: 25px; border: 2px dashed #9db0a8; border-radius: 12px; background: #fff; color: #1f5c4a; font-weight: 650; }
+.fluxo-novo-primeira > button { cursor: pointer; }
+.fluxo-novo-primeira > button strong, .fluxo-novo-primeira-dica strong { font-size: 28px; }
+.fluxo-novo-primeira > button small, .fluxo-novo-primeira-dica small { color: #56655f; font-weight: 400; }
 .fluxo-novo-passos { display: grid; gap: 8px; padding: 18px; border: 1px solid #dce3df; border-radius: 10px; background: #fff; font-size: 13px; }
 .fluxo-novo-passos > button { justify-self: end; border: 0; background: transparent; color: #56655f; cursor: pointer; }
 .fluxo-novo-menu { position: absolute; top: 50%; left: 50%; z-index: 9; display: grid; gap: 4px; min-width: 180px; padding: 12px; transform: translate(-50%, -50%); border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 10px 30px #0002; }

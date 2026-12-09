@@ -154,7 +154,7 @@ public final class ProcessosService {
 			+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_VERSAO = v.ID_PROTOCOLO_VERSAO "
 			+ "join Processos.FORMULARIOS f on f.ID_FORMULARIO = e.ID_FORMULARIO "
 			+ "where p.SN_ATIVO and v.TP_SITUACAO = 'P' and v.NR_VERSAO = (select max(v2.NR_VERSAO) from Processos.PROTOCOLO_VERSOES v2 where v2.ID_PROTOCOLO = p.ID_PROTOCOLO and v2.TP_SITUACAO = 'P') "
-			+ "and not exists (select 1 from Processos.ENCAMINHAMENTOS a where a.ID_PROTOCOLO_VERSAO = v.ID_PROTOCOLO_VERSAO and a.ID_PROXIMA_ETAPA = e.ID_PROTOCOLO_ETAPA) "
+			+ "and e.ID_PROTOCOLO_ETAPA = v.ID_ETAPA_INICIAL "
 			+ "order by v.DS_TITULO";
 		try ( Conexao conexao = PoolDeConexoes.getConexao(); PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ); ResultSet linhas = consulta.executeQuery() ) {
 			while( linhas.next() ) {
@@ -196,7 +196,7 @@ public final class ProcessosService {
 			+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_VERSAO = v.ID_PROTOCOLO_VERSAO "
 			+ "where v.ID_PROTOCOLO_VERSAO = ? and v.TP_SITUACAO = 'P' and p.SN_ATIVO "
 			+ "and v.NR_VERSAO = (select max(v2.NR_VERSAO) from Processos.PROTOCOLO_VERSOES v2 where v2.ID_PROTOCOLO = v.ID_PROTOCOLO and v2.TP_SITUACAO = 'P') "
-			+ "and not exists (select 1 from Processos.ENCAMINHAMENTOS a where a.ID_PROTOCOLO_VERSAO = v.ID_PROTOCOLO_VERSAO and a.ID_PROXIMA_ETAPA = e.ID_PROTOCOLO_ETAPA)";
+			+ "and e.ID_PROTOCOLO_ETAPA = v.ID_ETAPA_INICIAL";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idVersao );
 			try ( ResultSet linha = consulta.executeQuery() ) {

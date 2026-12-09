@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.11 · 05/12/2026**
+**Versão 1.14 · 09/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -567,3 +567,6 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.9 | 24/11/2026 | M-01 (a2): decisão sem nome; rótulo opcional por ramo em `ENCAMINHAMENTOS.DS_ROTULO` (a modelar no CASE). M-02: sem blocos "Gerar documento" e "Notificar" no fluxo (confirmado pelo Carlos). |
 | 1.10 | 04/12/2026 | M-01 (a2/a3) revisto (Carlos): nada se move sozinho; losango e Fim com posição própria (Em paralelo é moldura calculada); "Conclusão" incorporada ao Fim; um losango por teste `T`, com saídas Sim e Não, encadeados; tamanho da etapa e tamanho único do losango por fluxo. Sete colunas novas (aguardando o DDL do CASE). |
 | 1.11 | 05/12/2026 | M-04 decidido: `FORMULARIO_ELEMENTOS` (seção, texto de orientação, divisor) com ordem compartilhada com os campos; `TP_ACESSO` só E/L; condição de exibição por script; scripts do campo por formulário; origem do valor fora do editor por ora (integração a priorizar). |
+| 1.12 | 06/12/2026 | M-01: rótulo Início (`PROTOCOLO_VERSOES.ID_ETAPA_INICIAL`, posição própria); rascunho aceita etapas soltas e condição vazia; publicação exige Início ligado, todas as etapas alcançáveis e condições preenchidas; a regra de quem abre o processo (M-05) usa a etapa do Início. |
+| 1.13 | 07/12/2026 | M-01: Fim é um marcador colocado pelo modelador (posição de Fim na etapa; vazia = sem Fim); Fins na mesma posição aparecem como um só; publicação recusa etapa sem saída e sem Fim. Exclusão de elementos (T16). |
+| 1.14 | 09/12/2026 | M-01: ligação sem destino no rascunho (`ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional), para o losango existir sem saídas; publicação exige destino. Excluir ligação nunca cria outra. |

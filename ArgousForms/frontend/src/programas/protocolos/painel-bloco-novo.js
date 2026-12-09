@@ -195,8 +195,14 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
   const etapas = fluxo?.etapas || [];
   const origem = selecionado?.startsWith('decisao-') ? selecionado.slice(8).replace(/-\d+$/, '')
     : selecionado?.replace(/^(paralelo|fim)-/, '');
-  const etapa = etapas.find((item) => item.id === (selecionado === 'inicio-visual' ? fluxo?.inicio : origem));
-  const tipo = selecionado === 'inicio-visual' || selecionado === fluxo?.inicio ? 'inicio' : selecionado?.startsWith('decisao-') ? 'decisao'
+  const idInicial = fluxo?.idEtapaInicial ?? fluxo?.inicio;
+  const fimAgrupado = selecionado === 'fim-solto' || selecionado?.startsWith('fim@');
+  const coordsFim = selecionado?.startsWith('fim@') ? selecionado.slice(4).split(':').map(Number) : null;
+  const etapasDoFim = coordsFim ? etapas.filter((item) => item.tipoBloco === 'E' && Number(item.fimX) === coordsFim[0] && Number(item.fimY) === coordsFim[1]
+    && !(fluxo?.ligacoes || []).some((ligacao) => ligacao.origem === item.id)) : [];
+  const etapa = etapasDoFim.length === 1 ? etapasDoFim[0] : etapas.find((item) => item.id === (selecionado === 'rotulo-inicio' ? idInicial : origem));
+  const decisaoSolta = selecionado?.startsWith('decisao-solta-');
+  const tipo = fimAgrupado ? 'fim' : decisaoSolta ? 'decisao' : selecionado === 'rotulo-inicio' ? 'inicio' : selecionado === idInicial ? 'inicio' : selecionado?.startsWith('decisao-') ? 'decisao'
     : selecionado?.startsWith('paralelo-') ? 'paralelo'
       : selecionado?.startsWith('fim-') ? 'fim' : etapa?.tipoBloco === 'J' ? 'concentrador' : 'etapa';
   const saidas = fluxo?.ligacoes?.filter((item) => item.origem === etapa?.id) || [];
@@ -214,10 +220,11 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
     <button type="button" className="painel-bloco-fechar" aria-label="Fechar painel" onClick={aoFechar}>×</button>
     {erro && <Alert severity="error">{erro}</Alert>}
     {erroSalvamento && <Alert severity="error">{erroSalvamento}</Alert>}
-    {tipo === 'inicio' && !etapa && <><div className="painel-bloco-topo"><span>INÍCIO</span></div>
-      <h2>Primeira etapa do Protocolo</h2><p>Adicione uma etapa para definir quem pode abrir este processo e qual formulário será preenchido.</p>
+    {tipo === 'inicio' && selecionado === 'rotulo-inicio' && !etapa && <><div className="painel-bloco-topo"><span>INÍCIO</span></div>
+      <h2>Início do processo</h2><p className="painel-bloco-aviso">Ainda não ligado — arraste uma ligação do rótulo Início até a primeira etapa.</p>
+      <p>O protocolo começa na etapa ligada ao Início. Adicione uma etapa no canvas e conecte-a ao rótulo.</p>
       {editavel && <button type="button" className="painel-bloco-link" onClick={() => document.querySelector('.fluxo-novo-primeira button')?.click()}>
-        + Criar formulário de abertura</button>}</>}
+        + Adicionar primeira etapa</button>}</>}
     {etapa && ['inicio', 'etapa'].includes(tipo) && <PainelEtapa etapa={etapa} inicial={tipo === 'inicio'} dados={{ ...dados, etapasFluxo: etapas }}
       permitirUnicos={fluxo?.permitirDestinatariosUnicos !== false}
       editavel={editavel} catalogo={catalogo} aoAtualizar={aoAtualizar} aoRemover={aoRemover} aoAbrirFormulario={aoAbrirFormulario} />}
@@ -226,13 +233,17 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
     {tipo === 'paralelo' && <><div className="painel-bloco-topo"><span>EM PARALELO</span></div><h2>Saídas de “{etapa?.titulo}”</h2>
       <p>As etapas dos ramos podem ocorrer ao mesmo tempo. O concentrador aguarda os ramos ativos.</p>
       {editavel && <button type="button" className="painel-bloco-remover" onClick={() => aoRemoverEstrutura('paralelo', etapa.id)}>Remover paralelo do fluxo</button>}</>}
-    {tipo === 'decisao' && testeAtual && <><div className="painel-bloco-topo decisao"><span>◆ DECISÃO · APÓS “{etapa?.titulo}”</span></div>
+    {decisaoSolta && <><div className="painel-bloco-topo decisao"><span>DECISÃO</span></div>
+      <h2>Decisão</h2><p className="painel-bloco-aviso">Condição ainda não definida</p>
+      <p>Ligue uma etapa a este losango e depois ligue as saídas. Nada é criado automaticamente.</p></>}
+    {tipo === 'decisao' && !decisaoSolta && testeAtual && <><div className="painel-bloco-topo decisao"><span>◆ DECISÃO · APÓS “{etapa?.titulo}”</span></div>
       <h2>{testeAtual.teste && testeAtual.teste !== 'false' ? testeAtual.teste : `Condição ${indiceDecisao + 1}`}</h2>
       <p>Se a condição for verdadeira, o processo segue pelo Sim. Se não, segue pelo Não.</p>
       <section className="painel-bloco-secao"><h3>Condição</h3>
-        {(!testeAtual.teste || testeAtual.teste === 'false') && <small className="painel-bloco-aviso">Condição ainda não definida</small>}
+        {(!testeAtual.teste || !String(testeAtual.teste).trim()) && <small className="painel-bloco-aviso">Condição ainda não definida</small>}
         <TextField size="small" fullWidth multiline minRows={2} label="Fórmula da condição"
-          defaultValue={testeAtual.teste === 'false' ? '' : testeAtual.teste || ''} disabled={!editavel}
+          defaultValue={testeAtual.teste && String(testeAtual.teste).trim() !== 'false' ? testeAtual.teste : ''} disabled={!editavel}
+          placeholder="Não"
           onBlur={(evento) => { const teste = evento.target.value.trim() || 'false'; if (teste !== testeAtual.teste) aoAtualizarLigacoes(etapa.id,
             saidas.map((item) => item === testeAtual ? { ...item, teste } : item)); }} />
         <small>Use o código técnico dos campos. O montador de condições chegará com o motor de scripts.</small>
@@ -253,14 +264,20 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
           : <p>Vai para a próxima decisão.</p>}</div>
         {editavel && <button type="button" className="painel-bloco-link" onClick={() => aoAtualizarLigacoes(etapa.id,
           [...saidas.slice(0, indiceDecisao + 1), { origem: etapa.id, destino: alternativa?.destino || testeAtual.destino,
-            tipo: 'T', teste: 'false', rotulo: '', x: Number(testeAtual.x ?? etapa.x ?? 280) + 180,
+            tipo: 'T', teste: '', rotulo: '', x: Number(testeAtual.x ?? etapa.x ?? 280) + 180,
             y: Number(testeAtual.y ?? etapa.y ?? 160) + 130 }, ...saidas.slice(indiceDecisao + 1)])}>
           + Outra condição no Não</button>}
         <small>Cria um novo losango na saída Não. Para mais saídas, encadeie losangos.</small>
       </section></>}
-    {tipo === 'decisao' && editavel && <button type="button" className="painel-bloco-remover"
+    {tipo === 'decisao' && !decisaoSolta && editavel && <button type="button" className="painel-bloco-remover"
       onClick={() => aoRemoverEstrutura('decisao', etapa.id)}>Remover decisão do fluxo</button>}
-    {tipo === 'fim' && !etapa && <><div className="painel-bloco-topo"><span>FIM</span></div>
+    {fimAgrupado && etapasDoFim.length !== 1 && <><div className="painel-bloco-topo"><span>FIM</span></div>
+      <h2>Fim</h2>
+      {selecionado === 'fim-solto' ? <p>Ligue uma etapa sem saída a este marcador. Cada etapa guarda o próprio Fim; se ficarem na mesma posição, a tela mostra um só.</p>
+        : <><p>Estas etapas encerram neste Fim. Mover o marcador move todas.</p>
+          {etapasDoFim.map((item) => <p key={item.id}>{item.titulo}</p>)}</>}
+    </>}
+    {tipo === 'fim' && !fimAgrupado && !etapa && <><div className="painel-bloco-topo"><span>FIM</span></div>
       <h2>Fim do processo</h2><p>Adicione uma etapa para configurar o resultado e a confirmação do gestor.</p></>}
     {tipo === 'fim' && etapa && <><div className="painel-bloco-topo"><span>FIM</span></div><h2>Depois de “{etapa.titulo}”</h2>
       <section className="painel-bloco-secao"><h3>Resultado do processo</h3>

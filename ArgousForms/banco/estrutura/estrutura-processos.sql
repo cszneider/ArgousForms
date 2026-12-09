@@ -64,6 +64,10 @@ CREATE TABLE Processos.PROTOCOLO_VERSOES
 	TX_SCRIPT_INICIALIZACAO Text NULL ,
 	TX_SCRIPT_FINALIZACAO Text NULL ,
 	VL_TAMANHO_DECISAO Smallint NULL CONSTRAINT ck_versao_tamanho_decisao CHECK (VL_TAMANHO_DECISAO IS NULL OR VL_TAMANHO_DECISAO >= 48),
+	ID_ETAPA_INICIAL UUID NULL ,
+	NR_POSICAO_INICIO_X Integer NULL ,
+	NR_POSICAO_INICIO_Y Integer NULL ,
+	CONSTRAINT ck_versao_posicao_inicio CHECK ((NR_POSICAO_INICIO_X IS NULL) = (NR_POSICAO_INICIO_Y IS NULL)),
     CONSTRAINT ck_protocolo_versao_publicacao CHECK ((NR_VERSAO = -1 AND TP_SITUACAO = 'R' AND ID_USUARIO_PUBLICOU IS NULL AND DT_PUBLICACAO IS NULL) OR (NR_VERSAO > 0 AND TP_SITUACAO = 'P' AND ID_USUARIO_PUBLICOU IS NOT NULL AND DT_PUBLICACAO IS NOT NULL)),
  primary key (ID_PROTOCOLO_VERSAO)
 );
@@ -80,6 +84,8 @@ CREATE TABLE Processos.FORMULARIOS
  primary key (ID_FORMULARIO)
 );
 
+COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.ID_ETAPA_INICIAL IS 'M-01: etapa apontada pelo rótulo Início (onde o processo começa). Opcional no rascunho; obrigatória na publicação.';
+COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.NR_POSICAO_INICIO_X IS 'M-01: posição do rótulo Início no fluxo.';
 COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.VL_TAMANHO_DECISAO IS 'M-01 (a3): tamanho, em px, de todos os losangos de decisão deste fluxo (mínimo 48). Nulo: padrão do editor (72).';
 
 COMMENT ON COLUMN Processos.FORMULARIOS.TX_SCRIPT_AO_ABRIR IS 'Script executado a cada abertura do formulário (distinto do script de inicialização da etapa, que roda uma vez por passagem).';
@@ -205,7 +211,7 @@ CREATE TABLE Processos.ENCAMINHAMENTOS
 	ID_PROTOCOLO_VERSAO UUID   NOT NULL,
 	TP_ENCAMINHAMENTO Char(1) NOT NULL,
 	TX_TESTE Text NULL ,
-	ID_PROXIMA_ETAPA UUID   NOT NULL,
+	ID_PROXIMA_ETAPA UUID   NULL, -- vazio no rascunho = ligação sem destino; a publicação exige (T16)
 	ID_PROXIMO_ENCAMINHAMENTO UUID   NULL ,
 	DS_ROTULO Varchar(40) NULL CONSTRAINT ck_encaminhamento_rotulo CHECK (DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> ''),
 	NR_POSICAO_X Integer NULL ,
@@ -214,8 +220,8 @@ CREATE TABLE Processos.ENCAMINHAMENTOS
 	-- M-01 (a3): posição do losango, X e Y juntos, só em teste (T): cada T é um losango.
 	CONSTRAINT ck_encaminhamento_posicao CHECK ((NR_POSICAO_X IS NULL) = (NR_POSICAO_Y IS NULL) AND (TP_ENCAMINHAMENTO = 'T' OR NR_POSICAO_X IS NULL)),
 	-- E direto: sem teste. T teste (verdadeiro dispara e para a cadeia) e C condicional (verdadeiro dispara e continua): teste obrigatório.
-	CONSTRAINT ck_encaminhamento_teste CHECK ((TP_ENCAMINHAMENTO = 'E' AND TX_TESTE IS NULL)
-	  OR (TP_ENCAMINHAMENTO IN ('T', 'C') AND BTRIM(COALESCE(TX_TESTE, '')) <> ''))
+	-- T/C: condição pode ficar vazia no rascunho; a publicação exige (validar_versao_protocolo).
+	CONSTRAINT ck_encaminhamento_teste CHECK ((TP_ENCAMINHAMENTO = 'E' AND TX_TESTE IS NULL) OR TP_ENCAMINHAMENTO IN ('T', 'C'))
 );
 
 COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.DS_ROTULO IS 'M-01 (a2): rótulo curto do ramo no fluxo ("Sim", "Não", "Acima de R$ 10 mil"). Opcional; sem rótulo, a tela mostra a condição encurtada. A decisão em si não tem nome.';
@@ -712,6 +718,7 @@ ALTER TABLE Processos.PROTOCOLO_VERSAO_DOCUMENTOS add  foreign key (ID_PROTOCOLO
 ALTER TABLE Processos.PROCESSOS add  foreign key (ID_PROTOCOLO_VERSAO) REFERENCES Processos.PROTOCOLO_VERSOES (ID_PROTOCOLO_VERSAO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROTOCOLOS_ETAPAS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_VERSOES add  foreign key (ID_ETAPA_INICIAL) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.FORMULARIO_VARIAVEIS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 ALTER TABLE Processos.FORMULARIO_ELEMENTOS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
