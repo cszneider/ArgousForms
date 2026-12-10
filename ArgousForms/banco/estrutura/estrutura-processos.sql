@@ -68,6 +68,11 @@ CREATE TABLE Processos.PROTOCOLO_VERSOES
 	NR_POSICAO_INICIO_X Integer NULL ,
 	NR_POSICAO_INICIO_Y Integer NULL ,
 	CONSTRAINT ck_versao_posicao_inicio CHECK ((NR_POSICAO_INICIO_X IS NULL) = (NR_POSICAO_INICIO_Y IS NULL)),
+	VL_ZOOM Numeric(4,2) NULL ,
+	NR_VISAO_X Integer NULL ,
+	NR_VISAO_Y Integer NULL ,
+	CONSTRAINT ck_versao_visao CHECK ((VL_ZOOM IS NULL AND NR_VISAO_X IS NULL AND NR_VISAO_Y IS NULL) OR (VL_ZOOM IS NOT NULL AND NR_VISAO_X IS NOT NULL AND NR_VISAO_Y IS NOT NULL AND VL_ZOOM > 0)),
+	TP_LIGACAO Char(1) NOT NULL DEFAULT 'O' CONSTRAINT ck_versao_ligacao CHECK (TP_LIGACAO IN ('O', 'R', 'C')),
     CONSTRAINT ck_protocolo_versao_publicacao CHECK ((NR_VERSAO = -1 AND TP_SITUACAO = 'R' AND ID_USUARIO_PUBLICOU IS NULL AND DT_PUBLICACAO IS NULL) OR (NR_VERSAO > 0 AND TP_SITUACAO = 'P' AND ID_USUARIO_PUBLICOU IS NOT NULL AND DT_PUBLICACAO IS NOT NULL)),
  primary key (ID_PROTOCOLO_VERSAO)
 );
@@ -86,6 +91,8 @@ CREATE TABLE Processos.FORMULARIOS
 
 COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.ID_ETAPA_INICIAL IS 'M-01: etapa apontada pelo rótulo Início (onde o processo começa). Opcional no rascunho; obrigatória na publicação.';
 COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.NR_POSICAO_INICIO_X IS 'M-01: posição do rótulo Início no fluxo.';
+COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.VL_ZOOM IS 'M-01 (T17): visão do fluxo gravada no modelo: zoom (1,00 = 100%) e deslocamento NR_VISAO_X/Y. Os três juntos; nulos = ajustar à tela. Pode ser gravada também em versão publicada.';
+COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.TP_LIGACAO IS 'M-01 (T17): desenho das ligações do modelo: O ângulos retos (padrão), R linha reta, C curva.';
 COMMENT ON COLUMN Processos.PROTOCOLO_VERSOES.VL_TAMANHO_DECISAO IS 'M-01 (a3): tamanho, em px, de todos os losangos de decisão deste fluxo (mínimo 48). Nulo: padrão do editor (72).';
 
 COMMENT ON COLUMN Processos.FORMULARIOS.TX_SCRIPT_AO_ABRIR IS 'Script executado a cada abertura do formulário (distinto do script de inicialização da etapa, que roda uma vez por passagem).';
@@ -216,7 +223,14 @@ CREATE TABLE Processos.ENCAMINHAMENTOS
 	DS_ROTULO Varchar(40) NULL CONSTRAINT ck_encaminhamento_rotulo CHECK (DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> ''),
 	NR_POSICAO_X Integer NULL ,
 	NR_POSICAO_Y Integer NULL ,
+	TP_LADO_ENTRADA Char(1) NULL ,
+	TP_LADO_SIM Char(1) NULL ,
+	TP_LADO_NAO Char(1) NULL ,
  primary key (ID_ENCAMINHAMENTO),
+	-- T17: cantos da entrada e das saídas do losango; os três juntos e distintos, só em T.
+	CONSTRAINT ck_encaminhamento_lados CHECK ((TP_LADO_ENTRADA IS NULL AND TP_LADO_SIM IS NULL AND TP_LADO_NAO IS NULL)
+	  OR (TP_ENCAMINHAMENTO = 'T' AND TP_LADO_ENTRADA IS NOT NULL AND TP_LADO_SIM IS NOT NULL AND TP_LADO_NAO IS NOT NULL AND TP_LADO_ENTRADA IN ('C','D','B','E') AND TP_LADO_SIM IN ('C','D','B','E') AND TP_LADO_NAO IN ('C','D','B','E')
+	      AND TP_LADO_ENTRADA <> TP_LADO_SIM AND TP_LADO_ENTRADA <> TP_LADO_NAO AND TP_LADO_SIM <> TP_LADO_NAO)),
 	-- M-01 (a3): posição do losango, X e Y juntos, só em teste (T): cada T é um losango.
 	CONSTRAINT ck_encaminhamento_posicao CHECK ((NR_POSICAO_X IS NULL) = (NR_POSICAO_Y IS NULL) AND (TP_ENCAMINHAMENTO = 'T' OR NR_POSICAO_X IS NULL)),
 	-- E direto: sem teste. T teste (verdadeiro dispara e para a cadeia) e C condicional (verdadeiro dispara e continua): teste obrigatório.
@@ -225,6 +239,7 @@ CREATE TABLE Processos.ENCAMINHAMENTOS
 );
 
 COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.DS_ROTULO IS 'M-01 (a2): rótulo curto do ramo no fluxo ("Sim", "Não", "Acima de R$ 10 mil"). Opcional; sem rótulo, a tela mostra a condição encurtada. A decisão em si não tem nome.';
+COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.TP_LADO_ENTRADA IS 'M-01 (T17): canto do losango (C cima, D direita, B baixo, E esquerda) da entrada; TP_LADO_SIM e TP_LADO_NAO das saídas. Os três juntos, distintos, só em T. Nulos: padrão (entrada C, Sim E, Não D).';
 COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.NR_POSICAO_X IS 'M-01 (a3): posição do losango deste teste (T) no fluxo. Nulo: o editor sugere uma posição uma vez e grava. Só em T.';
 COMMENT ON COLUMN Processos.ENCAMINHAMENTOS.TP_ENCAMINHAMENTO IS 'E direto (dispara e continua a cadeia); T teste (verdadeiro dispara e para; falso continua); C condicional (verdadeiro dispara e continua; falso continua sem disparar).';
 

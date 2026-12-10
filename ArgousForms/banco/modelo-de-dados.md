@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.14 · 09/12/2026**
+**Versão 1.16 · 10/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -570,3 +570,5 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.12 | 06/12/2026 | M-01: rótulo Início (`PROTOCOLO_VERSOES.ID_ETAPA_INICIAL`, posição própria); rascunho aceita etapas soltas e condição vazia; publicação exige Início ligado, todas as etapas alcançáveis e condições preenchidas; a regra de quem abre o processo (M-05) usa a etapa do Início. |
 | 1.13 | 07/12/2026 | M-01: Fim é um marcador colocado pelo modelador (posição de Fim na etapa; vazia = sem Fim); Fins na mesma posição aparecem como um só; publicação recusa etapa sem saída e sem Fim. Exclusão de elementos (T16). |
 | 1.14 | 09/12/2026 | M-01: ligação sem destino no rascunho (`ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional), para o losango existir sem saídas; publicação exige destino. Excluir ligação nunca cria outra. |
+| 1.15 | 10/12/2026 | M-01: cantos do losango (`TP_LADO_ENTRADA`, `TP_LADO_SIM`, `TP_LADO_NAO` em `ENCAMINHAMENTOS`; C, D, B, E; juntos e distintos, só em T; nulos = padrão entrada C, Sim E, Não D). |
+| 1.16 | 10/12/2026 | M-01: visão do fluxo gravada no modelo (`VL_ZOOM`, `NR_VISAO_X/Y`; gravável também na versão publicada) e tipo de ligação do modelo (`TP_LIGACAO`: O ângulos retos, R reta, C curva). |

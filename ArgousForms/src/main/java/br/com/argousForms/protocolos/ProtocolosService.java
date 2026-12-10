@@ -474,6 +474,7 @@ public final class ProtocolosService {
 				versao.setDtAlteracao( agora );
 				versao.setSnPermiteConvidados( false );
 				versao.setSnGestorFinaliza( true );
+				versao.setTpLigacao( "O" );
 				versao.setDsTitulo( titulo );
 				versao.setDsDescricao( descricao.isEmpty() ? null : descricao );
 				new ProtocoloVersaoNegocio( conexao, versao ).insere();

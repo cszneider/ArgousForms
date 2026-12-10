@@ -188,6 +188,10 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
     document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('atualizar-ligacoes', { detail: { origem, ligacoes } }));
   }
 
+  function atualizarLados(idDecisao, lados) {
+    document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('atualizar-lados', { detail: { idDecisao, lados } }));
+  }
+
   async function atualizarConclusao(gestorFinaliza) {
     try {
       const atualizado = await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id,
@@ -309,7 +313,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
           {carregando && <p>{t('Carregando Protocolo...')}</p>}
           {secao === 'fluxo' && <FluxoNovo fluxo={fluxo} formularios={dados?.formularios || []} gestorFinaliza={dados?.gestorFinaliza} gestoresElegiveis={dados?.gestoresElegiveis?.length || 0}
             editavel={Boolean(rascunho)} selecionado={blocoSelecionado} aoSelecionar={setBlocoSelecionado}
-            idProtocolo={protocolo.id} idVersao={rascunho?.id} titulo={protocolo.titulo} aoErro={aoErroFluxo}
+            idProtocolo={protocolo.id} idVersao={rascunho?.id || fluxo?.idVersao} titulo={protocolo.titulo} aoErro={aoErroFluxo}
             blocoArmado={blocoArmado} aoBlocoPosicionado={() => setBlocoArmado(null)}
             aoPosicoesSalvas={setFluxoRascunho} aoFluxoSalvo={(salvo) => {
               setFluxoRascunho(salvo);
@@ -354,7 +358,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
           aria-label={blocoSelecionado ? t('Bloco selecionado') : t('Resumo do Protocolo')}>
           {blocoSelecionado ? <PainelBlocoNovo selecionado={blocoSelecionado} fluxo={fluxoPainel} dados={dados} editavel={Boolean(rascunho)}
             erroSalvamento={erroFluxo}
-            aoAtualizar={atualizarBloco} aoAtualizarLigacoes={atualizarLigacoes} aoFechar={() => setBlocoSelecionado(null)}
+            aoAtualizar={atualizarBloco} aoAtualizarLigacoes={atualizarLigacoes} aoAtualizarLados={atualizarLados} aoFechar={() => setBlocoSelecionado(null)}
             aoRemover={(id) => document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('remover-bloco', { detail: { id } }))}
             aoRemoverEstrutura={(tipo, origem) => document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(
               new CustomEvent('remover-estrutura', { detail: { tipo, origem } }))}

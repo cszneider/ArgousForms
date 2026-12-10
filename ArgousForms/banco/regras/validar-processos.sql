@@ -19,6 +19,11 @@ BEGIN
     END IF;
 
     IF TG_OP = 'UPDATE' AND OLD.NR_VERSAO > 0 THEN
+        -- T17: na versão publicada só a visão do fluxo (zoom e deslocamento) pode mudar.
+        IF to_jsonb(NEW) - ARRAY['vl_zoom', 'nr_visao_x', 'nr_visao_y', 'dt_alteracao']
+         = to_jsonb(OLD) - ARRAY['vl_zoom', 'nr_visao_x', 'nr_visao_y', 'dt_alteracao'] THEN
+            RETURN NEW;
+        END IF;
         RAISE EXCEPTION 'Versão publicada do Protocolo é imutável.';
     END IF;
     IF NEW.NR_VERSAO <> -1 AND NEW.NR_VERSAO <= 0 THEN

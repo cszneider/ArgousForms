@@ -547,6 +547,30 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "LIGAR_ENTRADA_DECISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.ligarEntradaDecisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getString( "tipoOrigem" ), uuidObrigatorio( dados, "idOrigem" ), uuidObrigatorio( dados, "idDecisao" ) ) );
+			return;
+		}
+
+		if( "SALVAR_LADOS_DECISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarLadosDecisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idDecisao" ), dados ) );
+			return;
+		}
+
+		if( "SALVAR_VISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarVisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idVersao" ), dados ) );
+			return;
+		}
+
+		if( "SALVAR_TIPO_LIGACAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarTipoLigacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getString( "tipoLigacao" ) ) );
+			return;
+		}
+
 		if( "ALTERAR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.alterarEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idEtapa" ), dados ) );

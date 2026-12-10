@@ -440,6 +440,126 @@ public final class FluxoProtocolosService {
 		}
 	}
 
+	public JSONObject ligarEntradaDecisao( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, String tipoOrigem, UUID idOrigem, UUID idDecisao ) throws Exception {
+
+		exigirCriador( usuario );
+		if( !Set.of( "etapa", "decisaoNao" ).contains( tipoOrigem ) ) throw invalido( "Tipo de origem inválido para a entrada da decisão." );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				UUID idVersao = exigirRascunho( conexao, usuario, idProtocolo );
+				exigirDecisaoSolta( conexao, idVersao, idDecisao );
+				if( "etapa".equals( tipoOrigem ) ) {
+					ProtocoloEtapa etapa = exigirEtapa( conexao, idVersao, idOrigem, null );
+					if( etapa.getIdEncaminhamento() != null ) throw invalido( "A etapa já possui saída. Defina a cadeia completa de saídas." );
+					etapa.setIdEncaminhamento( idDecisao );
+					etapa.setTpResultadoPadrao( null );
+					etapa.setNrPosicaoFimX( null );
+					etapa.setNrPosicaoFimY( null );
+					new ProtocoloEtapaNegocio( conexao, etapa ).altera();
+				} else {
+					Encaminhamento origem = EncaminhamentoLocalizador.buscaEncaminhamento( conexao, idOrigem );
+					if( origem == null || !idVersao.equals( origem.getIdProtocoloVersao() ) || !"T".equals( origem.getTpEncaminhamento() ) ) throw invalido( "Decisão de origem inválida." );
+					String sql = "with recursive cadeia as (select ID_ENCAMINHAMENTO as id from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ? and ID_ENCAMINHAMENTO is not null "
+						+ "union select e.ID_PROXIMO_ENCAMINHAMENTO from Processos.ENCAMINHAMENTOS e join cadeia c on e.ID_ENCAMINHAMENTO = c.id where e.ID_PROXIMO_ENCAMINHAMENTO is not null) "
+						+ "select 1 from cadeia where id = ?";
+					try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+						consulta.setObject( 1, idVersao );
+						consulta.setObject( 2, idOrigem );
+						try ( ResultSet linhas = consulta.executeQuery() ) { if( !linhas.next() ) throw invalido( "Ligue a decisão de origem a uma etapa antes de continuar a cadeia." ); }
+					}
+					if( origem.getIdProximoEncaminhamento() != null ) throw invalido( "A saída Não já possui ligação." );
+					origem.setIdProximoEncaminhamento( idDecisao );
+					new EncaminhamentoNegocio( conexao, origem ).altera();
+				}
+				tocarVersao( conexao, idVersao );
+				conexao.commit();
+				return new JSONObject().put( "tipoOrigem", tipoOrigem ).put( "idOrigem", idOrigem.toString() ).put( "idDecisao", idDecisao.toString() );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	public JSONObject salvarLadosDecisao( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idDecisao, JSONObject dados ) throws Exception {
+
+		exigirCriador( usuario );
+		String entrada = canto( dados, "ladoEntrada" );
+		String sim = canto( dados, "ladoSim" );
+		String nao = canto( dados, "ladoNao" );
+		if( entrada.equals( sim ) || entrada.equals( nao ) || sim.equals( nao ) ) throw invalido( "Os cantos da decisão precisam ser diferentes." );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				UUID idVersao = exigirRascunho( conexao, usuario, idProtocolo );
+				Encaminhamento decisao = EncaminhamentoLocalizador.buscaEncaminhamento( conexao, idDecisao );
+				if( decisao == null || !idVersao.equals( decisao.getIdProtocoloVersao() ) || !"T".equals( decisao.getTpEncaminhamento() ) ) throw invalido( "Decisão inválida." );
+				decisao.setTpLadoEntrada( entrada );
+				decisao.setTpLadoSim( sim );
+				decisao.setTpLadoNao( nao );
+				new EncaminhamentoNegocio( conexao, decisao ).altera();
+				tocarVersao( conexao, idVersao );
+				conexao.commit();
+				return new JSONObject().put( "idDecisao", idDecisao.toString() ).put( "ladoEntrada", entrada ).put( "ladoSim", sim ).put( "ladoNao", nao );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	public JSONObject salvarVisao( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idVersao, JSONObject dados ) throws Exception {
+
+		if( !dados.has( "zoom" ) || !dados.has( "x" ) || !dados.has( "y" ) ) throw invalido( "Informe zoom e posição da visão." );
+		double zoom = dados.getDouble( "zoom" );
+		if( !( zoom > 0 ) || zoom > 99.99 ) throw invalido( "Zoom inválido." );
+		int x = dados.getInt( "x" );
+		int y = dados.getInt( "y" );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				exigirVisao( conexao, usuario, idProtocolo, idVersao );
+				try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( "update Processos.PROTOCOLO_VERSOES set VL_ZOOM = ?, NR_VISAO_X = ?, NR_VISAO_Y = ?, DT_ALTERACAO = ? where ID_PROTOCOLO_VERSAO = ? and ID_PROTOCOLO = ?" ) ) {
+					alteracao.setDouble( 1, zoom );
+					alteracao.setInt( 2, x );
+					alteracao.setInt( 3, y );
+					alteracao.setTimestamp( 4, Timestamp.from( Instant.now() ) );
+					alteracao.setObject( 5, idVersao );
+					alteracao.setObject( 6, idProtocolo );
+					if( alteracao.executeUpdate() != 1 ) throw invalido( "Versão indisponível para a visão." );
+				}
+				conexao.commit();
+				return new JSONObject().put( "idVersao", idVersao.toString() ).put( "zoom", zoom ).put( "visaoX", x ).put( "visaoY", y );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	public JSONObject salvarTipoLigacao( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, String tipo ) throws Exception {
+
+		exigirCriador( usuario );
+		if( !Set.of( "O", "R", "C" ).contains( tipo ) ) throw invalido( "Tipo de ligação inválido." );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				UUID idVersao = exigirRascunho( conexao, usuario, idProtocolo );
+				ProtocoloVersao versao = ProtocoloVersaoLocalizador.buscaProtocoloVersao( conexao, idVersao );
+				if( versao == null ) throw invalido( "Rascunho indisponível para o tipo de ligação." );
+				versao.setTpLigacao( tipo );
+				versao.setDtAlteracao( new QtData( Instant.now().toEpochMilli() ) );
+				new ProtocoloVersaoNegocio( conexao, versao ).altera();
+				conexao.commit();
+				return new JSONObject().put( "idVersao", idVersao.toString() ).put( "tipoLigacao", tipo );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
 	public JSONObject alterarEtapa( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idEtapa, JSONObject alteracoes ) throws Exception {
 
 		exigirCriador( usuario );
@@ -981,7 +1101,7 @@ public final class FluxoProtocolosService {
 				UUID atual = encaminhamentos.get( id );
 				Set<UUID> visitados = new HashSet<>();
 				while( atual != null && visitados.add( atual ) ) {
-					try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, DS_ROTULO, NR_POSICAO_X, NR_POSICAO_Y from Processos.ENCAMINHAMENTOS where ID_ENCAMINHAMENTO = ? and ID_PROTOCOLO_VERSAO = ?" ) ) {
+					try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, DS_ROTULO, NR_POSICAO_X, NR_POSICAO_Y, TP_LADO_ENTRADA, TP_LADO_SIM, TP_LADO_NAO from Processos.ENCAMINHAMENTOS where ID_ENCAMINHAMENTO = ? and ID_PROTOCOLO_VERSAO = ?" ) ) {
 						consulta.setObject( 1, atual );
 						consulta.setObject( 2, idVersao );
 						try ( ResultSet linhas = consulta.executeQuery() ) {
@@ -991,7 +1111,10 @@ public final class FluxoProtocolosService {
 								.put( "tipo", linhas.getString( 3 ) ).put( "teste", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) )
 								.put( "rotulo", linhas.getString( 5 ) == null ? "" : linhas.getString( 5 ) )
 								.put( "x", linhas.getObject( 6 ) == null ? JSONObject.NULL : linhas.getInt( 6 ) )
-								.put( "y", linhas.getObject( 7 ) == null ? JSONObject.NULL : linhas.getInt( 7 ) ) );
+								.put( "y", linhas.getObject( 7 ) == null ? JSONObject.NULL : linhas.getInt( 7 ) )
+								.put( "ladoEntrada", linhas.getString( 8 ) == null ? JSONObject.NULL : linhas.getString( 8 ) )
+								.put( "ladoSim", linhas.getString( 9 ) == null ? JSONObject.NULL : linhas.getString( 9 ) )
+								.put( "ladoNao", linhas.getString( 10 ) == null ? JSONObject.NULL : linhas.getString( 10 ) ) );
 							destinos.add( destino );
 							atual = (UUID) linhas.getObject( 2 );
 						}
@@ -1025,7 +1148,7 @@ public final class FluxoProtocolosService {
 				JSONObject etapa = etapas.getJSONObject( i );
 				etapa.put( "foraDoPercurso", !alcançadas.contains( etapa.getString( "id" ) ) );
 			}
-			String sqlSoltas = "select d.ID_ENCAMINHAMENTO, d.NR_POSICAO_X, d.NR_POSICAO_Y, d.TX_TESTE from Processos.ENCAMINHAMENTOS d "
+			String sqlSoltas = "select d.ID_ENCAMINHAMENTO, d.NR_POSICAO_X, d.NR_POSICAO_Y, d.TX_TESTE, d.TP_LADO_ENTRADA, d.TP_LADO_SIM, d.TP_LADO_NAO from Processos.ENCAMINHAMENTOS d "
 				+ "where d.ID_PROTOCOLO_VERSAO = ? and d.TP_ENCAMINHAMENTO = 'T' "
 				+ "and not exists (select 1 from Processos.PROTOCOLOS_ETAPAS e where e.ID_PROTOCOLO_VERSAO = d.ID_PROTOCOLO_VERSAO and e.ID_ENCAMINHAMENTO = d.ID_ENCAMINHAMENTO) "
 				+ "and not exists (select 1 from Processos.ENCAMINHAMENTOS anterior where anterior.ID_PROTOCOLO_VERSAO = d.ID_PROTOCOLO_VERSAO and anterior.ID_PROXIMO_ENCAMINHAMENTO = d.ID_ENCAMINHAMENTO)";
@@ -1034,21 +1157,38 @@ public final class FluxoProtocolosService {
 				try ( ResultSet linhas = consulta.executeQuery() ) { while( linhas.next() ) decisoesSoltas.put( new JSONObject()
 					.put( "id", linhas.getString( 1 ) ).put( "x", linhas.getObject( 2 ) == null ? JSONObject.NULL : linhas.getInt( 2 ) )
 					.put( "y", linhas.getObject( 3 ) == null ? JSONObject.NULL : linhas.getInt( 3 ) )
-					.put( "teste", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) ).put( "destino", JSONObject.NULL ) ); }
+					.put( "teste", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) ).put( "destino", JSONObject.NULL )
+					.put( "ladoEntrada", linhas.getString( 5 ) == null ? JSONObject.NULL : linhas.getString( 5 ) )
+					.put( "ladoSim", linhas.getString( 6 ) == null ? JSONObject.NULL : linhas.getString( 6 ) )
+					.put( "ladoNao", linhas.getString( 7 ) == null ? JSONObject.NULL : linhas.getString( 7 ) ) ); }
 			}
 			boolean permitirUnicos = true;
 			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select SN_PERMITIR_DESTINATARIOS_UNICOS from Cadastro.INSTITUICAO where ID_INSTITUICAO = 1" );
 				ResultSet linha = consulta.executeQuery() ) { if( linha.next() ) permitirUnicos = linha.getBoolean( 1 ); }
 			int tamanhoDecisao = 72;
-			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select VL_TAMANHO_DECISAO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+			Double zoom = null;
+			Integer visaoX = null;
+			Integer visaoY = null;
+			String tipoLigacao = "O";
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select VL_TAMANHO_DECISAO, VL_ZOOM, NR_VISAO_X, NR_VISAO_Y, TP_LIGACAO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
 				consulta.setObject( 1, idVersao );
-				try ( ResultSet linha = consulta.executeQuery() ) { if( linha.next() && linha.getObject( 1 ) != null ) tamanhoDecisao = linha.getInt( 1 ); }
+				try ( ResultSet linha = consulta.executeQuery() ) {
+					if( linha.next() ) {
+						if( linha.getObject( 1 ) != null ) tamanhoDecisao = linha.getInt( 1 );
+						zoom = linha.getObject( 2 ) == null ? null : linha.getDouble( 2 );
+						visaoX = linha.getObject( 3 ) == null ? null : linha.getInt( 3 );
+						visaoY = linha.getObject( 4 ) == null ? null : linha.getInt( 4 );
+						if( linha.getString( 5 ) != null ) tipoLigacao = linha.getString( 5 );
+					}
+				}
 			}
 			return new JSONObject().put( "idVersao", idVersao.toString() ).put( "etapas", etapas ).put( "ligacoes", ligacoes )
 				.put( "decisoesSoltas", decisoesSoltas ).put( "inicio", inicio == null ? JSONObject.NULL : inicio )
 				.put( "idEtapaInicial", inicio == null ? JSONObject.NULL : inicio )
 				.put( "inicioX", inicioX == null ? JSONObject.NULL : inicioX ).put( "inicioY", inicioY == null ? JSONObject.NULL : inicioY )
 				.put( "tamanhoDecisao", tamanhoDecisao ).put( "geometriaLivre", true )
+				.put( "zoom", zoom == null ? JSONObject.NULL : zoom ).put( "visaoX", visaoX == null ? JSONObject.NULL : visaoX ).put( "visaoY", visaoY == null ? JSONObject.NULL : visaoY )
+				.put( "tipoLigacao", tipoLigacao )
 				.put( "permitirDestinatariosUnicos", permitirUnicos );
 	}
 
@@ -1287,6 +1427,13 @@ public final class FluxoProtocolosService {
 		return etapa;
 	}
 
+	private String canto( JSONObject dados, String chave ) throws ArgousFormsApiException {
+
+		String valor = dados.optString( chave, "" ).strip();
+		if( !Set.of( "C", "D", "B", "E" ).contains( valor ) ) throw invalido( "Canto inválido." );
+		return valor;
+	}
+
 	private Encaminhamento exigirDecisaoSolta( Conexao conexao, UUID idVersao, UUID idDecisao ) throws Exception {
 
 		Encaminhamento decisao = EncaminhamentoLocalizador.buscaEncaminhamento( conexao, idDecisao );
@@ -1309,6 +1456,27 @@ public final class FluxoProtocolosService {
 			alteracao.setTimestamp( 1, Timestamp.from( Instant.now() ) );
 			alteracao.setObject( 2, idVersao );
 			if( alteracao.executeUpdate() != 1 ) throw invalido( "Rascunho indisponível." );
+		}
+	}
+
+	private void exigirVisao( Conexao conexao, AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idVersao ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select v.NR_VERSAO, v.TP_SITUACAO, v.ID_USUARIO_RESPONSAVEL, p.ID_USUARIO_CRIADOR from Processos.PROTOCOLO_VERSOES v join Processos.PROTOCOLOS p on p.ID_PROTOCOLO = v.ID_PROTOCOLO where v.ID_PROTOCOLO_VERSAO = ? and v.ID_PROTOCOLO = ?" ) ) {
+			consulta.setObject( 1, idVersao );
+			consulta.setObject( 2, idProtocolo );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw invalido( "Versão indisponível para a visão." );
+				int numero = linha.getInt( 1 );
+				String situacao = linha.getString( 2 );
+				boolean gestor = usuario.papeis().contains( "GESTOR_DE_PROTOCOLOS" );
+				boolean dono = usuario.idUsuario().equals( linha.getObject( 4, UUID.class ) );
+				if( numero == -1 && "R".equals( situacao ) ) {
+					if( !dono || !usuario.idUsuario().equals( linha.getObject( 3, UUID.class ) ) ) throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não pode gravar a visão deste rascunho." );
+					return;
+				}
+				if( numero > 0 && "P".equals( situacao ) && ( gestor || dono ) ) return;
+				throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não pode gravar a visão desta versão." );
+			}
 		}
 	}
 

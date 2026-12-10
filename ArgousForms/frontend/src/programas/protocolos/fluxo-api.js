@@ -24,6 +24,30 @@ export async function incluirDecisaoSolta( idProtocolo, decisao ) {
   return { persistido: false, pendenteBackend: true };
 }
 
+export async function ligarEntradaDecisao( idProtocolo, tipoOrigem, idOrigem, idDecisao ) {
+  const resultado = await tentar( 'LIGAR_ENTRADA_DECISAO_FLUXO_PROTOCOLO', { idProtocolo, tipoOrigem, idOrigem, idDecisao } );
+  if( resultado.ok ) return { persistido: true, ...resultado.dados };
+  return { persistido: false, pendenteBackend: true };
+}
+
+export async function salvarVisao( idProtocolo, idVersao, visao ) {
+  const resultado = await tentar( 'SALVAR_VISAO_FLUXO_PROTOCOLO', { idProtocolo, idVersao, ...visao } );
+  if( resultado.ok ) return { persistido: true, ...resultado.dados };
+  return { persistido: false, pendenteBackend: true };
+}
+
+export async function salvarTipoLigacao( idProtocolo, tipoLigacao ) {
+  const resultado = await tentar( 'SALVAR_TIPO_LIGACAO_FLUXO_PROTOCOLO', { idProtocolo, tipoLigacao } );
+  if( resultado.ok ) return { persistido: true, ...resultado.dados };
+  return { persistido: false, pendenteBackend: true };
+}
+
+export async function salvarLadosDecisao( idProtocolo, idDecisao, lados ) {
+  const resultado = await tentar( 'SALVAR_LADOS_DECISAO_FLUXO_PROTOCOLO', { idProtocolo, idDecisao, ...lados } );
+  if( resultado.ok ) return { persistido: true, ...resultado.dados };
+  return { persistido: false, pendenteBackend: true };
+}
+
 export async function excluirDecisaoSolta( idProtocolo, idDecisao ) {
   const resultado = await tentar( 'EXCLUIR_DECISAO_SOLTA_FLUXO_PROTOCOLO', { idProtocolo, idDecisao } );
   return resultado.ok ? { persistido: true, ...resultado.dados } : { persistido: false, pendenteBackend: true };

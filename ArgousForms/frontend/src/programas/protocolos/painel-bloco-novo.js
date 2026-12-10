@@ -44,6 +44,30 @@ function iconeRegra(regra) {
   return regra.idUsuarioSistema ? <CircleUserRound size={16} /> : <Users size={16} />;
 }
 
+const CANTOS = [{ value: 'C', label: 'Cima' }, { value: 'D', label: 'Direita' }, { value: 'B', label: 'Baixo' }, { value: 'E', label: 'Esquerda' }];
+
+function ladosAtuais(item) {
+  return { ladoEntrada: item?.ladoEntrada || 'C', ladoSim: item?.ladoSim || 'E', ladoNao: item?.ladoNao || 'D' };
+}
+
+function CantosDecisao({ item, editavel, aoAtualizarLados }) {
+  if (!item?.id) return null;
+  const lados = ladosAtuais(item);
+  function escolher(papel, novo) {
+    const proximo = { ...lados, [papel]: novo };
+    const ocupado = Object.keys(lados).find((chave) => chave !== papel && lados[chave] === novo);
+    if (ocupado) proximo[ocupado] = lados[papel];
+    aoAtualizarLados?.(item.id, proximo);
+  }
+  return <section className="painel-bloco-secao"><h3>Cantos</h3>
+    {[['ladoEntrada', 'Entrada'], ['ladoSim', 'Sim'], ['ladoNao', 'Não']].map(([papel, rotulo]) => <TextField key={papel} select size="small" fullWidth
+      label={rotulo} value={lados[papel]} disabled={!editavel} onChange={(evento) => escolher(papel, evento.target.value)}>
+      {CANTOS.map((canto) => <MenuItem key={canto.value} value={canto.value}>{canto.label}</MenuItem>)}
+    </TextField>)}
+    <small>Um canto ocupado troca de lugar com o que estava nele.</small>
+  </section>;
+}
+
 function CampoSelect({ label, value, onChange, options, empty = 'Selecione', disabled = false }) {
   return <TextField select size="small" fullWidth label={label} value={value} disabled={disabled} onChange={(evento) => onChange(evento.target.value)}>
     <MenuItem value="">{empty}</MenuItem>
@@ -185,7 +209,7 @@ function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos
   </>;
 }
 
-export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, aoAtualizar, aoAtualizarLigacoes,
+export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, aoAtualizar, aoAtualizarLigacoes, aoAtualizarLados,
   aoRemover, aoRemoverEstrutura, aoFechar, aoAbrirFormulario, aoAtualizarConclusao, aoAtualizarGestores, erroSalvamento }) {
   const [catalogo, setCatalogo] = useState({ usuarios: [], grupos: [], tags: [] });
   const [erro, setErro] = useState('');
@@ -235,7 +259,9 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
       {editavel && <button type="button" className="painel-bloco-remover" onClick={() => aoRemoverEstrutura('paralelo', etapa.id)}>Remover paralelo do fluxo</button>}</>}
     {decisaoSolta && <><div className="painel-bloco-topo decisao"><span>DECISÃO</span></div>
       <h2>Decisão</h2><p className="painel-bloco-aviso">Condição ainda não definida</p>
-      <p>Ligue uma etapa a este losango e depois ligue as saídas. Nada é criado automaticamente.</p></>}
+      <p>Ligue uma etapa a este losango e depois ligue as saídas. Nada é criado automaticamente.</p>
+      <CantosDecisao item={(fluxo?.decisoesSoltas || []).find((item) => item.id === selecionado.slice('decisao-solta-'.length))}
+        editavel={editavel} aoAtualizarLados={aoAtualizarLados} /></>}
     {tipo === 'decisao' && !decisaoSolta && testeAtual && <><div className="painel-bloco-topo decisao"><span>◆ DECISÃO · APÓS “{etapa?.titulo}”</span></div>
       <h2>{testeAtual.teste && testeAtual.teste !== 'false' ? testeAtual.teste : `Condição ${indiceDecisao + 1}`}</h2>
       <p>Se a condição for verdadeira, o processo segue pelo Sim. Se não, segue pelo Não.</p>
@@ -268,7 +294,8 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
             y: Number(testeAtual.y ?? etapa.y ?? 160) + 130 }, ...saidas.slice(indiceDecisao + 1)])}>
           + Outra condição no Não</button>}
         <small>Cria um novo losango na saída Não. Para mais saídas, encadeie losangos.</small>
-      </section></>}
+      </section>
+      <CantosDecisao item={testeAtual} editavel={editavel} aoAtualizarLados={aoAtualizarLados} /></>}
     {tipo === 'decisao' && !decisaoSolta && editavel && <button type="button" className="painel-bloco-remover"
       onClick={() => aoRemoverEstrutura('decisao', etapa.id)}>Remover decisão do fluxo</button>}
     {fimAgrupado && etapasDoFim.length !== 1 && <><div className="painel-bloco-topo"><span>FIM</span></div>

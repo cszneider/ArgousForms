@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from '@mui/material';
-import { Background, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, ReactFlow, ReactFlowProvider, getSmoothStepPath, getStraightPath, useEdgesState, useNodesState, useReactFlow } from '@xyflow/react';
+import { Background, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, ReactFlow, ReactFlowProvider, getBezierPath, getSmoothStepPath, getStraightPath, useEdgesState, useNodesState, useReactFlow } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { confirmar } from '../../components/confirmacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
@@ -14,6 +14,15 @@ import { idEtapaInicial, normalizarFluxoConsultado } from './fluxo-percurso.js';
 import './fluxo-novo.css';
 
 const ID_ROTULO_INICIO = 'rotulo-inicio';
+const POSICAO_LADO = { C: Position.Top, D: Position.Right, B: Position.Bottom, E: Position.Left };
+
+function ladosDecisao( item ) {
+  return { ladoEntrada: item?.ladoEntrada || 'C', ladoSim: item?.ladoSim || 'E', ladoNao: item?.ladoNao || 'D' };
+}
+
+function visaoGuardada( dados ) {
+  return dados?.zoom != null && dados?.visaoX != null && dados?.visaoY != null;
+}
 
 function condicaoPendente( teste ) {
   const valor = ( teste ?? '' ).trim();
@@ -144,10 +153,10 @@ function Losango({ selected, data }) {
   return <div className={`fluxo-novo-losango${selected ? ' selecionado' : ''}${data?.pendente ? ' pendente' : ''}`}
     style={{ width: data.tamanho, height: data.tamanho }} title={data?.pendente ? 'Condição ainda não definida' : data.teste}
     aria-label={data?.pendente ? 'Decisão sem condição' : `Decisão: ${data.teste}`}>
-    <Handle type="target" position={Position.Top} isConnectable={data.editavel} />
+    <Handle key={`entrada-${data.ladoEntrada || 'C'}`} type="target" position={POSICAO_LADO[data.ladoEntrada] || Position.Top} isConnectable={data.editavel} />
     <span>?</span>
-    <Handle id="sim" type="source" position={Position.Left} isConnectable={data.editavel} />
-    <Handle id="nao" type="source" position={Position.Right} isConnectable={data.editavel} />
+    <Handle key={`sim-${data.ladoSim || 'E'}`} id="sim" type="source" position={POSICAO_LADO[data.ladoSim] || Position.Left} isConnectable={data.editavel} />
+    <Handle key={`nao-${data.ladoNao || 'D'}`} id="nao" type="source" position={POSICAO_LADO[data.ladoNao] || Position.Right} isConnectable={data.editavel} />
     {selected && data.editavel && <button type="button" className="fluxo-novo-alca-decisao nodrag" aria-label="Redimensionar decisões"
       onPointerDown={(evento) => { evento.stopPropagation(); data.aoRedimensionar?.(evento); }}>↘</button>}
   </div>;
@@ -168,7 +177,8 @@ function Final({ data }) {
 const tiposDeNo = { etapa: CartaoEtapa, rotuloInicio: RotuloInicio, concentrador: CartaoConcentrador, decisao: Losango, paralelo: Paralelo, fim: Final };
 
 function Ligacao({ id, data, selected, ...coordenadas }) {
-  const [caminho, x, y] = data?.vertical ? getStraightPath(coordenadas) : getSmoothStepPath({ ...coordenadas, borderRadius: 0 });
+  const tipo = data?.tipoLigacao || 'O';
+  const [caminho, x, y] = tipo === 'R' ? getStraightPath(coordenadas) : tipo === 'C' ? getBezierPath(coordenadas) : getSmoothStepPath({ ...coordenadas, borderRadius: 0 });
   return <><BaseEdge id={id} path={caminho} style={{ stroke: selected ? '#1f5c4a' : '#9db0a8', strokeWidth: selected ? 3 : 2 }} />
     {data?.rotulo && <EdgeLabelRenderer><span className="fluxo-novo-rotulo" style={{ left: x, top: y - 24 }}>{data.rotulo}</span></EdgeLabelRenderer>}
   </>;
@@ -190,8 +200,9 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
   const posicoesIniciais = new Map(calcularPosicoesIniciais(dados).map((item) => [`${item.tipo}:${item.id}`, item]));
   const idInicial = idEtapaInicial(dados);
   const arestas = [];
+  const tipoLigacao = dados?.tipoLigacao || 'O';
   const adicionarAresta = (id, origem, destino, rotulo = '', ocultarMais = false, vertical = false, sourceHandle) => arestas.push({ id, source: origem, target: destino, sourceHandle,
-    type: 'fluxo', data: { rotulo, editavel, aoAdicionar, ocultarMais, vertical } });
+    type: 'fluxo', data: { rotulo, editavel, aoAdicionar, ocultarMais, vertical, tipoLigacao } });
   const nos = [{ id: ID_ROTULO_INICIO, type: 'rotuloInicio', position: { x: Number(dados?.inicioX ?? 340), y: Number(dados?.inicioY ?? 40) },
     data: { pendente: !idInicial, editavel }, draggable: editavel, selectable: true }];
   nos.push(...etapas.map((etapa) => ({ id: etapa.id, type: etapa.tipoBloco === 'J' ? 'concentrador' : 'etapa',
@@ -223,7 +234,7 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
     const tamanho = Math.max(48, Number(dados?.tamanhoDecisao) || 72);
     const id = String(decisao.id).startsWith('decisao-solta-') ? decisao.id : `decisao-solta-${decisao.id}`;
     nos.push({ id, type: 'decisao', position: { x: Number(decisao.x ?? 280), y: Number(decisao.y ?? 160) }, draggable: editavel,
-      data: { pendente: condicaoPendente(decisao.teste), teste: decisao.teste, tamanho, editavel, aoRedimensionar, solta: true },
+      data: { pendente: condicaoPendente(decisao.teste), teste: decisao.teste, tamanho, editavel, aoRedimensionar, solta: true, ...ladosDecisao(decisao) },
       style: { width: tamanho, height: tamanho } });
   }
   if (!etapas.length) return { nodes: nos, edges: arestas };
@@ -241,11 +252,11 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
         const tamanho = Math.max(48, Number(dados.tamanhoDecisao) || 72);
         nos.push({ id, type: 'decisao', position: { x: Number(ligacao.x ?? posicoesIniciais.get(`decisao:${ligacao.id}`)?.x ?? (Number(etapa.x ?? 280) + 80 + indice * 180)),
           y: Number(ligacao.y ?? posicoesIniciais.get(`decisao:${ligacao.id}`)?.y ?? (Number(etapa.y ?? 160) + 140 + indice * 130)) },
-          data: { pendente: condicaoPendente(ligacao.teste), teste: ligacao.teste, tamanho, editavel, aoRedimensionar },
+          data: { pendente: condicaoPendente(ligacao.teste), teste: ligacao.teste, tamanho, editavel, aoRedimensionar, ...ladosDecisao(ligacao) },
           style: { width: tamanho, height: tamanho }, draggable: editavel });
         if (!indice) adicionarAresta(`entrada-${id}`, etapa.id, id, '', true);
-        if (ligacao.destino) adicionarAresta(`sim-${id}`, id, ligacao.destino, ligacao.rotulo || 'Sim', true, false, 'sim');
-        if (proximo) adicionarAresta(`nao-${id}`, id, proximo, indice + 1 < testes.length ? '' : alternativa?.rotulo || 'Não', true, false, 'nao');
+        if (ligacao.destino) adicionarAresta(`sim-${id}`, id, ligacao.destino, ligacao.rotulo || 'S', true, false, 'sim');
+        if (proximo) adicionarAresta(`nao-${id}`, id, proximo, (indice + 1 < testes.length ? '' : alternativa?.rotulo) || 'N', true, false, 'nao');
       });
     }
     if (paralelo) {
@@ -264,16 +275,28 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
   return { nodes: nos, edges: arestas };
 }
 
-function Controles({ editavel, aoOrganizar }) {
+function Controles({ editavel, aoOrganizar, tipoLigacao, aoTipo, aoVisao }) {
   const { t } = useI18n();
   const fluxo = useReactFlow();
   const [zoom, setZoom] = useState(100);
+  useEffect(() => { const timer = setTimeout(() => setZoom(Math.round(fluxo.getZoom() * 100)), 80); return () => clearTimeout(timer); }, [fluxo]);
+  function publicarVisao() {
+    const vista = fluxo.getViewport();
+    setZoom(Math.round(vista.zoom * 100));
+    aoVisao?.({ zoom: Math.round(vista.zoom * 100) / 100, x: Math.round(vista.x), y: Math.round(vista.y) });
+  }
   return <div className="fluxo-novo-controles">
-    <button type="button" aria-label={t('Diminuir zoom')} onClick={() => { fluxo.zoomOut(); setZoom(Math.round(fluxo.getZoom() * 100 / 1.2)); }}>−</button>
+    <button type="button" aria-label={t('Diminuir zoom')} onClick={() => { fluxo.zoomOut(); setTimeout(publicarVisao, 200); }}>−</button>
     <span>{zoom}%</span>
-    <button type="button" aria-label={t('Aumentar zoom')} onClick={() => { fluxo.zoomIn(); setZoom(Math.round(fluxo.getZoom() * 100 * 1.2)); }}>+</button>
+    <button type="button" aria-label={t('Aumentar zoom')} onClick={() => { fluxo.zoomIn(); setTimeout(publicarVisao, 200); }}>+</button>
     <i aria-hidden="true" />
-    <button type="button" onClick={() => { fluxo.fitView({ padding: 0.22, maxZoom: 1, duration: 250 }); setTimeout(() => setZoom(Math.round(fluxo.getZoom() * 100)), 280); }}>{t('Ajustar à tela')}</button>
+    <button type="button" onClick={() => { fluxo.fitView({ padding: 0.22, maxZoom: 1, duration: 250 }); setTimeout(publicarVisao, 280); }}>{t('Ajustar à tela')}</button>
+    <i aria-hidden="true" />
+    <select aria-label={t('Tipo de ligação')} value={tipoLigacao || 'O'} disabled={!editavel} onChange={(evento) => aoTipo?.(evento.target.value)}>
+      <option value="O">{t('Ângulos retos')}</option>
+      <option value="R">{t('Linha reta')}</option>
+      <option value="C">{t('Curva')}</option>
+    </select>
     {editavel && <button type="button" onClick={aoOrganizar}>{t('Organizar')}</button>}
   </div>;
 }
@@ -341,7 +364,11 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     setEdges(grafo.edges.map((aresta) => ({ ...aresta, selected: aresta.id === arestaSelecionada })));
   }, 0); return () => clearTimeout(timer); }, [dados, fimSolto, formularios, gestorFinaliza, gestoresElegiveis, catalogo,
     editavel, selecionar, abrirMenu, remover, redimensionarDecisao, redimensionarEtapa, titulo, selecionado, arestaSelecionada, setNodes, setEdges]);
-  useEffect(() => { const timer = setTimeout(() => reactFlow.fitView({ padding: 0.22, maxZoom: 1 }), 60); return () => clearTimeout(timer); }, [reactFlow, dados.etapas.length]);
+  useEffect(() => {
+    if (visaoGuardada(dadosRef.current)) return undefined;
+    const timer = setTimeout(() => reactFlow.fitView({ padding: 0.22, maxZoom: 1 }), 60);
+    return () => clearTimeout(timer);
+  }, [reactFlow, dados.etapas.length, dados.idVersao]);
 
   const salvar = useCallback((proximo) => new Promise((resolver) => {
     const anterior = dadosRef.current;
@@ -386,6 +413,40 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       }
     });
   }), [idProtocolo, aoFluxoSalvo, aoSelecionar, aoErro, selecionado]);
+
+  function gravarVisao(vista) {
+    if (!idVersao || !vista) return;
+    const zoom = Math.round(Number(vista.zoom) * 100) / 100;
+    const x = Math.round(Number(vista.x));
+    const y = Math.round(Number(vista.y));
+    if (!(zoom > 0)) return;
+    const anterior = dadosRef.current;
+    if (Number(anterior.zoom) === zoom && Number(anterior.visaoX) === x && Number(anterior.visaoY) === y) return;
+    const proximo = { ...anterior, zoom, visaoX: x, visaoY: y };
+    setDados(proximo);
+    aoFluxoSalvo?.(proximo);
+    filaGravacao.current.enfileirar(async () => {
+      try {
+        const resposta = await fluxoApi.salvarVisao(idProtocolo, idVersao, { zoom, x, y });
+        if (!resposta.persistido) { setErro(t('Não foi possível gravar a visão.')); setDados(anterior); aoFluxoSalvo?.(anterior); }
+      } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
+    });
+  }
+
+  function trocarTipoLigacao(tipo) {
+    if (!editavel || !['O', 'R', 'C'].includes(tipo)) return;
+    const anterior = dadosRef.current;
+    if ((anterior.tipoLigacao || 'O') === tipo) return;
+    const proximo = { ...anterior, tipoLigacao: tipo };
+    setDados(proximo);
+    aoFluxoSalvo?.(proximo);
+    filaGravacao.current.enfileirar(async () => {
+      try {
+        const resposta = await fluxoApi.salvarTipoLigacao(idProtocolo, tipo);
+        if (!resposta.persistido) { setErro(t('Não foi possível gravar o tipo de ligação.')); setDados(anterior); aoFluxoSalvo?.(anterior); }
+      } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
+    });
+  }
 
   function salvarPosicoes(alteradas) {
     if (!dadosRef.current.geometriaLivre) { setErro(t('Atualize o servidor para salvar posições e tamanhos do fluxo.')); return; }
@@ -482,8 +543,56 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
   const onConnect = useCallback((conexao) => {
     if (!editavel) return;
     const { source, target } = conexao;
-    if (!source || !target || source.startsWith('decisao-solta-') || source.startsWith('paralelo-')) return;
+    if (!source || !target || source.startsWith('paralelo-')) return;
+    if (source.startsWith('decisao-solta-')) { setErro(t('Ligue este losango a uma etapa antes de continuar a cadeia.')); return; }
     const atual = dadosRef.current;
+    if (target.startsWith('decisao-')) {
+      const idDecisao = target.startsWith('decisao-solta-') ? target.slice('decisao-solta-'.length) : null;
+      const decisao = idDecisao ? (atual.decisoesSoltas || []).find((item) => item.id === idDecisao) : null;
+      if (!decisao) { setErro(t('A entrada deste losango já está ligada.')); return; }
+      let tipoOrigem;
+      let idOrigem;
+      let idEtapaDono;
+      if (source.startsWith('decisao-')) {
+        if (conexao.sourceHandle !== 'nao') { setErro(t('A saída Sim liga a uma etapa.')); return; }
+        const partes = source.match(/^decisao-(.+)-(\d+)$/);
+        const origem = partes?.[1];
+        const indice = Number(partes?.[2]);
+        const saidas = atual.ligacoes.filter((item) => item.origem === origem);
+        const testes = saidas.filter((item) => item.tipo === 'T');
+        const teste = testes[indice];
+        const alternativa = saidas.at(-1)?.tipo !== 'T' ? saidas.at(-1) : null;
+        if (!teste?.id || indice !== testes.length - 1 || alternativa) { setErro(t('A saída Não já possui ligação.')); return; }
+        tipoOrigem = 'decisaoNao';
+        idOrigem = teste.id;
+        idEtapaDono = origem;
+      } else {
+        const etapa = atual.etapas.find((item) => item.id === source);
+        if (!etapa || etapa.tipoBloco !== 'E') return;
+        if (!semSaida(etapa, atual.ligacoes)) { setErro(t('A etapa já possui saída.')); return; }
+        tipoOrigem = 'etapa';
+        idOrigem = source;
+        idEtapaDono = source;
+      }
+      const ligacao = { id: decisao.id, origem: idEtapaDono, destino: null, tipo: 'T', teste: decisao.teste || '', rotulo: '',
+        x: decisao.x, y: decisao.y, ladoEntrada: decisao.ladoEntrada ?? null, ladoSim: decisao.ladoSim ?? null, ladoNao: decisao.ladoNao ?? null };
+      const indiceItem = tipoOrigem === 'etapa' ? -1 : atual.ligacoes.findIndex((item) => item.id === idOrigem);
+      const ligacoes = indiceItem < 0 ? [...atual.ligacoes, ligacao]
+        : [...atual.ligacoes.slice(0, indiceItem + 1), ligacao, ...atual.ligacoes.slice(indiceItem + 1)];
+      const decisoesSoltas = (atual.decisoesSoltas || []).filter((item) => item.id !== decisao.id);
+      const proximo = comPercurso({ ...atual, ligacoes, decisoesSoltas });
+      setDados(proximo);
+      aoFluxoSalvo?.(proximo);
+      const indiceNovo = ligacoes.filter((item) => item.origem === idEtapaDono && item.tipo === 'T').findIndex((item) => item.id === decisao.id);
+      aoSelecionar?.(`decisao-${idEtapaDono}-${indiceNovo}`);
+      filaGravacao.current.enfileirar(async () => {
+        try {
+          const resposta = await fluxoApi.ligarEntradaDecisao(idProtocolo, tipoOrigem, idOrigem, decisao.id);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar a ligação.')); setDados(atual); aoFluxoSalvo?.(atual); }
+        } catch (falha) { setErro(falha.message); setDados(atual); aoFluxoSalvo?.(atual); }
+      });
+      return;
+    }
     if (source.startsWith('decisao-')) {
       const partes = source.match(/^decisao-(.+)-(\d+)$/);
       const origem = partes?.[1];
@@ -528,36 +637,6 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       });
       return;
     }
-    if (target.startsWith('decisao-solta-')) {
-      const idDecisao = target.slice('decisao-solta-'.length);
-      const solta = (atual.decisoesSoltas || []).find((item) => item.id === idDecisao);
-      const etapa = atual.etapas.find((item) => item.id === source);
-      if (!solta || !etapa || source === ID_ROTULO_INICIO) return;
-      const saidasAtuais = atual.ligacoes.filter((item) => item.origem === source);
-      if (saidasAtuais.some((item) => item.tipo !== 'T')) {
-        setErro(t('A etapa já tem saídas.'));
-        return;
-      }
-      const ligacao = { id: solta.id, origem: source, destino: null, tipo: 'T', teste: solta.teste || '', rotulo: '', x: solta.x, y: solta.y };
-      const ligacoes = [...atual.ligacoes, ligacao];
-      const decisoesSoltas = (atual.decisoesSoltas || []).filter((item) => item.id !== solta.id);
-      const proximo = comPercurso({ ...atual, ligacoes, decisoesSoltas });
-      setDados(proximo);
-      const indice = ligacoes.filter((item) => item.origem === source && item.tipo === 'T').length - 1;
-      aoSelecionar?.(`decisao-${source}-${indice}`);
-      filaGravacao.current.enfileirar(async () => {
-        try {
-          const saidas = ligacoes.filter((item) => item.origem === source).map((item) => ({
-            id: item.id, destino: item.destino ?? null, tipo: item.tipo || 'E', teste: item.teste || '', rotulo: item.rotulo || '',
-            ...(item.tipo === 'T' ? { x: Math.round(Number(item.x)), y: Math.round(Number(item.y)) } : {}) }));
-          const resposta = await fluxoApi.definirSaidasEtapa(idProtocolo, source, saidas);
-          if (!resposta.persistido) { setErro(t('Não foi possível gravar a ligação.')); setDados(atual); return; }
-          if (resposta.saidas) setDados((corrente) => comPercurso({ ...corrente,
-            ligacoes: [...corrente.ligacoes.filter((item) => item.origem !== source), ...resposta.saidas] }));
-        } catch (falha) { setErro(falha.message); setDados(atual); }
-      });
-      return;
-    }
     if (source === ID_ROTULO_INICIO) {
       const proximo = comPercurso({ ...atual, inicio: target, idEtapaInicial: target });
       setDados(proximo);
@@ -578,7 +657,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         await fluxoApi.definirSaidasEtapa(idProtocolo, source, saidas);
       } catch (falha) { setErro(falha.message); setDados(atual); }
     });
-  }, [editavel, idProtocolo, idVersao, reactFlow, t, aoSelecionar]);
+  }, [editavel, idProtocolo, idVersao, reactFlow, t, aoSelecionar, aoFluxoSalvo]);
 
   const onEdgesDelete = useCallback((arestasRemovidas) => {
     if (!editavel || !arestasRemovidas.length) return;
@@ -712,16 +791,34 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         });
       });
     };
+    const atualizarLados = (evento) => {
+      const { idDecisao, lados } = evento.detail || {};
+      if (!idDecisao || !lados) return;
+      const anterior = dadosRef.current;
+      const aplicar = (item) => item.id === idDecisao ? { ...item, ...lados } : item;
+      const proximo = comPercurso({ ...anterior, ligacoes: (anterior.ligacoes || []).map(aplicar),
+        decisoesSoltas: (anterior.decisoesSoltas || []).map(aplicar) });
+      setDados(proximo);
+      aoFluxoSalvo?.(proximo);
+      filaGravacao.current.enfileirar(async () => {
+        try {
+          const resposta = await fluxoApi.salvarLadosDecisao(idProtocolo, idDecisao, lados);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar os cantos.')); setDados(anterior); aoFluxoSalvo?.(anterior); }
+        } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
+      });
+    };
     elemento.addEventListener('adicionar-bloco', adicionar);
     elemento.addEventListener('atualizar-bloco', atualizar);
     elemento.addEventListener('atualizar-ligacoes', atualizarLigacoes);
+    elemento.addEventListener('atualizar-lados', atualizarLados);
     elemento.addEventListener('remover-estrutura', removerEstrutura);
     elemento.addEventListener('remover-bloco', excluir);
     return () => { elemento.removeEventListener('adicionar-bloco', adicionar); elemento.removeEventListener('atualizar-bloco', atualizar);
       elemento.removeEventListener('atualizar-ligacoes', atualizarLigacoes);
+      elemento.removeEventListener('atualizar-lados', atualizarLados);
       elemento.removeEventListener('remover-estrutura', removerEstrutura);
       elemento.removeEventListener('remover-bloco', excluir); };
-  }, [dados, t, aoSelecionar, salvar, salvarDestinatarios]);
+  }, [dados, t, aoSelecionar, salvar, salvarDestinatarios, idProtocolo, aoFluxoSalvo]);
 
   function colocarDecisao(posicao) {
     const anterior = dadosRef.current;
@@ -729,18 +826,23 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     const x = posicao?.x ?? 280;
     const y = posicao?.y ?? 160 + anterior.etapas.length * 200;
     const decisao = { id, x, y, teste: '', destino: null };
-    setDados(comPercurso({ ...anterior, decisoesSoltas: [...(anterior.decisoesSoltas || []), decisao] }));
+    const colocado = comPercurso({ ...anterior, decisoesSoltas: [...(anterior.decisoesSoltas || []), decisao] });
+    setDados(colocado);
+    aoFluxoSalvo?.(colocado);
     aoSelecionar?.(`decisao-solta-${id}`);
     filaGravacao.current.enfileirar(async () => {
       try {
         const inclusao = await fluxoApi.incluirDecisaoSolta(idProtocolo, { idCliente: id, x, y });
-        if (!inclusao.persistido) { setErro(t('Não foi possível gravar a decisão.')); setDados(anterior); return; }
+        if (!inclusao.persistido) { setErro(t('Não foi possível gravar a decisão.')); setDados(anterior); aoFluxoSalvo?.(anterior); return; }
         const idServidor = inclusao.decisao?.id;
         if (idServidor && idServidor !== id) {
-          setDados((atual) => comPercurso({ ...atual, decisoesSoltas: (atual.decisoesSoltas || []).map((item) => item.id === id ? { ...item, id: idServidor } : item) }));
+          const base = dadosRef.current;
+          const ajustado = comPercurso({ ...base, decisoesSoltas: (base.decisoesSoltas || []).map((item) => item.id === id ? { ...item, id: idServidor } : item) });
+          setDados(ajustado);
+          aoFluxoSalvo?.(ajustado);
           aoSelecionar?.(`decisao-solta-${idServidor}`);
         }
-      } catch (falha) { setErro(falha.message); setDados(anterior); }
+      } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
     });
   }
 
@@ -966,7 +1068,9 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         aoSelecionar?.(null);
       }} nodesDraggable={editavel} nodesConnectable={editavel} elementsSelectable={editavel}
       onConnect={editavel ? onConnect : undefined} onEdgesDelete={editavel ? onEdgesDelete : undefined} edgesReconnectable={editavel}
-      fitView fitViewOptions={{ padding: 0.22, maxZoom: 1 }} proOptions={{ hideAttribution: true }} deleteKeyCode={null}>
+      onMoveEnd={(evento, vista) => { if (evento) gravarVisao(vista); }}
+      defaultViewport={visaoGuardada(dados) ? { x: Number(dados.visaoX), y: Number(dados.visaoY), zoom: Number(dados.zoom) } : undefined}
+      fitView={!visaoGuardada(dados)} fitViewOptions={{ padding: 0.22, maxZoom: 1 }} proOptions={{ hideAttribution: true }} deleteKeyCode={null}>
       <Background gap={20} size={1} color="#d5dcd8" />
     </ReactFlow>
     {!dados.etapas.length && <div className="fluxo-novo-primeira">
@@ -976,10 +1080,10 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       <div className="fluxo-novo-passos"><button type="button" aria-label={t('Fechar dica')} onClick={(evento) => evento.currentTarget.parentElement.remove()}>×</button>
         <strong>{t('Seu protocolo em 3 passos')}</strong><span>1. {t('Adicione etapas')}</span><span>2. {t('Configure formulários e responsáveis')}</span><span>3. {t('Revise e publique')}</span></div>
     </div>}
-    <Controles editavel={editavel} aoOrganizar={organizar} />
+    <Controles editavel={editavel} aoOrganizar={organizar} tipoLigacao={dados.tipoLigacao} aoTipo={trocarTipoLigacao} aoVisao={gravarVisao} />
   </div>;
 }
 
 export default function FluxoNovo(props) {
-  return <ReactFlowProvider><FluxoNovoInterno {...props} /></ReactFlowProvider>;
+  return <ReactFlowProvider key={props.idVersao || 'fluxo'}><FluxoNovoInterno {...props} /></ReactFlowProvider>;
 }

@@ -55,6 +55,12 @@ Conferência de 20/11/2026 (contra os scripts oficiais): cada coluna, tabela, í
 | 2026-12-06 | `2026-12-06-adequar-inicio.sql` | M-01, T15: rótulo Início (`ID_ETAPA_INICIAL`, `NR_POSICAO_INICIO_X/Y`); condição vazia aceita no rascunho; publicação exige Início ligado, todas as etapas alcançáveis e condições preenchidas. Preenche a inicial onde ela é única | aplicado na base atual (06/12) |
 | 2026-12-07 | `2026-12-07-adequar-fim-marcador.sql` | M-01, T16: Fim como marcador (posição de Fim preenchida = etapa tem Fim); publicação recusa etapa sem saída e sem Fim. Põe o Fim nas etapas finais que não tinham posição | aplicado na base atual (09/12) |
 | 2026-12-09 | `2026-12-09-adequar-ligacao-sem-destino.sql` | M-01, T16: `ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional (losango sem saídas no rascunho); publicação recusa ligação sem destino. Não altera dados. Aplicar depois do de 07/12 | aplicado na base atual (09/12) |
+| 2026-12-10 | `2026-12-10-adequar-lados-losango.sql` | M-01, T17: `TP_LADO_ENTRADA`, `TP_LADO_SIM`, `TP_LADO_NAO` em `ENCAMINHAMENTOS` (cantos do losango; juntos, distintos, só em T). Não altera dados | aplicado na base atual (10/12) |
+| 2026-12-10 | `2026-12-10-adequar-visao-e-ligacao.sql` | M-01, T17: `VL_ZOOM`, `NR_VISAO_X/Y` (visão do fluxo, gravável também na versão publicada) e `TP_LIGACAO` (O, R, C; padrão O) em `PROTOCOLO_VERSOES` | aplicado na base atual (10/12) |
+
+`2026-12-10-adequar-visao-e-ligacao.sql`, testado sobre a estrutura anterior com dados: duas execuções sem erro, catálogo idêntico ao de um banco novo, versões existentes com `TP_LIGACAO = 'O'`; `testar-lados-losango.sql` 15/15 e os demais testes sem falha.
+
+`2026-12-10-adequar-lados-losango.sql`, testado sobre a estrutura de 09/12: duas execuções sem erro, catálogo idêntico ao de um banco novo; `testes/testar-lados-losango.sql` 6/6 e os demais testes sem falha.
 
 `2026-12-09-adequar-ligacao-sem-destino.sql`, testado sobre a estrutura com o ajuste de 07/12: duas execuções sem erro, catálogo idêntico ao de um banco novo; `testar-inicio.sql` 19/19 e os demais testes sem falha.
 

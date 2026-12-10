@@ -87,13 +87,17 @@ public final class NovaVersaoProtocoloService {
 				nova.setDtAlteracao( agora );
 				nova.setDsTitulo( titulo );
 				nova.setDsDescricao( descricao );
-				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select SN_PERMITE_CONVIDADOS, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, SN_GESTOR_FINALIZA, VL_TAMANHO_DECISAO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select SN_PERMITE_CONVIDADOS, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, SN_GESTOR_FINALIZA, VL_TAMANHO_DECISAO, VL_ZOOM, NR_VISAO_X, NR_VISAO_Y, TP_LIGACAO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
 					consulta.setObject( 1, origem );
 					try ( ResultSet linha = consulta.executeQuery() ) {
 						linha.next();
 						nova.setSnPermiteConvidados( linha.getBoolean( 1 ) );
 						nova.setSnGestorFinaliza( linha.getBoolean( 4 ) );
 						nova.setVlTamanhoDecisao( linha.getObject( 5 ) == null ? null : linha.getInt( 5 ) );
+						nova.setVlZoom( linha.getBigDecimal( 6 ) );
+						nova.setNrVisaoX( linha.getObject( 7 ) == null ? null : linha.getInt( 7 ) );
+						nova.setNrVisaoY( linha.getObject( 8 ) == null ? null : linha.getInt( 8 ) );
+						nova.setTpLigacao( linha.getString( 9 ) == null ? "O" : linha.getString( 9 ) );
 						nova.setTxScriptInicializacao( linha.getString( 2 ) );
 						nova.setTxScriptFinalizacao( linha.getString( 3 ) );
 					}
@@ -426,7 +430,7 @@ public final class NovaVersaoProtocoloService {
 
 		Map<UUID, UUID> ids = new HashMap<>();
 		Map<UUID, UUID> proximos = new HashMap<>();
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO, DS_ROTULO, NR_POSICAO_X, NR_POSICAO_Y from Processos.ENCAMINHAMENTOS where ID_PROTOCOLO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO, DS_ROTULO, NR_POSICAO_X, NR_POSICAO_Y, TP_LADO_ENTRADA, TP_LADO_SIM, TP_LADO_NAO from Processos.ENCAMINHAMENTOS where ID_PROTOCOLO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -441,6 +445,9 @@ public final class NovaVersaoProtocoloService {
 					caminho.setDsRotulo( linhas.getString( 6 ) );
 					caminho.setNrPosicaoX( linhas.getObject( 7 ) == null ? null : linhas.getInt( 7 ) );
 					caminho.setNrPosicaoY( linhas.getObject( 8 ) == null ? null : linhas.getInt( 8 ) );
+					caminho.setTpLadoEntrada( linhas.getString( 9 ) );
+					caminho.setTpLadoSim( linhas.getString( 10 ) );
+					caminho.setTpLadoNao( linhas.getString( 11 ) );
 					caminho.setIdProximaEtapa( etapa );
 					new EncaminhamentoNegocio( conexao, caminho ).insere();
 					ids.put( antigo, caminho.getIdEncaminhamento() );
