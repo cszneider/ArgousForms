@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '@mui/material';
-import { Background, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, ReactFlow, ReactFlowProvider, getBezierPath, getSmoothStepPath, getStraightPath, useEdgesState, useNodesState, useReactFlow } from '@xyflow/react';
+import { Background, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, ReactFlow, ReactFlowProvider, getBezierPath, getSmoothStepPath, getStraightPath, useEdgesState, useNodesState, useReactFlow, useStoreApi } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { confirmar } from '../../components/confirmacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
@@ -22,6 +22,12 @@ function ladosDecisao( item ) {
 
 function visaoGuardada( dados ) {
   return dados?.zoom != null && dados?.visaoX != null && dados?.visaoY != null;
+}
+
+function desenhoDoFluxo( dados ) {
+  if ( !dados ) return '';
+  return JSON.stringify( [ dados.etapas, dados.ligacoes, dados.decisoesSoltas, dados.inicio, dados.idEtapaInicial,
+    dados.inicioX, dados.inicioY, dados.tamanhoDecisao, dados.tipoLigacao, dados.permitirDestinatariosUnicos ] );
 }
 
 function condicaoPendente( teste ) {
@@ -113,7 +119,240 @@ function comPercurso( fluxo ) {
   return { ...fluxo, etapas: normalizarFluxoConsultado( fluxo ).etapas };
 }
 
-function CartaoEtapa({ data, selected }) {
+const LIMITE_DESFAZER = 30;
+
+function saidasDaOrigem( ligacoes, origem ) {
+  return ( ligacoes || [] ).filter( ( item ) => item.origem === origem ).map( ( item ) => ( {
+    id: item.id, destino: item.destino ?? null, tipo: item.tipo || 'E', teste: item.teste || '', rotulo: item.rotulo || '',
+  } ) );
+}
+
+function fotoLigacoes( dados ) {
+  return { inicio: idEtapaInicial( dados ), ligacoes: ( dados?.ligacoes || [] ).map( ( item ) => ( { ...item } ) ) };
+}
+
+const LADOS_DECISAO = [ 'C', 'D', 'B', 'E' ];
+const OPOSTO_LADO = { C: 'B', B: 'C', D: 'E', E: 'D' };
+
+function centroEtapa( etapa ) {
+  const largura = Number( etapa.largura || ( etapa.tipoBloco === 'J' ? 240 : 232 ) );
+  const altura = Number( etapa.altura || ( etapa.tipoBloco === 'J' ? 52 : 92 ) );
+  return { x: Number( etapa.x ?? 0 ) + largura / 2, y: Number( etapa.y ?? 0 ) + altura / 2 };
+}
+
+function listarDecisoes( dados ) {
+  const itens = [];
+  for ( const etapa of dados?.etapas || [] ) {
+    const saidas = ( dados.ligacoes || [] ).filter( ( ligacao ) => ligacao.origem === etapa.id );
+    const testes = saidas.filter( ( ligacao ) => ligacao.tipo === 'T' );
+    const alternativa = saidas.at( -1 )?.tipo !== 'T' ? saidas.at( -1 ) : null;
+    testes.forEach( ( ligacao, indice ) => {
+      if ( !ligacao.id ) return;
+      itens.push( { id: ligacao.id, idNo: `decisao-${etapa.id}-${indice}`, ligacao,
+        entradaId: indice === 0 ? etapa.id : `decisao-${etapa.id}-${indice - 1}`,
+        simId: ligacao.destino || null,
+        naoId: indice + 1 < testes.length ? `decisao-${etapa.id}-${indice + 1}` : ( alternativa?.destino || null ) } );
+    } );
+  }
+  return itens;
+}
+
+function centrosDoFluxo( dados ) {
+  const tamanho = Math.max( 48, Number( dados?.tamanhoDecisao ) || 72 );
+  const centros = new Map();
+  centros.set( ID_ROTULO_INICIO, { x: Number( dados?.inicioX ?? 340 ) + 90, y: Number( dados?.inicioY ?? 40 ) + 24 } );
+  for ( const etapa of dados?.etapas || [] ) {
+    centros.set( etapa.id, centroEtapa( etapa ) );
+    if ( etapa.fimX != null && etapa.fimY != null ) centros.set( `fim@${Number( etapa.fimX )}:${Number( etapa.fimY )}`, { x: Number( etapa.fimX ) + 90, y: Number( etapa.fimY ) + 24 } );
+  }
+  for ( const decisao of listarDecisoes( dados ) ) {
+    if ( decisao.ligacao.x == null || decisao.ligacao.y == null ) continue;
+    centros.set( decisao.idNo, { x: Number( decisao.ligacao.x ) + tamanho / 2, y: Number( decisao.ligacao.y ) + tamanho / 2 } );
+  }
+  return centros;
+}
+
+function centroArrastado( dados, id, posicao ) {
+  if ( !id || !posicao ) return null;
+  const tamanho = Math.max( 48, Number( dados?.tamanhoDecisao ) || 72 );
+  if ( id === ID_ROTULO_INICIO || id.startsWith( 'fim@' ) || id === 'fim-solto' ) return { x: posicao.x + 90, y: posicao.y + 24 };
+  if ( id.startsWith( 'decisao-' ) ) return { x: posicao.x + tamanho / 2, y: posicao.y + tamanho / 2 };
+  const etapa = ( dados?.etapas || [] ).find( ( item ) => item.id === id );
+  if ( !etapa ) return null;
+  const largura = Number( etapa.largura || ( etapa.tipoBloco === 'J' ? 240 : 232 ) );
+  const altura = Number( etapa.altura || ( etapa.tipoBloco === 'J' ? 52 : 92 ) );
+  return { x: posicao.x + largura / 2, y: posicao.y + altura / 2 };
+}
+
+function centrosComArraste( dados, idMovido, posicao ) {
+  const centros = centrosDoFluxo( dados );
+  const vivo = centroArrastado( dados, idMovido, posicao );
+  if ( vivo ) centros.set( idMovido, vivo );
+  return centros;
+}
+
+function preferenciaLado( dx, dy ) {
+  const horizontal = Math.abs( dx ) >= Math.abs( dy );
+  return { principal: horizontal ? ( dx >= 0 ? 'D' : 'E' ) : ( dy >= 0 ? 'B' : 'C' ),
+    secundario: horizontal ? ( dy >= 0 ? 'B' : 'C' ) : ( dx >= 0 ? 'D' : 'E' ),
+    forca: Math.max( Math.abs( dx ), Math.abs( dy ) ) };
+}
+
+function escolherLados( atuais, papeis, pedidos ) {
+  const lados = { ...atuais };
+  const livres = new Set( LADOS_DECISAO );
+  for ( const papel of papeis ) if ( !pedidos.some( ( pedido ) => pedido.papel === papel ) ) livres.delete( lados[ papel ] );
+  const fila = [ ...pedidos ].sort( ( a, b ) => b.forca - a.forca );
+  for ( const pedido of fila ) {
+    const indice = LADOS_DECISAO.indexOf( pedido.principal );
+    const horario = LADOS_DECISAO[ ( indice + 1 ) % 4 ];
+    const antihorario = LADOS_DECISAO[ ( indice + 3 ) % 4 ];
+    const outroVizinho = horario === pedido.secundario ? antihorario : horario;
+    const escolha = [ pedido.principal, pedido.secundario, outroVizinho, OPOSTO_LADO[ pedido.principal ] ].find( ( lado ) => livres.has( lado ) );
+    if ( !escolha ) continue;
+    lados[ pedido.papel ] = escolha;
+    livres.delete( escolha );
+  }
+  return lados;
+}
+
+function pedidoDoAlvo( centros, origem, papel, alvoId ) {
+  const alvo = alvoId ? centros.get( alvoId ) : null;
+  if ( !alvo ) return null;
+  const dx = alvo.x - origem.x;
+  const dy = alvo.y - origem.y;
+  if ( Math.abs( dx ) < 8 && Math.abs( dy ) < 8 ) return null;
+  return { papel, ...preferenciaLado( dx, dy ) };
+}
+
+function ladosAposArraste( dados, idMovido, centrosInformados ) {
+  const centros = centrosInformados || centrosDoFluxo( dados );
+  const mudancas = [];
+  for ( const decisao of listarDecisoes( dados ) ) {
+    const origem = centros.get( decisao.idNo );
+    if ( !origem ) continue;
+    const moverLosango = decisao.idNo === idMovido;
+    const atuais = ladosDecisao( decisao.ligacao );
+    const papeis = [ [ 'ladoEntrada', decisao.entradaId ], [ 'ladoSim', decisao.simId ], [ 'ladoNao', decisao.naoId ] ];
+    const pedidos = [];
+    for ( const [ papel, alvoId ] of papeis ) {
+      if ( !moverLosango && alvoId !== idMovido ) continue;
+      const pedido = pedidoDoAlvo( centros, origem, papel, alvoId );
+      if ( pedido ) pedidos.push( pedido );
+    }
+    if ( !pedidos.length ) continue;
+    const lados = escolherLados( atuais, papeis.map( ( [ papel ] ) => papel ), pedidos );
+    if ( lados.ladoEntrada === atuais.ladoEntrada && lados.ladoSim === atuais.ladoSim && lados.ladoNao === atuais.ladoNao ) continue;
+    mudancas.push( { idDecisao: decisao.id, idNo: decisao.idNo, lados } );
+  }
+  return mudancas;
+}
+
+function ancorasDaEtapa( dados ) {
+  const itens = [];
+  const inicio = idEtapaInicial( dados );
+  const decisoes = listarDecisoes( dados );
+  for ( const etapa of dados?.etapas || [] ) {
+    if ( etapa.tipoBloco !== 'E' ) continue;
+    const saidas = ( dados.ligacoes || [] ).filter( ( ligacao ) => ligacao.origem === etapa.id );
+    const testes = saidas.filter( ( ligacao ) => ligacao.tipo === 'T' );
+    const alvosSaida = [];
+    if ( testes.length ) alvosSaida.push( `decisao-${etapa.id}-0` );
+    else {
+      for ( const ligacao of saidas ) if ( ligacao.destino ) alvosSaida.push( ligacao.destino );
+      if ( !saidas.length && etapa.fimX != null && etapa.fimY != null ) alvosSaida.push( `fim@${Number( etapa.fimX )}:${Number( etapa.fimY )}` );
+    }
+    const alvosEntrada = [];
+    if ( inicio === etapa.id ) alvosEntrada.push( ID_ROTULO_INICIO );
+    for ( const decisao of decisoes ) {
+      if ( decisao.simId === etapa.id || decisao.naoId === etapa.id ) alvosEntrada.push( decisao.idNo );
+    }
+    for ( const ligacao of dados.ligacoes || [] ) {
+      if ( ligacao.destino !== etapa.id || ligacao.tipo === 'T' ) continue;
+      const saidasOrigem = ( dados.ligacoes || [] ).filter( ( item ) => item.origem === ligacao.origem );
+      const alternativa = saidasOrigem.at( -1 )?.tipo !== 'T' ? saidasOrigem.at( -1 ) : null;
+      if ( saidasOrigem.some( ( item ) => item.tipo === 'T' ) && alternativa === ligacao ) continue;
+      if ( !saidasOrigem.some( ( item ) => item.tipo === 'T' ) ) alvosEntrada.push( ligacao.origem );
+    }
+    itens.push( { id: etapa.id, entrada: alvosEntrada, saida: alvosSaida,
+      lados: { ladoEntrada: etapa.ladoEntrada || 'C', ladoSaida: etapa.ladoSaida || 'B' } } );
+  }
+  return itens;
+}
+
+function ladosEtapaAposArraste( dados, idMovido, centrosInformados ) {
+  const centros = centrosInformados || centrosDoFluxo( dados );
+  const mudancas = [];
+  for ( const etapa of ancorasDaEtapa( dados ) ) {
+    const origem = centros.get( etapa.id );
+    if ( !origem ) continue;
+    const moverEtapa = etapa.id === idMovido;
+    const grupos = [ [ 'ladoEntrada', etapa.entrada ], [ 'ladoSaida', etapa.saida ] ];
+    const pedidos = [];
+    for ( const [ papel, alvos ] of grupos ) {
+      const relevantes = moverEtapa ? alvos : alvos.filter( ( alvo ) => alvo === idMovido );
+      let melhor = null;
+      for ( const alvoId of relevantes ) {
+        const pedido = pedidoDoAlvo( centros, origem, papel, alvoId );
+        if ( pedido && ( !melhor || pedido.forca > melhor.forca ) ) melhor = pedido;
+      }
+      if ( melhor ) pedidos.push( melhor );
+    }
+    if ( !pedidos.length ) continue;
+    const lados = escolherLados( etapa.lados, grupos.map( ( [ papel ] ) => papel ), pedidos );
+    if ( lados.ladoEntrada === etapa.lados.ladoEntrada && lados.ladoSaida === etapa.lados.ladoSaida ) continue;
+    mudancas.push( { idEtapa: etapa.id, lados } );
+  }
+  return mudancas;
+}
+
+function aplicarLados( dados, alteracoes ) {
+  const porId = new Map( alteracoes.map( ( item ) => [ item.idDecisao, item.lados ] ) );
+  const aplicar = ( item ) => porId.has( item.id ) ? { ...item, ...porId.get( item.id ) } : item;
+  return { ...dados, ligacoes: ( dados.ligacoes || [] ).map( aplicar ), decisoesSoltas: ( dados.decisoesSoltas || [] ).map( aplicar ) };
+}
+
+function aplicarLadosEtapa( dados, alteracoes ) {
+  const porId = new Map( alteracoes.map( ( item ) => [ item.idEtapa, item.lados ] ) );
+  return { ...dados, etapas: ( dados.etapas || [] ).map( ( item ) => porId.has( item.id ) ? { ...item, ...porId.get( item.id ) } : item ) };
+}
+
+function fotoGeometria( dados, alteradas ) {
+  return alteradas.map( ( item ) => {
+    if ( item.tipo === 'etapa' ) {
+      const etapa = dados.etapas.find( ( etapa ) => etapa.id === item.id );
+      const volta = { tipo: 'etapa', id: item.id };
+      if ( item.x !== undefined ) { volta.x = etapa?.x ?? 0; volta.y = etapa?.y ?? 0; }
+      if ( item.largura !== undefined ) { volta.largura = etapa?.largura ?? 232; volta.altura = etapa?.altura ?? 92; }
+      return volta;
+    }
+    if ( item.tipo === 'fim' ) {
+      const etapa = dados.etapas.find( ( etapa ) => etapa.id === item.id );
+      if ( etapa?.fimX == null || etapa?.fimY == null ) return { tipo: 'fim', id: item.id, limpar: true };
+      return { tipo: 'fim', id: item.id, x: etapa.fimX, y: etapa.fimY };
+    }
+    if ( item.tipo === 'inicio' ) return { tipo: 'inicio', id: item.id, x: dados.inicioX, y: dados.inicioY };
+    if ( item.tipo === 'decisao' ) {
+      const solta = ( dados.decisoesSoltas || [] ).find( ( decisao ) => decisao.id === item.id );
+      const ligacao = ( dados.ligacoes || [] ).find( ( ligacao ) => ligacao.id === item.id );
+      const origem = solta || ligacao;
+      return { tipo: 'decisao', id: item.id, x: origem?.x ?? 0, y: origem?.y ?? 0 };
+    }
+    if ( item.tipo === 'tamanhoDecisao' ) return { tipo: 'tamanhoDecisao', id: item.id, tamanho: Number( dados.tamanhoDecisao ) || 72 };
+    return null;
+  } ).filter( Boolean );
+}
+
+function medirPontos( store, id ) {
+  const { domNode, updateNodeInternals } = store.getState();
+  const nodeElement = domNode?.querySelector( `.react-flow__node[data-id="${id}"]` );
+  if ( !nodeElement ) return;
+  updateNodeInternals( new Map( [[ id, { id, nodeElement, force: true } ]] ), { triggerFitView: false } );
+}
+
+function CartaoEtapa({ id, data, selected }) {
+  const store = useStoreApi();
+  useLayoutEffect(() => { medirPontos( store, id ); }, [id, data.ladoEntrada, data.ladoSaida, store]);
   const responsaveis = data.destinatarios?.filter((item) => (item.tpPapel || 'R') === 'R') || [];
   const pendente = data.semFim || !responsaveis.length || data.politicaUnicos && responsaveis.every((item) => (item.tpReferencia || 'F') === 'F' && item.idUsuarioSistema);
   const resumo = responsaveis.length ? resumoRegra(responsaveis[0], data.catalogo) + (responsaveis.length > 1 ? ` +${responsaveis.length - 1}` : '') : 'Sem responsável';
@@ -122,7 +361,7 @@ function CartaoEtapa({ data, selected }) {
     tabIndex={0} onKeyDown={(evento) => { if (evento.key === 'Enter') data.aoSelecionar?.(data.id); }} aria-label={`Etapa ${data.titulo}`}>
     {data.editavel && <NodeResizer minWidth={120} minHeight={48} isVisible={selected} handleClassName="fluxo-novo-alca"
       onResizeEnd={(_, tamanho) => data.aoRedimensionarEtapa?.(data.id, tamanho)} />}
-    <Handle type="target" position={Position.Top} isConnectable={data.editavel} />
+    <Handle key={`entrada-${data.ladoEntrada || 'C'}`} id="entrada" type="target" position={POSICAO_LADO[data.ladoEntrada] || Position.Top} isConnectable={data.editavel} />
     <span className="fluxo-novo-tipo">● ETAPA</span>
     <strong>{data.titulo}</strong>
     <small>{resumo} · {data.formularioNome || 'Formulário pendente'}</small>
@@ -130,26 +369,50 @@ function CartaoEtapa({ data, selected }) {
     {data.semFim && <em>Sem Fim</em>}
     {!responsaveis.length && <em>Sem responsável</em>}
     {responsaveis.length > 0 && pendente && <em>Inclua uma regra alternativa</em>}
-    <Handle type="source" position={Position.Bottom} id="saida" isConnectable={data.editavel} />
+    <Handle key={`saida-${data.ladoSaida || 'B'}`} id="saida" type="source" position={POSICAO_LADO[data.ladoSaida] || Position.Bottom} isConnectable={data.editavel} />
   </button>;
 }
 
 function RotuloInicio({ data, selected }) {
-  return <div className={`fluxo-novo-rotulo-inicio${selected ? ' selecionado' : ''}${data.pendente ? ' pendente' : ''}`} role="button" tabIndex={0}
+  return <div className={`fluxo-novo-final${selected ? ' selecionado' : ''}${data.pendente ? ' pendente' : ''}`} role="button" tabIndex={0}
     aria-label="Início do processo">
     <Handle type="source" position={Position.Bottom} id="saida" isConnectable={data.editavel} />
-  Início</div>;
+    <strong>Início</strong>
+  </div>;
+}
+
+function posicaoPonto(indice, total) {
+  return `${((indice + 1) / (total + 1)) * 100}%`;
 }
 
 function CartaoConcentrador({ data, selected }) {
-  return <button type="button" className={`fluxo-novo-cartao fluxo-novo-concentrador${selected ? ' selecionado' : ''}`} tabIndex={0}
-    onKeyDown={(evento) => { if (evento.key === 'Enter') data.aoSelecionar?.(data.id); }}>
-    <Handle type="target" position={Position.Top} isConnectable={data.editavel} /><span className="fluxo-novo-tipo">⑂ CONCENTRADOR</span>
-    <strong>{data.titulo || 'Junção'}</strong><small>Aguarda os ramos ativos</small>
-    <Handle type="source" position={Position.Bottom} id="saida" isConnectable={data.editavel} /></button>;
+  const entradas = data.entradas || [];
+  const saidas = data.saidas || [];
+  const topo = entradas.length + (data.editavel ? 1 : 0);
+  const base = saidas.length + (data.editavel ? 1 : 0);
+  return <div className={`fluxo-novo-faixa${selected ? ' selecionado' : ''}`} style={{ width: data.larguraVisual, height: data.alturaVisual }}
+    role="button" tabIndex={0} onKeyDown={(evento) => { if (evento.key === 'Enter') data.aoSelecionar?.(data.id); }}
+    aria-label="Em paralelo">
+    {data.editavel && <NodeResizer minWidth={data.larguraMinima || 240} minHeight={48} isVisible={selected} handleClassName="fluxo-novo-alca"
+      onResizeEnd={(_, tamanho) => data.aoRedimensionarEtapa?.(data.id, tamanho)} />}
+    {entradas.map((ponto, indice) => <Handle key={ponto.id} id={ponto.id} type="target" position={Position.Top}
+      style={{ left: posicaoPonto(indice, topo) }} isConnectable={data.editavel} />)}
+    {data.editavel && <Handle id="entrada-livre" type="target" position={Position.Top}
+      style={{ left: posicaoPonto(entradas.length, topo) }} isConnectable />}
+    {entradas.map((ponto, indice) => ponto.se ? <span key={`se-${ponto.id}`} className="fluxo-novo-se" style={{ left: posicaoPonto(indice, topo) }}>se</span> : null)}
+    {saidas.map((ponto, indice) => ponto.se ? <span key={`se-saida-${ponto.id}`} className="fluxo-novo-se baixo" style={{ left: posicaoPonto(indice, base) }}>se</span> : null)}
+    <strong>{data.titulo || 'Em paralelo'}</strong>
+    <small>aguarda os ramos ativos</small>
+    {saidas.map((ponto, indice) => <Handle key={ponto.id} id={ponto.id} type="source" position={Position.Bottom}
+      style={{ left: posicaoPonto(indice, base) }} isConnectable={data.editavel} />)}
+    {data.editavel && <Handle id="saida-livre" type="source" position={Position.Bottom}
+      style={{ left: posicaoPonto(saidas.length, base) }} isConnectable />}
+  </div>;
 }
 
-function Losango({ selected, data }) {
+function Losango({ id, selected, data }) {
+  const store = useStoreApi();
+  useLayoutEffect(() => { medirPontos( store, id ); }, [id, data?.ladoEntrada, data?.ladoSim, data?.ladoNao, store]);
   return <div className={`fluxo-novo-losango${selected ? ' selecionado' : ''}${data?.pendente ? ' pendente' : ''}`}
     style={{ width: data.tamanho, height: data.tamanho }} title={data?.pendente ? 'Condição ainda não definida' : data.teste}
     aria-label={data?.pendente ? 'Decisão sem condição' : `Decisão: ${data.teste}`}>
@@ -162,19 +425,13 @@ function Losango({ selected, data }) {
   </div>;
 }
 
-function Paralelo({ data }) {
-  return <div className="fluxo-novo-paralelo" style={{ width: data.largura, height: data.altura }}>
-    <span>Em paralelo · aguarda as duas</span></div>;
-}
-
-function Final({ data }) {
-  return <button type="button" className={`fluxo-novo-final ${data.resultado === 'N' ? 'negativo' : data.resultado === 'P' ? 'positivo' : ''}${data.pendente ? ' pendente' : ''}`}>
+function Final({ data, selected }) {
+  return <button type="button" className={`fluxo-novo-final${selected ? ' selecionado' : ''}${data.pendente ? ' pendente' : ''}`}>
     <Handle type="target" position={Position.Top} isConnectable={data.editavel} />{data.pendente && <span title="Defina o resultado padrão" className="fluxo-novo-fim-aviso">!</span>}
-    <strong>{data.resultado === 'N' ? '✕ ' : data.resultado === 'P' ? '✓ ' : ''}{data.titulo}</strong>
-    {data.gestorFinaliza && <small>Gestor confirma · {data.gestoresElegiveis || 0} regras</small>}</button>;
+    <strong>{data.titulo}</strong></button>;
 }
 
-const tiposDeNo = { etapa: CartaoEtapa, rotuloInicio: RotuloInicio, concentrador: CartaoConcentrador, decisao: Losango, paralelo: Paralelo, fim: Final };
+const tiposDeNo = { etapa: CartaoEtapa, rotuloInicio: RotuloInicio, concentrador: CartaoConcentrador, decisao: Losango, fim: Final };
 
 function Ligacao({ id, data, selected, ...coordenadas }) {
   const tipo = data?.tipoLigacao || 'O';
@@ -201,20 +458,41 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
   const idInicial = idEtapaInicial(dados);
   const arestas = [];
   const tipoLigacao = dados?.tipoLigacao || 'O';
-  const adicionarAresta = (id, origem, destino, rotulo = '', ocultarMais = false, vertical = false, sourceHandle) => arestas.push({ id, source: origem, target: destino, sourceHandle,
+  const adicionarAresta = (id, origem, destino, rotulo = '', ocultarMais = false, vertical = false, sourceHandle, targetHandle) => arestas.push({ id, source: origem, target: destino, sourceHandle, targetHandle,
     type: 'fluxo', data: { rotulo, editavel, aoAdicionar, ocultarMais, vertical, tipoLigacao } });
+  const centroX = (id) => {
+    const etapa = etapas.find((item) => item.id === id);
+    if (!etapa) return 0;
+    const largura = Number(etapa.largura || (etapa.tipoBloco === 'J' ? 240 : 232));
+    return Number(etapa.x ?? 0) + largura / 2;
+  };
+  const pontosFaixa = (etapa) => {
+    const entradas = ligacoes.filter((ligacao) => ligacao.destino === etapa.id).map((ligacao) => ({
+      id: `entrada-${ligacao.id || ligacao.origem}`, x: centroX(ligacao.origem),
+      se: ligacao.tipo === 'C' || ligacoes.some((item) => item.destino === ligacao.origem) && ligacoes.filter((item) => item.destino === ligacao.origem).every((item) => item.tipo === 'C') })).sort((a, b) => a.x - b.x);
+    const saidasFaixa = ligacoes.filter((ligacao) => ligacao.origem === etapa.id).map((ligacao) => ({
+      id: `saida-${ligacao.id || ligacao.destino}`, x: centroX(ligacao.destino), se: ligacao.tipo === 'C' })).sort((a, b) => a.x - b.x);
+    const quantidade = Math.max(entradas.length + (editavel ? 1 : 0), saidasFaixa.length + (editavel ? 1 : 0), 2);
+    const larguraMinima = Math.max(240, quantidade * 46);
+    return { entradas, saidas: saidasFaixa, larguraMinima,
+      larguraVisual: Math.max(larguraMinima, Number(etapa.largura) || 0), alturaVisual: Math.max(48, Number(etapa.altura) || 52) };
+  };
   const nos = [{ id: ID_ROTULO_INICIO, type: 'rotuloInicio', position: { x: Number(dados?.inicioX ?? 340), y: Number(dados?.inicioY ?? 40) },
     data: { pendente: !idInicial, editavel }, draggable: editavel, selectable: true }];
-  nos.push(...etapas.map((etapa) => ({ id: etapa.id, type: etapa.tipoBloco === 'J' ? 'concentrador' : 'etapa',
+  nos.push(...etapas.map((etapa) => {
+    const faixa = etapa.tipoBloco === 'J' ? pontosFaixa(etapa) : null;
+    return { id: etapa.id, type: etapa.tipoBloco === 'J' ? 'concentrador' : 'etapa',
     position: { x: Number(etapa.x ?? posicoesIniciais.get(`etapa:${etapa.id}`)?.x ?? 280),
       y: Number(etapa.y ?? posicoesIniciais.get(`etapa:${etapa.id}`)?.y ?? 160) },
-    style: etapa.tipoBloco === 'E' ? { width: etapa.largura || 232, minHeight: etapa.altura || 92 } : undefined,
-    data: { ...etapa, inicial: etapa.id === idInicial, foraDoPercurso: Boolean(etapa.foraDoPercurso),
+    style: faixa ? { width: faixa.larguraVisual, height: faixa.alturaVisual } : etapa.tipoBloco === 'E' ? { width: etapa.largura || 232, minHeight: etapa.altura || 92 } : undefined,
+    data: { ...etapa, ...faixa, inicial: etapa.id === idInicial, foraDoPercurso: Boolean(etapa.foraDoPercurso),
       semFim: etapa.tipoBloco === 'E' && semSaida(etapa, ligacoes) && !temFim(etapa), catalogo, politicaUnicos: dados?.permitirDestinatariosUnicos === false,
       formularioNome: formularios.find((formulario) => formulario.id === etapa.formularioId)?.titulo,
       abre: etapa.destinatarios?.length ? resumoRegra(etapa.destinatarios[0], catalogo) : 'Defina quem pode abrir',
-      pendente: !etapa.destinatarios?.length, editavel, aoSelecionar, aoRemover, aoRedimensionarEtapa }, draggable: editavel, selected: false })));
-  if (idInicial) adicionarAresta('ligacao-inicio', ID_ROTULO_INICIO, idInicial, '', true);
+      pendente: !etapa.destinatarios?.length, editavel, aoSelecionar, aoRemover, aoRedimensionarEtapa }, draggable: editavel, selected: false }; }));
+  const entradaEtapa = (id) => etapas.find((item) => item.id === id)?.tipoBloco === 'E' ? 'entrada' : undefined;
+  const saidaEtapa = (etapa) => etapa?.tipoBloco === 'E' ? 'saida' : undefined;
+  if (idInicial) adicionarAresta('ligacao-inicio', ID_ROTULO_INICIO, idInicial, '', true, false, undefined, entradaEtapa(idInicial));
   const gruposFim = new Map();
   for (const etapa of etapas) {
     if (etapa.tipoBloco !== 'E' || !semSaida(etapa, ligacoes) || !temFim(etapa)) continue;
@@ -226,7 +504,7 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
     const id = `fim@${chave}`;
     nos.push({ id, type: 'fim', position: { x, y }, draggable: editavel, data: { titulo: 'Fim', ids: lista.map((etapa) => etapa.id),
       gestorFinaliza, gestoresElegiveis, editavel, pendente: lista.some((etapa) => !etapa.resultadoPadrao) } });
-    for (const etapa of lista) adicionarAresta(`saida-fim-${etapa.id}`, etapa.id, id, '', true, true);
+    for (const etapa of lista) adicionarAresta(`saida-fim-${etapa.id}`, etapa.id, id, '', true, true, 'saida');
   }
   if (fimSolto) nos.push({ id: 'fim-solto', type: 'fim', position: fimSolto, draggable: editavel,
     data: { titulo: 'Fim', ids: [], editavel, solto: true, gestorFinaliza, gestoresElegiveis } });
@@ -242,7 +520,6 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
   for (const etapa of etapas) {
     const saidas = ligacoes.filter((ligacao) => ligacao.origem === etapa.id);
     const decisao = saidas.some((ligacao) => ligacao.tipo === 'T');
-    const paralelo = saidas.length > 1 && !decisao;
     if (decisao) {
       const testes = saidas.filter((ligacao) => ligacao.tipo === 'T');
       const alternativa = saidas.at(-1)?.tipo !== 'T' ? saidas.at(-1) : null;
@@ -254,28 +531,22 @@ function montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, cata
           y: Number(ligacao.y ?? posicoesIniciais.get(`decisao:${ligacao.id}`)?.y ?? (Number(etapa.y ?? 160) + 140 + indice * 130)) },
           data: { pendente: condicaoPendente(ligacao.teste), teste: ligacao.teste, tamanho, editavel, aoRedimensionar, ...ladosDecisao(ligacao) },
           style: { width: tamanho, height: tamanho }, draggable: editavel });
-        if (!indice) adicionarAresta(`entrada-${id}`, etapa.id, id, '', true);
-        if (ligacao.destino) adicionarAresta(`sim-${id}`, id, ligacao.destino, ligacao.rotulo || 'S', true, false, 'sim');
-        if (proximo) adicionarAresta(`nao-${id}`, id, proximo, (indice + 1 < testes.length ? '' : alternativa?.rotulo) || 'N', true, false, 'nao');
+        if (!indice) adicionarAresta(`entrada-${id}`, etapa.id, id, '', true, false, saidaEtapa(etapa));
+        if (ligacao.destino) adicionarAresta(`sim-${id}`, id, ligacao.destino, ligacao.rotulo || 'S', true, false, 'sim',
+          etapas.find((item) => item.id === ligacao.destino)?.tipoBloco === 'J' ? `entrada-${ligacao.id || ligacao.origem}` : entradaEtapa(ligacao.destino));
+        if (proximo) adicionarAresta(`nao-${id}`, id, proximo, (indice + 1 < testes.length ? '' : alternativa?.rotulo) || 'N', true, false, 'nao',
+          etapas.find((item) => item.id === proximo)?.tipoBloco === 'J' ? `entrada-${(alternativa || ligacao).id || (alternativa || ligacao).origem}` : entradaEtapa(proximo));
       });
     }
-    if (paralelo) {
-      const ramos = saidas.map((ligacao) => etapas.find((item) => item.id === ligacao.destino)).filter(Boolean);
-      const juncao = etapas.find((item) => item.tipoBloco === 'J' && ramos.every((ramo) => ligacoes.some((ligacao) => ligacao.origem === ramo.id && ligacao.destino === item.id)));
-      const esquerda = Math.min(...ramos.map((ramo) => Number(ramo.x ?? 280))) - 20;
-      const direita = Math.max(...ramos.map((ramo) => Number(ramo.x ?? 280) + Number(ramo.largura ?? 232))) + 20;
-      const topo = Math.min(...ramos.map((ramo) => Number(ramo.y ?? 160))) - 42;
-      const base = juncao ? Number(juncao.y ?? (topo + 190)) : Math.max(...ramos.map((ramo) => Number(ramo.y ?? 160) + Number(ramo.altura ?? 92))) + 40;
-      nos.push({ id: `paralelo-${etapa.id}`, type: 'paralelo', position: { x: esquerda, y: topo },
-        data: { largura: direita - esquerda, altura: Math.max(155, base - topo + 15) }, draggable: false, selectable: true, zIndex: -1 });
-    }
     if (!decisao) saidas.forEach((ligacao, indice) => adicionarAresta(`${etapa.id}-${ligacao.destino}-${indice}`, etapa.id, ligacao.destino,
-      ligacao.rotulo || ligacao.teste?.slice(0, 24) || ''));
+      ligacao.rotulo || ligacao.teste?.slice(0, 24) || '', false, false,
+      etapa.tipoBloco === 'J' ? `saida-${ligacao.id || ligacao.destino}` : saidaEtapa(etapa),
+      etapas.find((item) => item.id === ligacao.destino)?.tipoBloco === 'J' ? `entrada-${ligacao.id || ligacao.origem}` : entradaEtapa(ligacao.destino)));
   }
   return { nodes: nos, edges: arestas };
 }
 
-function Controles({ editavel, aoOrganizar, tipoLigacao, aoTipo, aoVisao }) {
+function Controles({ editavel, tipoLigacao, aoTipo, aoVisao }) {
   const { t } = useI18n();
   const fluxo = useReactFlow();
   const [zoom, setZoom] = useState(100);
@@ -297,11 +568,10 @@ function Controles({ editavel, aoOrganizar, tipoLigacao, aoTipo, aoVisao }) {
       <option value="R">{t('Linha reta')}</option>
       <option value="C">{t('Curva')}</option>
     </select>
-    {editavel && <button type="button" onClick={aoOrganizar}>{t('Organizar')}</button>}
   </div>;
 }
 
-function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegiveis, editavel, selecionado, aoSelecionar, idProtocolo, idVersao, aoFluxoSalvo, aoPosicoesSalvas, aoErro, titulo, blocoArmado, aoBlocoPosicionado }) {
+function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegiveis, editavel, selecionado, aoSelecionar, idProtocolo, idVersao, aoFluxoSalvo, aoPosicoesSalvas, aoErro, titulo, blocoArmado, aoBlocoPosicionado, visivel = true }) {
   const { t } = useI18n();
   const [dados, setDados] = useState(() => normalizarFluxoConsultado(fluxo || { etapas: [], ligacoes: [], inicio: null }));
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -317,6 +587,10 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
   const dadosRef = useRef(dados);
   const salvarPosicoesRef = useRef(null);
   const geometriaTentada = useRef(new Set());
+  const desfazerPilha = useRef([]);
+  const desfazendo = useRef(false);
+  const desfazerAcao = useRef(null);
+  const lembrarLigacoesRef = useRef(null);
   const reactFlow = useReactFlow();
   if (!filaGravacao.current) filaGravacao.current = criarFilaGravacao();
 
@@ -327,8 +601,9 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
   }, [fluxo]);
   useEffect(() => {
     geometriaTentada.current.clear();
+    desfazerPilha.current = [];
     return filaGravacao.current.onEstado(({ executando, pendente }) => setSalvando(executando || pendente > 0));
-  }, [idProtocolo]);
+  }, [idProtocolo, idVersao]);
   useEffect(() => { let ativo = true; executar('CATALOGO_DESTINATARIOS_PROTOCOLO').then((resultado) => { if (ativo) setCatalogo(resultado); }).catch(() => {}); return () => { ativo = false; }; }, []);
   const selecionar = useCallback((id) => aoSelecionar?.(id), [aoSelecionar]);
   const abrirMenu = useCallback((id) => setMenu(id), []);
@@ -357,18 +632,42 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     salvarPosicoesRef.current?.([{ tipo: 'etapa', id, largura: Math.max(120, Math.round(tamanho.width)),
       altura: Math.max(48, Math.round(tamanho.height)) }]);
   }, []);
+  const desenho = desenhoDoFluxo(dados);
   useEffect(() => { const timer = setTimeout(() => {
     const grafo = montarGrafo(dados, formularios, gestorFinaliza, gestoresElegiveis, catalogo, editavel, selecionar,
       abrirMenu, remover, redimensionarDecisao, redimensionarEtapa, titulo, fimSolto);
     setNodes(grafo.nodes.map((node) => ({ ...node, selected: node.id === selecionado })));
     setEdges(grafo.edges.map((aresta) => ({ ...aresta, selected: aresta.id === arestaSelecionada })));
-  }, 0); return () => clearTimeout(timer); }, [dados, fimSolto, formularios, gestorFinaliza, gestoresElegiveis, catalogo,
+  }, 0); return () => clearTimeout(timer); }, [desenho, fimSolto, formularios, gestorFinaliza, gestoresElegiveis, catalogo,
     editavel, selecionar, abrirMenu, remover, redimensionarDecisao, redimensionarEtapa, titulo, selecionado, arestaSelecionada, setNodes, setEdges]);
   useEffect(() => {
     if (visaoGuardada(dadosRef.current)) return undefined;
     const timer = setTimeout(() => reactFlow.fitView({ padding: 0.22, maxZoom: 1 }), 60);
     return () => clearTimeout(timer);
   }, [reactFlow, dados.etapas.length, dados.idVersao]);
+  const caixaRef = useRef(null);
+  const larguraEsquerdaRef = useRef(null);
+  const manterFluxoNaTela = useCallback(() => {
+    const elemento = caixaRef.current;
+    if (!elemento) return;
+    const painel = elemento.closest('.protocolos-novo-area')?.querySelector(':scope > .protocolos-novo-blocos');
+    const largura = painel ? painel.getBoundingClientRect().width : 0;
+    const anterior = larguraEsquerdaRef.current;
+    larguraEsquerdaRef.current = largura;
+    if (anterior == null) return;
+    const delta = largura - anterior;
+    if (Math.abs(delta) < 0.5) return;
+    const vista = reactFlow.getViewport();
+    reactFlow.setViewport({ x: vista.x - delta, y: vista.y, zoom: vista.zoom });
+  }, [reactFlow]);
+  useLayoutEffect(() => { manterFluxoNaTela(); });
+  useEffect(() => {
+    const elemento = caixaRef.current;
+    if (!elemento || typeof ResizeObserver === 'undefined') return undefined;
+    const observador = new ResizeObserver(() => manterFluxoNaTela());
+    observador.observe(elemento);
+    return () => observador.disconnect();
+  }, [manterFluxoNaTela]);
 
   const salvar = useCallback((proximo) => new Promise((resolver) => {
     const anterior = dadosRef.current;
@@ -433,10 +732,70 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     });
   }
 
+  function lembrar(executar) {
+    if (desfazendo.current) return;
+    desfazerPilha.current.push(executar);
+    if (desfazerPilha.current.length > LIMITE_DESFAZER) desfazerPilha.current.shift();
+  }
+
+  function restaurarLigacoes(foto) {
+    const atual = dadosRef.current;
+    const porId = new Map((atual.ligacoes || []).filter((item) => item.id).map((item) => [item.id, item]));
+    const ligacoes = foto.ligacoes.map((item) => {
+      const vivo = item.id ? porId.get(item.id) : null;
+      if (!vivo) return item;
+      return { ...item, x: vivo.x, y: vivo.y, ladoEntrada: vivo.ladoEntrada, ladoSim: vivo.ladoSim, ladoNao: vivo.ladoNao };
+    });
+    const proximo = comPercurso({ ...atual, ligacoes, inicio: foto.inicio, idEtapaInicial: foto.inicio });
+    setDados(proximo);
+    aoFluxoSalvo?.(proximo);
+    const origens = new Set([...(atual.ligacoes || []).map((item) => item.origem), ...foto.ligacoes.map((item) => item.origem)]);
+    filaGravacao.current.enfileirar(async () => {
+      try {
+        if (idEtapaInicial(atual) !== foto.inicio) await fluxoApi.definirEtapaInicial(idProtocolo, foto.inicio);
+        for (const origem of origens) {
+          if (!origem) continue;
+          const antes = saidasDaOrigem(atual.ligacoes, origem);
+          const depois = saidasDaOrigem(foto.ligacoes, origem);
+          if (JSON.stringify(antes) === JSON.stringify(depois)) continue;
+          await fluxoApi.definirSaidasEtapa(idProtocolo, origem, depois);
+        }
+      } catch (falha) { setErro(falha.message); setDados(atual); aoFluxoSalvo?.(atual); }
+    });
+  }
+
+  function lembrarLigacoes() {
+    const foto = fotoLigacoes(dadosRef.current);
+    lembrar(() => restaurarLigacoes(foto));
+  }
+  lembrarLigacoesRef.current = lembrarLigacoes;
+
+  function desfazer() {
+    const executar = desfazerPilha.current.pop();
+    if (!executar || desfazendo.current) return;
+    desfazendo.current = true;
+    try { executar(); }
+    finally { desfazendo.current = false; }
+  }
+  desfazerAcao.current = desfazer;
+
   function trocarTipoLigacao(tipo) {
     if (!editavel || !['O', 'R', 'C'].includes(tipo)) return;
     const anterior = dadosRef.current;
     if ((anterior.tipoLigacao || 'O') === tipo) return;
+    const tipoAnterior = anterior.tipoLigacao || 'O';
+    lembrar(() => {
+      const base = dadosRef.current;
+      const restaurado = { ...base, tipoLigacao: tipoAnterior };
+      setDados(restaurado);
+      aoFluxoSalvo?.(restaurado);
+      filaGravacao.current.enfileirar(async () => {
+        try {
+          const resposta = await fluxoApi.salvarTipoLigacao(idProtocolo, tipoAnterior);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar o tipo de ligação.')); setDados(base); aoFluxoSalvo?.(base); }
+        } catch (falha) { setErro(falha.message); setDados(base); aoFluxoSalvo?.(base); }
+      });
+    });
     const proximo = { ...anterior, tipoLigacao: tipo };
     setDados(proximo);
     aoFluxoSalvo?.(proximo);
@@ -448,10 +807,14 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     });
   }
 
-  function salvarPosicoes(alteradas) {
+  function salvarPosicoes(alteradas, opcoes) {
     if (!dadosRef.current.geometriaLivre) { setErro(t('Atualize o servidor para salvar posições e tamanhos do fluxo.')); return; }
     if (!idVersao) { setErro(t('A versão do rascunho não está disponível. Atualize o Protocolo.')); return; }
     const anterior = dadosRef.current;
+    if (opcoes?.desfazer !== false) {
+      const volta = fotoGeometria(anterior, alteradas);
+      lembrar(() => salvarPosicoesRef.current?.(volta, { desfazer: false }));
+    }
     const atualizado = aplicarGeometria(anterior, alteradas);
     setDados(comPercurso(atualizado));
     filaGravacao.current.enfileirar(async () => {
@@ -475,7 +838,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     if (ausentes.length) {
       const chave = ausentes.map((item) => `${item.tipo}:${item.id}`).join('|');
       if (geometriaTentada.current.has(chave)) return;
-      const timer = setTimeout(() => { geometriaTentada.current.add(chave); salvarPosicoesRef.current?.(ausentes); }, 0);
+      const timer = setTimeout(() => { geometriaTentada.current.add(chave); salvarPosicoesRef.current?.(ausentes, { desfazer: false }); }, 0);
       return () => clearTimeout(timer);
     }
   }, [dados, editavel]);
@@ -496,49 +859,6 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       } catch (falha) { setErro(falha.message); aoErro?.(falha.message); setDados(anterior); }
     });
   }, [idProtocolo, aoFluxoSalvo, aoErro]);
-
-  async function organizar() {
-    if (!await confirmar({ titulo: t('Organizar fluxo'), mensagem: t('Reorganizar todas as posições do fluxo?') })) return;
-    const niveis = new Map();
-    const inicioOrganizar = idEtapaInicial(dados);
-    if (inicioOrganizar) niveis.set(inicioOrganizar, 0);
-    for (let i = 0; i < dados.etapas.length; i++) for (const ligacao of dados.ligacoes) {
-      if (niveis.has(ligacao.origem) && !niveis.has(ligacao.destino)) niveis.set(ligacao.destino, niveis.get(ligacao.origem) + 1);
-    }
-    const posicoesY = new Map([[0, 160]]);
-    const maiorNivel = Math.max(0, ...niveis.values());
-    for (let nivel = 1; nivel <= maiorNivel; nivel++) {
-      const anteriores = dados.etapas.filter((etapa) => niveis.get(etapa.id) === nivel - 1);
-      const finalNesteNivel = anteriores.some((etapa) => etapa.tipoBloco !== 'J' && !dados.ligacoes.some((ligacao) => ligacao.origem === etapa.id));
-      const ramificacao = anteriores.some((etapa) => dados.ligacoes.filter((ligacao) => ligacao.origem === etapa.id).length > 1);
-      const testes = Math.max(0, ...anteriores.map((etapa) => dados.ligacoes.filter((ligacao) => ligacao.origem === etapa.id && ligacao.tipo === 'T').length));
-      posicoesY.set(nivel, posicoesY.get(nivel - 1) + (finalNesteNivel ? 500 : testes ? 180 + testes * 130 : ramificacao ? 260 : 190));
-    }
-    const porNivel = new Map();
-    const continuacoes = new Map();
-    for (const etapa of dados.etapas) {
-      const nivel = niveis.get(etapa.id);
-      if (nivel === undefined || !dados.ligacoes.some((ligacao) => ligacao.origem === etapa.id)) continue;
-      continuacoes.set(nivel, (continuacoes.get(nivel) || 0) + 1);
-    }
-    const etapas = dados.etapas.map((etapa) => {
-      const nivel = niveis.get(etapa.id) ?? porNivel.size;
-      const ordem = porNivel.get(nivel) || 0;
-      porNivel.set(nivel, ordem + 1);
-      const terminal = !dados.ligacoes.some((ligacao) => ligacao.origem === etapa.id);
-      const espacoLateral = terminal && continuacoes.get(nivel) ? 310 : 0;
-      return { ...etapa, x: 280 + ordem * 310 + espacoLateral, y: posicoesY.get(nivel) ?? 160 + nivel * 260 };
-    });
-    const geometria = etapas.map((etapa) => ({ tipo: 'etapa', id: etapa.id, x: etapa.x, y: etapa.y }));
-    for (const etapa of etapas) {
-      const saidas = dados.ligacoes.filter((ligacao) => ligacao.origem === etapa.id);
-      saidas.filter((ligacao) => ligacao.tipo === 'T').forEach((ligacao, indice) => {
-        if (ligacao.id) geometria.push({ tipo: 'decisao', id: ligacao.id,
-          x: etapa.x + 80 + indice * 180, y: etapa.y + 140 + indice * 130 });
-      });
-    }
-    await salvarPosicoes(geometria);
-  }
 
   const onConnect = useCallback((conexao) => {
     if (!editavel) return;
@@ -608,6 +928,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
             : [...atual.ligacoes, { origem, destino: target, tipo: 'E', rotulo: '' }])
         : atual.ligacoes.map((item) => item === teste ? { ...item, destino: target } : item);
       if (!ligacoes) return;
+      lembrarLigacoesRef.current?.();
       const proximo = comPercurso({ ...atual, ligacoes });
       setDados(proximo);
       filaGravacao.current.enfileirar(async () => {
@@ -628,16 +949,15 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       const no = reactFlow.getNodes().find((item) => item.id === target);
       const x = Math.round(no?.position.x ?? 0);
       const y = Math.round(no?.position.y ?? 0);
-      const proximo = comPercurso({ ...atual, etapas: atual.etapas.map((item) => item.id === source ? { ...item, fimX: x, fimY: y } : item) });
-      setDados(proximo);
+      const lugar = fimSolto;
+      const volta = fotoGeometria(atual, [{ tipo: 'fim', id: source, x, y }]);
+      lembrar(() => { setFimSolto(lugar); salvarPosicoesRef.current?.(volta, { desfazer: false }); });
       setFimSolto(null);
-      filaGravacao.current.enfileirar(async () => {
-        try { await fluxoApi.salvarPosicoes(idProtocolo, idVersao, [{ tipo: 'fim', id: source, x, y }]); }
-        catch (falha) { setErro(falha.message); setDados(atual); }
-      });
+      salvarPosicoesRef.current?.([{ tipo: 'fim', id: source, x, y }], { desfazer: false });
       return;
     }
     if (source === ID_ROTULO_INICIO) {
+      lembrarLigacoesRef.current?.();
       const proximo = comPercurso({ ...atual, inicio: target, idEtapaInicial: target });
       setDados(proximo);
       filaGravacao.current.enfileirar(async () => {
@@ -646,6 +966,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       });
       return;
     }
+    lembrarLigacoesRef.current?.();
     const ligacoes = [...atual.ligacoes.filter((item) => item.origem !== source || item.destino !== target),
       { origem: source, destino: target, tipo: 'E' }];
     const proximo = comPercurso({ ...atual, ligacoes });
@@ -657,7 +978,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         await fluxoApi.definirSaidasEtapa(idProtocolo, source, saidas);
       } catch (falha) { setErro(falha.message); setDados(atual); }
     });
-  }, [editavel, idProtocolo, idVersao, reactFlow, t, aoSelecionar, aoFluxoSalvo]);
+  }, [editavel, idProtocolo, idVersao, reactFlow, t, aoSelecionar, aoFluxoSalvo, fimSolto]);
 
   const onEdgesDelete = useCallback((arestasRemovidas) => {
     if (!editavel || !arestasRemovidas.length) return;
@@ -671,6 +992,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       }
       ligacoes = ligacoes.filter((item) => !(item.origem === aresta.source && item.destino === aresta.target));
     }
+    lembrarLigacoesRef.current?.();
     const proximo = comPercurso({ ...atual, ligacoes, inicio, idEtapaInicial: inicio });
     setDados(proximo);
     filaGravacao.current.enfileirar(async () => {
@@ -686,11 +1008,91 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     });
   }, [editavel, idProtocolo]);
 
+  function pintarLadosAoVivo(mudancas, mudancasEtapa, idMovido, posicao) {
+    if (!mudancas.length && !mudancasEtapa.length) return;
+    const porNo = new Map();
+    for (const mudanca of mudancas) if (mudanca.idNo) porNo.set(mudanca.idNo, mudanca.lados);
+    for (const mudanca of mudancasEtapa) porNo.set(mudanca.idEtapa, mudanca.lados);
+    setNodes((atuais) => {
+      let mudou = false;
+      const proximos = atuais.map((no) => {
+        const noAtual = no.id === idMovido && posicao ? { ...no, position: posicao } : no;
+        const lados = porNo.get(no.id);
+        if (!lados) return noAtual === no ? no : noAtual;
+        const data = no.data || {};
+        if (Object.entries(lados).every(([chave, valor]) => data[chave] === valor)) return noAtual === no ? no : noAtual;
+        mudou = true;
+        return { ...noAtual, targetPosition: POSICAO_LADO[lados.ladoEntrada] || no.targetPosition,
+          sourcePosition: POSICAO_LADO[lados.ladoSaida || lados.ladoSim] || no.sourcePosition, data: { ...data, ...lados } };
+      });
+      return mudou ? proximos : atuais;
+    });
+  }
+
+  function acompanharArraste(_, no) {
+    const anterior = dadosRef.current;
+    const centros = centrosComArraste(anterior, no.id, no.position);
+    pintarLadosAoVivo(ladosAposArraste(anterior, no.id, centros), ladosEtapaAposArraste(anterior, no.id, centros), no.id, no.position);
+  }
+
+  function concluirArraste(idNo, posicoes) {
+    const anterior = dadosRef.current;
+    const ponto = posicoes.find((item) => item.x !== undefined);
+    const centros = ponto ? centrosComArraste(anterior, idNo, { x: ponto.x, y: ponto.y }) : centrosDoFluxo(anterior);
+    const mudancas = ladosAposArraste(anterior, idNo, centros);
+    const mudancasEtapa = ladosEtapaAposArraste(anterior, idNo, centros);
+    if (!mudancas.length && !mudancasEtapa.length) { salvarPosicoes(posicoes); return; }
+    const fotos = mudancas.map((mudanca) => {
+      const item = (anterior.ligacoes || []).find((entrada) => entrada.id === mudanca.idDecisao);
+      return { idDecisao: mudanca.idDecisao, lados: ladosDecisao(item) };
+    });
+    const fotosEtapa = mudancasEtapa.map((mudanca) => {
+      const item = (anterior.etapas || []).find((entrada) => entrada.id === mudanca.idEtapa);
+      return { idEtapa: mudanca.idEtapa, lados: { ladoEntrada: item?.ladoEntrada || 'C', ladoSaida: item?.ladoSaida || 'B' } };
+    });
+    const volta = fotoGeometria(anterior, posicoes);
+    const restaurar = (base) => aplicarLadosEtapa(aplicarLados(base, fotos), fotosEtapa);
+    lembrar(() => {
+      const base = dadosRef.current;
+      const restaurado = restaurar(base);
+      dadosRef.current = restaurado;
+      setDados(comPercurso(restaurado));
+      filaGravacao.current.enfileirar(async () => {
+        try {
+          for (const foto of fotos) {
+            const resposta = await fluxoApi.salvarLadosDecisao(idProtocolo, foto.idDecisao, foto.lados);
+            if (!resposta.persistido) { setErro(t('Não foi possível gravar os cantos.')); setDados(base); aoFluxoSalvo?.(base); return; }
+          }
+          for (const foto of fotosEtapa) {
+            const resposta = await fluxoApi.salvarLadosEtapa(idProtocolo, idVersao, foto.idEtapa, foto.lados);
+            if (!resposta.persistido) { setErro(t('Não foi possível gravar os lados da etapa.')); setDados(base); aoFluxoSalvo?.(base); return; }
+          }
+        } catch (falha) { setErro(falha.message); setDados(base); aoFluxoSalvo?.(base); }
+      });
+      salvarPosicoesRef.current?.(volta, { desfazer: false });
+    });
+    dadosRef.current = aplicarLadosEtapa(aplicarLados(anterior, mudancas), mudancasEtapa);
+    setDados(comPercurso(dadosRef.current));
+    filaGravacao.current.enfileirar(async () => {
+      try {
+        for (const mudanca of mudancas) {
+          const resposta = await fluxoApi.salvarLadosDecisao(idProtocolo, mudanca.idDecisao, mudanca.lados);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar os cantos.')); setDados(anterior); aoFluxoSalvo?.(anterior); return; }
+        }
+        for (const mudanca of mudancasEtapa) {
+          const resposta = await fluxoApi.salvarLadosEtapa(idProtocolo, idVersao, mudanca.idEtapa, mudanca.lados);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar os lados da etapa.')); setDados(anterior); aoFluxoSalvo?.(anterior); return; }
+        }
+      } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
+    });
+    salvarPosicoes(posicoes, { desfazer: false });
+  }
+
   function mover(_, no) {
     const x = Math.round(no.position.x);
     const y = Math.round(no.position.y);
     if (no.id === ID_ROTULO_INICIO) {
-      salvarPosicoes([{ tipo: 'inicio', id: idVersao, x, y }]);
+      concluirArraste(no.id, [{ tipo: 'inicio', id: idVersao, x, y }]);
       return;
     }
     if (no.id.startsWith('decisao-solta-')) {
@@ -700,21 +1102,24 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     if (no.id.startsWith('decisao-')) {
       const partes = no.id.match(/^decisao-(.+)-(\d+)$/);
       const teste = dados.ligacoes.filter((ligacao) => ligacao.origem === partes?.[1] && ligacao.tipo === 'T')[Number(partes?.[2])];
-      if (teste?.id) salvarPosicoes([{ tipo: 'decisao', id: teste.id, x, y }]);
+      if (teste?.id) concluirArraste(no.id, [{ tipo: 'decisao', id: teste.id, x, y }]);
       else { setErro(t('Não foi possível identificar a decisão para salvar sua posição.')); setDados({ ...dados }); }
       return;
     }
-    if (no.id === 'fim-solto') { setFimSolto({ x, y }); return; }
-    if (no.id.startsWith('fim@')) {
-      const ids = no.data?.ids || [];
-      if (ids.length) salvarPosicoes(ids.map((id) => ({ tipo: 'fim', id, x, y })));
+    if (no.id === 'fim-solto') {
+      const lugar = fimSolto;
+      lembrar(() => setFimSolto(lugar));
+      setFimSolto({ x, y });
       return;
     }
-    const etapas = dados.etapas.map((etapa) => etapa.id === no.id
-      ? { ...etapa, x: Math.round(no.position.x / 20) * 20, y: Math.round(no.position.y / 20) * 20 } : etapa);
-    setDados({ ...dados, etapas });
-    salvarPosicoes([{ tipo: 'etapa', id: no.id, x: etapas.find((etapa) => etapa.id === no.id).x,
-      y: etapas.find((etapa) => etapa.id === no.id).y }]);
+    if (no.id.startsWith('fim@')) {
+      const ids = no.data?.ids || [];
+      if (ids.length) concluirArraste(no.id, ids.map((id) => ({ tipo: 'fim', id, x, y })));
+      return;
+    }
+    const xGrade = Math.round(no.position.x / 20) * 20;
+    const yGrade = Math.round(no.position.y / 20) * 20;
+    concluirArraste(no.id, [{ tipo: 'etapa', id: no.id, x: xGrade, y: yGrade }]);
   }
 
   useEffect(() => {
@@ -787,6 +1192,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
           try {
             const resultado = await fluxoApi.excluirEtapa(idProtocolo, id);
             if (!resultado.persistido) await salvar(proximo);
+            else if (resultado.idFormularioRemovido) aoFluxoSalvo?.({ ...proximo, idFormularioRemovido: resultado.idFormularioRemovido });
           } catch (falha) { setErro(falha.message); setDados(dados); }
         });
       });
@@ -796,6 +1202,21 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       if (!idDecisao || !lados) return;
       const anterior = dadosRef.current;
       const aplicar = (item) => item.id === idDecisao ? { ...item, ...lados } : item;
+      const item = [...(anterior.ligacoes || []), ...(anterior.decisoesSoltas || [])].find((entrada) => entrada.id === idDecisao);
+      const ladosAnteriores = { ladoEntrada: item?.ladoEntrada ?? null, ladoSim: item?.ladoSim ?? null, ladoNao: item?.ladoNao ?? null };
+      lembrar(() => {
+        const base = dadosRef.current;
+        const repor = (entrada) => entrada.id === idDecisao ? { ...entrada, ...ladosAnteriores } : entrada;
+        const restaurado = comPercurso({ ...base, ligacoes: (base.ligacoes || []).map(repor), decisoesSoltas: (base.decisoesSoltas || []).map(repor) });
+        setDados(restaurado);
+        aoFluxoSalvo?.(restaurado);
+        filaGravacao.current.enfileirar(async () => {
+          try {
+            const resposta = await fluxoApi.salvarLadosDecisao(idProtocolo, idDecisao, ladosAnteriores);
+            if (!resposta.persistido) { setErro(t('Não foi possível gravar os cantos.')); setDados(base); aoFluxoSalvo?.(base); }
+          } catch (falha) { setErro(falha.message); setDados(base); aoFluxoSalvo?.(base); }
+        });
+      });
       const proximo = comPercurso({ ...anterior, ligacoes: (anterior.ligacoes || []).map(aplicar),
         decisoesSoltas: (anterior.decisoesSoltas || []).map(aplicar) });
       setDados(proximo);
@@ -807,18 +1228,51 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
       });
     };
+    const atualizarLadosEtapa = (evento) => {
+      const { idEtapa, lados } = evento.detail || {};
+      if (!idEtapa || !lados || !idVersao) return;
+      const anterior = dadosRef.current;
+      const etapa = (anterior.etapas || []).find((item) => item.id === idEtapa);
+      if (!etapa || etapa.tipoBloco !== 'E') return;
+      const ladosAnteriores = { ladoEntrada: etapa.ladoEntrada || 'C', ladoSaida: etapa.ladoSaida || 'B' };
+      if (ladosAnteriores.ladoEntrada === lados.ladoEntrada && ladosAnteriores.ladoSaida === lados.ladoSaida) return;
+      const aplicar = (base, valores) => comPercurso({ ...base, etapas: base.etapas.map((item) => item.id === idEtapa ? { ...item, ...valores } : item) });
+      lembrar(() => {
+        const base = dadosRef.current;
+        const restaurado = aplicar(base, ladosAnteriores);
+        setDados(restaurado);
+        aoFluxoSalvo?.(restaurado);
+        filaGravacao.current.enfileirar(async () => {
+          try {
+            const resposta = await fluxoApi.salvarLadosEtapa(idProtocolo, idVersao, idEtapa, ladosAnteriores);
+            if (!resposta.persistido) { setErro(t('Não foi possível gravar os lados da etapa.')); setDados(base); aoFluxoSalvo?.(base); }
+          } catch (falha) { setErro(falha.message); setDados(base); aoFluxoSalvo?.(base); }
+        });
+      });
+      const proximo = aplicar(anterior, lados);
+      setDados(proximo);
+      aoFluxoSalvo?.(proximo);
+      filaGravacao.current.enfileirar(async () => {
+        try {
+          const resposta = await fluxoApi.salvarLadosEtapa(idProtocolo, idVersao, idEtapa, lados);
+          if (!resposta.persistido) { setErro(t('Não foi possível gravar os lados da etapa.')); setDados(anterior); aoFluxoSalvo?.(anterior); }
+        } catch (falha) { setErro(falha.message); setDados(anterior); aoFluxoSalvo?.(anterior); }
+      });
+    };
     elemento.addEventListener('adicionar-bloco', adicionar);
     elemento.addEventListener('atualizar-bloco', atualizar);
     elemento.addEventListener('atualizar-ligacoes', atualizarLigacoes);
     elemento.addEventListener('atualizar-lados', atualizarLados);
+    elemento.addEventListener('atualizar-lados-etapa', atualizarLadosEtapa);
     elemento.addEventListener('remover-estrutura', removerEstrutura);
     elemento.addEventListener('remover-bloco', excluir);
     return () => { elemento.removeEventListener('adicionar-bloco', adicionar); elemento.removeEventListener('atualizar-bloco', atualizar);
       elemento.removeEventListener('atualizar-ligacoes', atualizarLigacoes);
       elemento.removeEventListener('atualizar-lados', atualizarLados);
+      elemento.removeEventListener('atualizar-lados-etapa', atualizarLadosEtapa);
       elemento.removeEventListener('remover-estrutura', removerEstrutura);
       elemento.removeEventListener('remover-bloco', excluir); };
-  }, [dados, t, aoSelecionar, salvar, salvarDestinatarios, idProtocolo, aoFluxoSalvo]);
+  }, [dados, t, aoSelecionar, salvar, salvarDestinatarios, idProtocolo, idVersao, aoFluxoSalvo]);
 
   function colocarDecisao(posicao) {
     const anterior = dadosRef.current;
@@ -921,6 +1375,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     const nome = (id) => atual.etapas.find((etapa) => etapa.id === id)?.titulo || 'elemento';
     const perguntar = (mensagem) => confirmar({ titulo: t('Excluir'), mensagem, textoConfirmar: t('Excluir'), perigo: true });
     const gravarLigacoes = (ligacoes, origens) => {
+      lembrarLigacoesRef.current?.();
       const proximo = comPercurso({ ...atual, ligacoes });
       setDados(proximo);
       aoSelecionar?.(null);
@@ -944,6 +1399,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     }
     if (aresta?.source === ID_ROTULO_INICIO) {
       if (!await perguntar(`Excluir a ligação do Início com '${nome(aresta.target)}'?`)) return;
+      lembrarLigacoesRef.current?.();
       const proximo = comPercurso({ ...atual, inicio: null, idEtapaInicial: null });
       setDados(proximo);
       setArestaSelecionada(null);
@@ -1022,17 +1478,22 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('remover-bloco', { detail: { id: noId } }));
   };
   useEffect(() => {
-    if (!editavel) return undefined;
+    if (!editavel || !visivel) return undefined;
     const aoTecla = (evento) => {
-      if (evento.key !== 'Delete' && evento.key !== 'Backspace') return;
       if (evento.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if ((evento.ctrlKey || evento.metaKey) && !evento.shiftKey && !evento.altKey && evento.key.toLowerCase() === 'z') {
+        evento.preventDefault();
+        desfazerAcao.current?.();
+        return;
+      }
+      if (evento.key !== 'Delete' && evento.key !== 'Backspace') return;
       excluirRef.current?.(evento);
     };
     window.addEventListener('keydown', aoTecla);
     return () => window.removeEventListener('keydown', aoTecla);
-  }, [editavel]);
+  }, [editavel, visivel]);
 
-  return <div className={`protocolos-novo-fluxo${editavel ? ' fluxo-novo-editavel' : ''}${blocoArmado ? ' fluxo-novo-posicionando' : ''}`} onDragOver={(evento) => editavel && evento.preventDefault()}
+  return <div ref={caixaRef} className={`protocolos-novo-fluxo${editavel ? ' fluxo-novo-editavel' : ''}${blocoArmado ? ' fluxo-novo-posicionando' : ''}`} onDragOver={(evento) => editavel && evento.preventDefault()}
     onDrop={(evento) => { evento.preventDefault(); if (editavel) {
       const posicao = reactFlow.screenToFlowPosition({ x: evento.clientX, y: evento.clientY });
       const alvo = edges.find((aresta) => {
@@ -1052,7 +1513,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
     {erro && <Alert severity="error" className="fluxo-novo-erro" onClose={() => setErro('')}>{erro}</Alert>}
     {salvando && <span className="fluxo-novo-salvando">{t('Salvando…')}</span>}
     <ReactFlow nodes={nodes} edges={edges} nodeTypes={tiposDeNo} edgeTypes={tiposDeLigacao}
-      onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeDragStop={editavel ? mover : undefined}
+      onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeDrag={editavel ? acompanharArraste : undefined} onNodeDragStop={editavel ? mover : undefined}
       onNodeClick={(_, node) => { setArestaSelecionada(null); aoSelecionar?.(node.id); }}
       onEdgeClick={(_, aresta) => { setArestaSelecionada(aresta.id); aoSelecionar?.(null); }}
       onPaneClick={(evento) => {
@@ -1080,7 +1541,7 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
       <div className="fluxo-novo-passos"><button type="button" aria-label={t('Fechar dica')} onClick={(evento) => evento.currentTarget.parentElement.remove()}>×</button>
         <strong>{t('Seu protocolo em 3 passos')}</strong><span>1. {t('Adicione etapas')}</span><span>2. {t('Configure formulários e responsáveis')}</span><span>3. {t('Revise e publique')}</span></div>
     </div>}
-    <Controles editavel={editavel} aoOrganizar={organizar} tipoLigacao={dados.tipoLigacao} aoTipo={trocarTipoLigacao} aoVisao={gravarVisao} />
+    <Controles editavel={editavel} tipoLigacao={dados.tipoLigacao} aoTipo={trocarTipoLigacao} aoVisao={gravarVisao} />
   </div>;
 }
 

@@ -71,12 +71,26 @@
 .protocolos-novo-somente-leitura { color: #56655f; white-space: nowrap; font-size: 13px; }
 .protocolos-novo-editor .protocolos-novo-area { flex: 1; min-height: 0; margin: 0; border: 0; border-radius: 0; background: #f7f8f7; }
 .protocolos-novo-editor .protocolos-novo-conteudo { overflow: auto; padding: 24px; }
-.protocolos-novo-editor .protocolos-novo-conteudo:has(.protocolos-novo-fluxo) { overflow: hidden; padding: 0; }
+.protocolos-novo-editor .protocolos-novo-conteudo.fluxo-visivel { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.protocolos-novo-fluxo-guarda { flex: 1; min-height: 0; height: 100%; }
+.protocolos-novo-fluxo-guarda.oculto { display: none; }
 .protocolos-novo-editor .protocolos-novo-conteudo.formulario-aberto { overflow: hidden; padding: 0; }
 .protocolos-novo-blocos { display: flex; flex: 0 0 276px; flex-direction: column; gap: 7px; overflow: auto; padding: 18px 14px; border-right: 1px solid #dce3df; background: var(--theme-surface, #fff); }
+.protocolos-novo-painel-topo { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--theme-surface, #fff); }
+.protocolos-novo-painel-topo:has(h2) { justify-content: space-between; }
+.protocolos-novo-painel-topo.direita { justify-content: flex-end; }
+.protocolos-novo-painel-topo h2 { margin: 0 4px; }
+.protocolos-novo-painel-recolher { display: grid; flex: 0 0 28px; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #56655f; cursor: pointer; }
+.protocolos-novo-painel-recolher:hover { background: #f3f5f4; color: #1f5c4a; }
+.protocolos-novo-inspetor.recolhido { flex: 0 0 40px; align-items: center; padding: 8px 0; overflow: hidden; }
+.protocolos-novo-blocos.recolhido { flex: 0 0 56px; align-items: center; gap: 6px; padding: 8px 6px; overflow: auto; }
+.protocolos-novo-blocos.recolhido .protocolos-novo-painel-topo, .protocolos-novo-inspetor.recolhido .protocolos-novo-painel-topo { justify-content: center; width: 100%; }
+.protocolos-novo-blocos.recolhido button:not(.protocolos-novo-painel-recolher) { justify-content: center; width: 40px; min-width: 40px; min-height: 40px; padding: 4px; }
+.protocolos-novo-blocos.recolhido .protocolos-novo-blocos-divisor { width: 24px; height: 0; margin: 4px 0; padding: 0; border: 0; border-top: 1px solid #e7ece9; }
 .protocolos-novo-blocos h2 { margin: 0 4px 5px; color: #56655f; font-size: 11px; letter-spacing: .08em; }
-.protocolos-novo-blocos button { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px; border: 1px solid #dce3df; border-radius: 10px; background: var(--theme-surface, #fff); color: inherit; text-align: left; cursor: grab; }
-.protocolos-novo-blocos button:hover { border-color: #1f5c4a; }
+.protocolos-novo-blocos h2.protocolos-novo-biblioteca-titulo { margin: 12px 4px 5px; }
+.protocolos-novo-blocos button:not(.protocolos-novo-painel-recolher) { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px; border: 1px solid #dce3df; border-radius: 10px; background: var(--theme-surface, #fff); color: inherit; text-align: left; cursor: grab; }
+.protocolos-novo-blocos button:not(.protocolos-novo-painel-recolher):hover { border-color: #1f5c4a; }
 .protocolos-novo-blocos button.pressionado { border-color: #1f5c4a; background: #e6f0ec; box-shadow: inset 0 1px 3px #16211d22; }
 .protocolos-novo-blocos button > span:nth-child(2) { display: grid; gap: 2px; }
 .protocolos-novo-blocos button strong { font-size: 13px; }
@@ -91,13 +105,17 @@
 .protocolos-novo-pendencias ul { position: absolute; top: 38px; right: 0; z-index: 8; width: 260px; margin: 0; padding: 6px; list-style: none; border: 1px solid #dce3df; border-radius: 10px; background: #fff; box-shadow: 0 8px 24px #16211d22; }
 .protocolos-novo-pendencias li button { width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: #16211d; font: inherit; text-align: left; cursor: pointer; }
 .protocolos-novo-pendencias li button:hover { background: #f3f5f4; }
-.protocolos-novo-blocos .protocolos-novo-blocos-divisor { margin-top: 20px; padding-top: 18px; border-top: 1px solid #e7ece9; }
-.protocolos-novo-blocos .protocolos-novo-bloco-biblioteca { min-height: 34px; border: 0; border-radius: 7px; cursor: pointer; }
+.protocolos-novo-blocos hr.protocolos-novo-blocos-divisor { height: 0; margin: 16px 0 4px; padding: 0; border: 0; border-top: 1px solid #e7ece9; background: transparent; }
+.protocolos-novo-blocos button.protocolos-novo-bloco-biblioteca { min-height: 34px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; }
+.protocolos-novo-blocos button.protocolos-novo-bloco-biblioteca.ativo { background: #e6f0ec; color: #1f5c4a; font-weight: 650; }
+.protocolos-novo-blocos.recolhido button.protocolos-novo-bloco-biblioteca:hover { background: #f3f5f4; }
 .protocolos-novo-bloco-biblioteca span { flex: 1; font-size: 13px; }
 .protocolos-novo-bloco-biblioteca small { border-radius: 12px; padding: 2px 7px; background: #f3f5f4; }
 .protocolos-novo-blocos > p { margin: auto 4px 0; color: #56655f; font-size: 12px; line-height: 1.5; }
 .protocolos-novo-inspetor { display: flex; flex: 0 0 344px; flex-direction: column; overflow: auto; padding: 20px; border-left: 1px solid #dce3df; background: var(--theme-surface, #fff); }
 .protocolos-novo-inspetor.selecionado { padding: 0; }
+.protocolos-novo-inspetor.selecionado .protocolos-novo-painel-topo { padding: 8px 12px 0; }
+.protocolos-novo-inspetor.selecionado.recolhido { padding: 8px 0; }
 .protocolos-novo-inspetor h2 { margin: 5px 0 14px; font-size: 19px; }
 .protocolos-novo-inspetor p { margin: 8px 0; line-height: 1.5; color: #56655f; font-size: 13px; }
 .protocolos-novo-inspetor dt { margin-top: 18px; color: #56655f; font-size: 12px; }

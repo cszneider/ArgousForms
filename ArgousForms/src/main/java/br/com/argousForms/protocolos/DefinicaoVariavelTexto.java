@@ -48,6 +48,15 @@ public final class DefinicaoVariavelTexto {
 				default -> throw invalida( "Escolha uma origem válida para a variável." );
 			}
 		}
+		if( resultado.has( "erp" ) ) {
+			JSONObject erp = resultado.optJSONObject( "erp" );
+			if( erp == null || !erp.optString( "consulta", "" ).matches( "[A-Za-z][A-Za-z0-9_.-]{0,99}" )
+				|| !erp.optString( "caminho", "" ).matches( "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*" ) ) {
+				throw invalida( "Informe a consulta e o caminho do dado devolvido pelo ERP." );
+			}
+			try { java.util.UUID.fromString( erp.getString( "idVariavelChave" ) ); }
+			catch ( Exception e ) { throw invalida( "Escolha um campo válido para a chave da consulta ao ERP." ); }
+		}
 		if( resultado.has( "scriptAoSairDoCampo" ) ) {
 			Object script = resultado.opt( "scriptAoSairDoCampo" );
 			if( !(script instanceof String texto) || texto.length() > 20000 || texto.indexOf( '\0' ) >= 0 ) {

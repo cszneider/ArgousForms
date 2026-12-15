@@ -200,6 +200,8 @@ public final class FluxoProtocolosService {
 			catch ( ArgousFormsApiException e ) { pendencia( pendencias, e.getCodigoErro(), e.getMessage(), null ); }
 			if( existeAtivo( conexao, "select 1 from Processos.PROTOCOLO_VERSAO_DOCUMENTOS x join Processos.PROTOCOLO_DOCUMENTO_VERSOES d on d.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO where x.ID_PROTOCOLO_VERSAO = ? and d.TP_MODELO = 'H'", idVersao ) ) pendencia( pendencias, "HTML_AINDA_NAO_PUBLICAVEL", "A geração de documentos HTML ainda não está disponível.", null );
 			if( existeAtivo( conexao, "select 1 from Processos.PROTOCOLO_VERSAO_DOCUMENTOS x join Processos.PROTOCOLO_DOCUMENTO_VERSOES d on d.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO left join Processos.PROTOCOLO_DOCUMENTO_PDF pdf on pdf.ID_PROTOCOLO_DOCUMENTO_VERSAO = d.ID_PROTOCOLO_DOCUMENTO_VERSAO left join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = pdf.ID_ARQUIVO_MODELO_PDF left join Docs.ARQUIVOS a on a.ID_ARQUIVO = av.ID_ARQUIVO where x.ID_PROTOCOLO_VERSAO = ? and d.TP_MODELO = 'P' and (pdf.ID_ARQUIVO_MODELO_PDF is null or av.ID_ARQUIVO_VERSAO is null or a.CD_CONTENT_TYPE <> 'application/pdf' or a.DT_LIXEIRA is not null or a.DT_EXCLUSAO is not null)", idVersao ) ) pendencia( pendencias, "MODELO_INDISPONIVEL", "Um PDF do Protocolo está indisponível.", null );
+			if( existeAtivo( conexao, "select 1 from Processos.PROTOCOLO_VERSAO_DOCUMENTOS x join Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS c on c.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO where x.ID_PROTOCOLO_VERSAO = ? and c.ID_VARIAVEL is null and c.ID_ATRIBUTO is null", idVersao ) ) pendencia( pendencias, "MARCA_WORD_PENDENTE", "Ligue todas as marcas dos documentos Word a campos ou dados da instituição.", null );
+			if( existeAtivo( conexao, "select 1 from Processos.PROTOCOLO_VERSAO_DOCUMENTOS x join Processos.PROTOCOLO_DOCUMENTO_VERSOES d on d.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO left join Processos.PROTOCOLO_DOCUMENTO_DOCX word on word.ID_PROTOCOLO_DOCUMENTO_VERSAO = d.ID_PROTOCOLO_DOCUMENTO_VERSAO left join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = word.ID_ARQUIVO_MODELO_DOCX left join Docs.ARQUIVOS a on a.ID_ARQUIVO = av.ID_ARQUIVO where x.ID_PROTOCOLO_VERSAO = ? and d.TP_MODELO = 'W' and (word.ID_ARQUIVO_MODELO_DOCX is null or av.ID_ARQUIVO_VERSAO is null or a.DT_LIXEIRA is not null or a.DT_EXCLUSAO is not null)", idVersao ) ) pendencia( pendencias, "WORD_INDISPONIVEL", "Um Word do Protocolo está indisponível.", null );
 			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PASTA, CD_PREFIXO from Processos.PROTOCOLOS where ID_PROTOCOLO = ?" ) ) {
 				consulta.setObject( 1, idProtocolo );
 				try ( ResultSet linha = consulta.executeQuery() ) {
@@ -382,7 +384,8 @@ public final class FluxoProtocolosService {
 					.put( "titulo", titulo ).put( "x", etapa.getNrPosicaoX() ).put( "y", etapa.getNrPosicaoY() )
 					.put( "formularioId", formulario == null ? JSONObject.NULL : formulario.getIdFormulario().toString() )
 					.put( "largura", etapa.getVlLargura() == null ? JSONObject.NULL : etapa.getVlLargura() )
-					.put( "altura", etapa.getVlAltura() == null ? JSONObject.NULL : etapa.getVlAltura() ) );
+					.put( "altura", etapa.getVlAltura() == null ? JSONObject.NULL : etapa.getVlAltura() )
+					.put( "ladoEntrada", "C" ).put( "ladoSaida", "B" ) );
 				if( formulario != null ) resposta.put( "formularioCriado", new JSONObject().put( "id", formulario.getIdFormulario().toString() ).put( "titulo", formulario.getDsTitulo() ).put( "campos", new JSONArray() ).put( "itens", new JSONArray() ) );
 				if( dados.optBoolean( "ligarInicio" ) ) resposta.put( "inicio", etapa.getIdProtocoloEtapa().toString() );
 				return resposta;
@@ -509,7 +512,46 @@ public final class FluxoProtocolosService {
 		}
 	}
 
-	public JSONObject salvarVisao( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idVersao, JSONObject dados ) throws Exception {
+	public JSONObject salvarLadosEtapa( String hashSessao, UUID idProtocolo, UUID idVersao, UUID idEtapa, JSONObject dados ) throws Exception {
+
+		String entrada = canto( dados, "ladoEntrada" );
+		String saida = canto( dados, "ladoSaida" );
+		if( entrada.equals( saida ) ) throw invalido( "Entrada e saída da etapa precisam estar em lados diferentes." );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				String sql = "update Processos.PROTOCOLO_VERSOES v set DT_ALTERACAO = ? "
+					+ "from Processos.PROTOCOLOS p, Cadastro.HISTORICO_LOGINS h "
+					+ "join Cadastro.USUARIO_ORIGENS_LOGIN origem on origem.ID_USUARIO_ORIGEM_LOGIN = h.ID_USUARIO_ORIGEM_LOGIN "
+					+ "join Cadastro.USUARIOS_SISTEMA usuario on usuario.ID_USUARIO_SISTEMA = origem.ID_USUARIO_SISTEMA "
+					+ "join Cadastro.ORIGENS_LOGIN tipo on tipo.ID_ORIGEM_LOGIN = origem.ID_ORIGEM_LOGIN "
+					+ "where v.ID_PROTOCOLO_VERSAO = ? and v.ID_PROTOCOLO = ? and p.ID_PROTOCOLO = v.ID_PROTOCOLO "
+					+ "and p.ID_USUARIO_CRIADOR = usuario.ID_USUARIO_SISTEMA and v.ID_USUARIO_RESPONSAVEL = usuario.ID_USUARIO_SISTEMA "
+					+ "and v.NR_VERSAO = -1 and v.TP_SITUACAO = 'R' "
+					+ "and h.CD_BEARER_SHA256 = ? and h.DT_VALIDADE > CURRENT_TIMESTAMP and h.DT_REVOGACAO is null "
+					+ "and origem.SN_EMAIL_VERIFICADO = true and origem.DT_REVOGACAO is null and usuario.DT_EXCLUSAO is null "
+					+ "and tipo.CD_ORIGEM = 1 and tipo.SN_ATIVA = true and tipo.DT_EXCLUSAO is null";
+				try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( sql ) ) {
+					alteracao.setTimestamp( 1, Timestamp.from( Instant.now() ) );
+					alteracao.setObject( 2, idVersao );
+					alteracao.setObject( 3, idProtocolo );
+					alteracao.setString( 4, hashSessao );
+					if( alteracao.executeUpdate() != 1 ) throw new ArgousFormsApiException( 409, "GRAVACAO_INDISPONIVEL", "Sessão ou rascunho indisponível para edição." );
+				}
+				ProtocoloEtapa etapa = exigirEtapa( conexao, idVersao, idEtapa, "E" );
+				etapa.setTpLadoEntrada( entrada );
+				etapa.setTpLadoSaida( saida );
+				new ProtocoloEtapaNegocio( conexao, etapa ).altera();
+				conexao.commit();
+				return new JSONObject().put( "idEtapa", idEtapa.toString() ).put( "ladoEntrada", entrada ).put( "ladoSaida", saida );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	public JSONObject salvarVisao( String hashSessao, UUID idProtocolo, UUID idVersao, JSONObject dados ) throws Exception {
 
 		if( !dados.has( "zoom" ) || !dados.has( "x" ) || !dados.has( "y" ) ) throw invalido( "Informe zoom e posição da visão." );
 		double zoom = dados.getDouble( "zoom" );
@@ -519,14 +561,35 @@ public final class FluxoProtocolosService {
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			conexao.beginTransaction();
 			try {
-				exigirVisao( conexao, usuario, idProtocolo, idVersao );
-				try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( "update Processos.PROTOCOLO_VERSOES set VL_ZOOM = ?, NR_VISAO_X = ?, NR_VISAO_Y = ?, DT_ALTERACAO = ? where ID_PROTOCOLO_VERSAO = ? and ID_PROTOCOLO = ?" ) ) {
+				String sql = "update Processos.PROTOCOLO_VERSOES v set VL_ZOOM = ?, NR_VISAO_X = ?, NR_VISAO_Y = ?, DT_ALTERACAO = ? "
+					+ "from Processos.PROTOCOLOS p, Cadastro.HISTORICO_LOGINS h "
+					+ "join Cadastro.USUARIO_ORIGENS_LOGIN origem on origem.ID_USUARIO_ORIGEM_LOGIN = h.ID_USUARIO_ORIGEM_LOGIN "
+					+ "join Cadastro.USUARIOS_SISTEMA usuario on usuario.ID_USUARIO_SISTEMA = origem.ID_USUARIO_SISTEMA "
+					+ "join Cadastro.ORIGENS_LOGIN tipo on tipo.ID_ORIGEM_LOGIN = origem.ID_ORIGEM_LOGIN "
+					+ "where v.ID_PROTOCOLO_VERSAO = ? and v.ID_PROTOCOLO = ? and p.ID_PROTOCOLO = v.ID_PROTOCOLO "
+					+ "and h.CD_BEARER_SHA256 = ? and h.DT_VALIDADE > CURRENT_TIMESTAMP and h.DT_REVOGACAO is null "
+					+ "and origem.SN_EMAIL_VERIFICADO = true and origem.DT_REVOGACAO is null and usuario.DT_EXCLUSAO is null "
+					+ "and tipo.CD_ORIGEM = 1 and tipo.SN_ATIVA = true and tipo.DT_EXCLUSAO is null "
+					+ "and ((v.NR_VERSAO = -1 and v.TP_SITUACAO = 'R' and p.ID_USUARIO_CRIADOR = usuario.ID_USUARIO_SISTEMA "
+					+ "and v.ID_USUARIO_RESPONSAVEL = usuario.ID_USUARIO_SISTEMA) "
+					+ "or (v.NR_VERSAO > 0 and v.TP_SITUACAO = 'P' and (p.ID_USUARIO_CRIADOR = usuario.ID_USUARIO_SISTEMA "
+					+ "or exists (select 1 from Cadastro.USUARIO_PERFIS up "
+					+ "join Cadastro.PERFIS perfil on perfil.ID_PERFIL = up.ID_PERFIL "
+					+ "join Cadastro.PERFIL_PAPEIS vinculo on vinculo.ID_PERFIL = perfil.ID_PERFIL "
+					+ "join Cadastro.PAPEIS papel on papel.ID_PAPEL = vinculo.ID_PAPEL "
+					+ "where up.ID_USUARIO_SISTEMA = usuario.ID_USUARIO_SISTEMA and papel.CD_PAPEL = 'GESTOR_DE_PROTOCOLOS' "
+					+ "and perfil.SN_ATIVO = true and perfil.DT_EXCLUSAO is null and vinculo.DT_EXCLUSAO is null "
+					+ "and papel.SN_ATIVO = true and papel.DT_EXCLUSAO is null and up.DT_REVOGACAO is null "
+					+ "and (up.DT_INICIO_VIGENCIA is null or up.DT_INICIO_VIGENCIA <= CURRENT_TIMESTAMP) "
+					+ "and (up.DT_FIM_VIGENCIA is null or up.DT_FIM_VIGENCIA > CURRENT_TIMESTAMP)))))";
+				try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( sql ) ) {
 					alteracao.setDouble( 1, zoom );
 					alteracao.setInt( 2, x );
 					alteracao.setInt( 3, y );
 					alteracao.setTimestamp( 4, Timestamp.from( Instant.now() ) );
 					alteracao.setObject( 5, idVersao );
 					alteracao.setObject( 6, idProtocolo );
+					alteracao.setString( 7, hashSessao );
 					if( alteracao.executeUpdate() != 1 ) throw invalido( "Versão indisponível para a visão." );
 				}
 				conexao.commit();
@@ -759,10 +822,12 @@ public final class FluxoProtocolosService {
 					for( UUID id : ids ) new ProtocoloEtapaDestinatarioNegocio( conexao, ProtocoloEtapaDestinatarioLocalizador.buscaProtocoloEtapaDestinatario( conexao, id ) ).exclui();
 				}
 				new ProtocoloEtapaNegocio( conexao, etapa ).exclui();
+				boolean formularioRemovido = new FormularioExclusaoService().excluirSeOrfao( conexao, etapa.getIdFormulario() );
 				tocarVersao( conexao, idVersao );
 				conexao.commit();
 				return new JSONObject().put( "idEtapa", idEtapa.toString() ).put( "idEtapaInicial", versao.getIdEtapaInicial() == null ? JSONObject.NULL : versao.getIdEtapaInicial().toString() )
-					.put( "ligacoesRemovidas", removidas ).put( "origensAlteradas", origens ).put( "destinatariosRemovidos", destinatariosRemovidos );
+					.put( "ligacoesRemovidas", removidas ).put( "origensAlteradas", origens ).put( "destinatariosRemovidos", destinatariosRemovidos )
+					.put( "idFormularioRemovido", formularioRemovido ? etapa.getIdFormulario().toString() : JSONObject.NULL );
 			} catch ( Exception e ) {
 				if( conexao.inTransaction() ) conexao.rollback();
 				throw e;
@@ -1052,7 +1117,7 @@ public final class FluxoProtocolosService {
 			String inicio = null;
 			Map<UUID, UUID> encaminhamentos = new HashMap<>();
 			Set<String> destinos = new HashSet<>();
-			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, TP_BLOCO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ? order by DS_TITULO" ) ) {
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, TP_BLOCO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ? order by DS_TITULO" ) ) {
 				consulta.setObject( 1, idVersao );
 				try ( ResultSet linhas = consulta.executeQuery() ) {
 					while( linhas.next() ) {
@@ -1070,7 +1135,9 @@ public final class FluxoProtocolosService {
 							.put( "largura", linhas.getObject( 15 ) == null ? JSONObject.NULL : linhas.getInt( 15 ) )
 							.put( "altura", linhas.getObject( 16 ) == null ? JSONObject.NULL : linhas.getInt( 16 ) )
 							.put( "fimX", linhas.getObject( 17 ) == null ? JSONObject.NULL : linhas.getInt( 17 ) )
-							.put( "fimY", linhas.getObject( 18 ) == null ? JSONObject.NULL : linhas.getInt( 18 ) );
+							.put( "fimY", linhas.getObject( 18 ) == null ? JSONObject.NULL : linhas.getInt( 18 ) )
+							.put( "ladoEntrada", linhas.getString( 19 ) == null ? "C" : linhas.getString( 19 ) )
+							.put( "ladoSaida", linhas.getString( 20 ) == null ? "B" : linhas.getString( 20 ) );
 						String js = linhas.getString( 10 );
 						if( js != null ) {
 							JSONArray automaticos = new JSONObject( js ).optJSONArray( "aoFinalizar" );
@@ -1339,6 +1406,8 @@ public final class FluxoProtocolosService {
 			"scriptFinalizacao", "prazo", "unidadePrazo", "largura", "altura", "fimX", "fimY" ) ) {
 			if( !valorComparavel( antiga, chave ).equals( valorComparavel( atual, chave ) ) ) return false;
 		}
+		if( atual.has( "ladoEntrada" ) && !valorComparavel( antiga, "ladoEntrada" ).equals( valorComparavel( atual, "ladoEntrada" ) ) ) return false;
+		if( atual.has( "ladoSaida" ) && !valorComparavel( antiga, "ladoSaida" ).equals( valorComparavel( atual, "ladoSaida" ) ) ) return false;
 		if( !valorComparavel( antiga, "resultadoPadrao" ).equals( temSaida ? "" : valorComparavel( atual, "resultadoPadrao" ) ) ) return false;
 		JSONArray documentosAntigos = antiga.optJSONArray( "documentos" );
 		JSONArray documentosAtuais = atual.optJSONArray( "documentos" );
@@ -1356,6 +1425,13 @@ public final class FluxoProtocolosService {
 		String bloco = dados.optString( "tipoBloco", "E" );
 		etapa.setTpBloco( bloco );
 		etapa.setIdFormulario( "E".equals( bloco ) ? uuidObrigatorio( dados, "formularioId" ) : null );
+		if( "E".equals( bloco ) && ( dados.has( "ladoEntrada" ) || dados.has( "ladoSaida" ) ) ) {
+			String entrada = dados.has( "ladoEntrada" ) ? canto( dados, "ladoEntrada" ) : etapa.getTpLadoEntrada() == null ? "C" : etapa.getTpLadoEntrada();
+			String saida = dados.has( "ladoSaida" ) ? canto( dados, "ladoSaida" ) : etapa.getTpLadoSaida() == null ? "B" : etapa.getTpLadoSaida();
+			if( entrada.equals( saida ) ) throw invalido( "Entrada e saída da etapa precisam estar em lados diferentes." );
+			etapa.setTpLadoEntrada( entrada );
+			etapa.setTpLadoSaida( saida );
+		}
 		String resultado = dados.isNull( "resultadoPadrao" ) ? "" : dados.optString( "resultadoPadrao", "" );
 		etapa.setTpResultadoPadrao( "J".equals( bloco ) || temSaida || resultado.isBlank() ? null : resultado );
 		int prazo = dados.optInt( "prazo", 0 );
@@ -1456,27 +1532,6 @@ public final class FluxoProtocolosService {
 			alteracao.setTimestamp( 1, Timestamp.from( Instant.now() ) );
 			alteracao.setObject( 2, idVersao );
 			if( alteracao.executeUpdate() != 1 ) throw invalido( "Rascunho indisponível." );
-		}
-	}
-
-	private void exigirVisao( Conexao conexao, AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idVersao ) throws Exception {
-
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select v.NR_VERSAO, v.TP_SITUACAO, v.ID_USUARIO_RESPONSAVEL, p.ID_USUARIO_CRIADOR from Processos.PROTOCOLO_VERSOES v join Processos.PROTOCOLOS p on p.ID_PROTOCOLO = v.ID_PROTOCOLO where v.ID_PROTOCOLO_VERSAO = ? and v.ID_PROTOCOLO = ?" ) ) {
-			consulta.setObject( 1, idVersao );
-			consulta.setObject( 2, idProtocolo );
-			try ( ResultSet linha = consulta.executeQuery() ) {
-				if( !linha.next() ) throw invalido( "Versão indisponível para a visão." );
-				int numero = linha.getInt( 1 );
-				String situacao = linha.getString( 2 );
-				boolean gestor = usuario.papeis().contains( "GESTOR_DE_PROTOCOLOS" );
-				boolean dono = usuario.idUsuario().equals( linha.getObject( 4, UUID.class ) );
-				if( numero == -1 && "R".equals( situacao ) ) {
-					if( !dono || !usuario.idUsuario().equals( linha.getObject( 3, UUID.class ) ) ) throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não pode gravar a visão deste rascunho." );
-					return;
-				}
-				if( numero > 0 && "P".equals( situacao ) && ( gestor || dono ) ) return;
-				throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não pode gravar a visão desta versão." );
-			}
 		}
 	}
 

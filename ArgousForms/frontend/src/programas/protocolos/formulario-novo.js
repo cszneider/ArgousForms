@@ -1,9 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, TextField } from '@mui/material';
-import { ArrowLeft, GripVertical, LayoutTemplate, Plus, Search, Trash2, Variable } from 'lucide-react';
+import { Fragment, useRef, useState } from 'react';
+import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, TextField } from '@mui/material';
+import { ChevronDown, LayoutTemplate, Plus, Search } from 'lucide-react';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import { executar } from '../login/autenticacao.js';
 import { nomeTipo, TIPOS_DADO } from './protocolos-store.js';
 import { normalizarValorExemplo, validarDefinicaoTexto } from './variavel-texto.js';
@@ -17,6 +18,22 @@ function itensDoFormulario(formulario) {
   return (formulario?.itens?.length ? formulario.itens : (formulario?.campos || []).map((campo, indice) =>
     ({ tipo: 'campo', idVariavel: campo.idVariavel, campo, ordem: indice + 1 }))).map((item) => ({ ...item,
     campo: item.campo ? { ...item.campo } : undefined })).sort((a, b) => a.ordem - b.ordem);
+}
+
+function textoNoCaminho(raiz, caminho) {
+  const valor = String(caminho || '').split('.').reduce((atual, parte) => atual && typeof atual === 'object' ? atual[parte] : undefined, raiz);
+  return valor == null || typeof valor === 'object' ? null : String(valor);
+}
+
+function ArvoreErp({ valor, prefixo = '', aoEscolher }) {
+  if (!valor || typeof valor !== 'object') return null;
+  return <div className="campo-novo-arvore">{Object.entries(valor).map(([chave, item]) => {
+    const caminho = prefixo ? `${prefixo}.${chave}` : chave;
+    return <div key={caminho}>
+      <button type="button" onClick={() => aoEscolher(caminho)}>{caminho}</button>
+      {item && typeof item === 'object' && <ArvoreErp valor={item} prefixo={caminho} aoEscolher={aoEscolher} />}
+    </div>;
+  })}</div>;
 }
 
 function etapasDoCampo(campo, formularios, etapas) {
@@ -39,12 +56,34 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
   const [avancado, setAvancado] = useState(Boolean(campo));
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [chaveTeste, setChaveTeste] = useState('');
+  const [testeErp, setTesteErp] = useState(null);
+  const [testandoErp, setTestandoErp] = useState(false);
+  const [fechado, setFechado] = useState(false);
 
   const similares = !campo && nome.trim().length >= 3 ? campos.filter((item) => item.nome.toLocaleLowerCase().includes(nome.trim().toLocaleLowerCase())
     || nome.trim().toLocaleLowerCase().includes(item.nome.toLocaleLowerCase())).slice(0, 4) : [];
   const codigoFinal = codigo || codigoDoNome(nome);
   function mudarTexto(chave, valor) { setDefinicao((atual) => ({ ...atual, texto: { ...atual.texto, [chave]: valor } })); }
   function mudarOpcao(indice, chave, valor) { setDefinicao((atual) => ({ ...atual, opcoes: (atual.opcoes || []).map((opcao, i) => i === indice ? { ...opcao, [chave]: valor } : opcao) })); }
+
+  async function testarErp() {
+    const consulta = definicao.erp?.consulta?.trim() || '';
+    const campoChave = campos.find((item) => item.id === definicao.erp?.idVariavelChave);
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,99}$/.test(consulta) || !campoChave) {
+      setTesteErp({ erro: t('Informe a consulta e o campo com a chave antes de testar.') });
+      return;
+    }
+    setTestandoErp(true);
+    setTesteErp(null);
+    try {
+      const resposta = await executar('TESTAR_GET_DATA', { idProtocolo, codigo: consulta, parametros: { [campoChave.codigo]: chaveTeste.trim() } });
+      if (resposta?.status === false) setTesteErp({ erro: t('Não encontrado no ERP') });
+      else setTesteErp({ dados: resposta?.dados || {}, validade: resposta?.validadeCacheEm || '' });
+    } catch (falha) {
+      setTesteErp({ erro: falha.codigo === 'ACESSO_NEGADO' ? t('O teste da consulta pede o papel de desenvolvedor.') : falha.message });
+    } finally { setTestandoErp(false); }
+  }
 
   async function salvar() {
     if (!nome.trim() || !codigoFinal || campos.some((item) => item.id !== campo?.id && item.codigo === codigoFinal)) {
@@ -65,6 +104,15 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
         codigos.add(opcao.codigo);
       }
     }
+    if (preparada.erp) {
+      const consulta = preparada.erp.consulta?.trim() || '';
+      const caminho = preparada.erp.caminho?.trim() || '';
+      const campoChave = campos.find((item) => item.id === preparada.erp.idVariavelChave);
+      if (!/^[A-Za-z][A-Za-z0-9_.-]{0,99}$/.test(consulta) || !campoChave || campoChave.id === campo?.id || !/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/.test(caminho)) {
+        setErro(t('Informe a consulta, outro campo como chave e o dado da resposta.')); return;
+      }
+      preparada.erp = { consulta, idVariavelChave: campoChave.id, caminho };
+    }
     if (preparada.valorExemplo !== undefined) {
       const exemplo = normalizarValorExemplo(preparada.valorExemplo, preparada, tipo);
       if (exemplo.erro) { setErro(t(exemplo.erro)); return; }
@@ -74,19 +122,20 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
     try {
       const resposta = await executar('SALVAR_VARIAVEL_PROTOCOLO', { idProtocolo, idVariavel: campo?.id || null,
         nome: nome.trim(), codigo: codigoFinal, tipo, descricao: descricao.trim(), definicao: preparada });
-      await aoSalvar?.(resposta);
+      setFechado(true);
       aoFechar();
-    } catch (falha) { setErro(falha.message); }
+      void Promise.resolve(aoSalvar?.({ ...resposta, nome: nome.trim(), codigo: codigoFinal, tipo, definicao: preparada })).catch(() => {});
+    } catch (falha) { setErro(falha.message || t('Não foi possível salvar o campo.')); }
     finally { setSalvando(false); }
   }
 
-  return <Dialog open={aberto} onClose={aoFechar} fullWidth maxWidth="sm" className="campo-novo-dialogo">
+  return <Dialog open={aberto && !fechado} onClose={aoFechar} fullWidth maxWidth="sm" className="campo-novo-dialogo">
     <DialogTitle>{t(campo ? 'Editar campo' : 'Novo campo')}</DialogTitle>
     <DialogContent className="campo-novo-conteudo">
       {erro && <Alert severity="error">{erro}</Alert>}
       <TextField label={t('Nome apresentado')} value={nome} onChange={(evento) => setNome(evento.target.value)} fullWidth required disabled={!editavel} inputProps={{ maxLength: 255 }} />
       {similares.length > 0 && <div className="campo-novo-similares"><strong>{t('Campos parecidos já existentes')}</strong>
-        {similares.map((item) => <button key={item.id} type="button" onClick={() => { aoSalvar?.({ idVariavel: item.id }); aoFechar(); }}>
+        {similares.map((item) => <button key={item.id} type="button" onClick={() => { aoSalvar?.({ idVariavel: item.id, usar: true }); aoFechar(); }}>
           {item.nome} <small>{item.codigo} · {t('Usar este campo')}</small></button>)}
         <small>{t('Se for outro dado, continue para criar campo novo.')}</small></div>}
       <TextField select label={t('Tipo de resposta')} value={tipo} onChange={(evento) => setTipo(evento.target.value)} disabled={!editavel || Boolean(campo?.publicada)} fullWidth>
@@ -110,13 +159,41 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
         {editavel && <Button onClick={() => setDefinicao((atual) => ({ ...atual, opcoes: [...(atual.opcoes || []), { codigo: '', rotulo: '', ativa: true }] }))}>{t('Adicionar opção')}</Button>}
       </div>}
       <TextField label={t('Valor exemplo')} value={definicao.valorExemplo ?? ''} disabled={!editavel} onChange={(evento) => setDefinicao((atual) => ({ ...atual, valorExemplo: evento.target.value }))} fullWidth />
+      <div className="campo-novo-regras"><strong>{t('De onde vem o valor')}</strong>
+        <RadioGroup value={definicao.erp ? 'erp' : 'digita'} onChange={(evento) => setDefinicao((atual) => {
+          if (evento.target.value === 'digita') { const seguinte = { ...atual }; delete seguinte.erp; return seguinte; }
+          return { ...atual, erp: atual.erp || { consulta: '', idVariavelChave: '', caminho: '' } };
+        })}>
+          <FormControlLabel value="digita" control={<Radio disabled={!editavel} />} label={t('Quem executa a etapa digita')} />
+          <FormControlLabel value="erp" control={<Radio disabled={!editavel} />} label={t('Preenchido pelo ERP')} />
+        </RadioGroup>
+        {definicao.erp && <>
+          <TextField label={t('Consulta')} value={definicao.erp.consulta || ''} disabled={!editavel} fullWidth
+            onChange={(evento) => setDefinicao((atual) => ({ ...atual, erp: { ...atual.erp, consulta: evento.target.value } }))} />
+          <TextField select label={t('Campo com a chave')} value={definicao.erp.idVariavelChave || ''} disabled={!editavel} fullWidth
+            onChange={(evento) => setDefinicao((atual) => ({ ...atual, erp: { ...atual.erp, idVariavelChave: evento.target.value } }))}>
+            {campos.filter((item) => item.id !== campo?.id).map((item) => <MenuItem key={item.id} value={item.id}>{item.nome}</MenuItem>)}
+          </TextField>
+          <TextField label={t('Dado da resposta')} value={definicao.erp.caminho || ''} disabled={!editavel} fullWidth
+            helperText={t('Use ponto para um dado dentro de outro, como lotacao.cidade.')}
+            onChange={(evento) => setDefinicao((atual) => ({ ...atual, erp: { ...atual.erp, caminho: evento.target.value } }))} />
+          <div className="campo-novo-opcao">
+            <TextField label={t('Chave para o teste')} value={chaveTeste} disabled={!editavel || testandoErp} onChange={(evento) => setChaveTeste(evento.target.value)} />
+            <Button variant="outlined" disabled={!editavel || testandoErp || !chaveTeste.trim()} onClick={testarErp}>{t('Testar com a chave')}</Button>
+          </div>
+          {testeErp?.erro && <Alert severity="warning">{testeErp.erro}</Alert>}
+          {testeErp?.dados && <ArvoreErp valor={testeErp.dados} aoEscolher={(caminho) => setDefinicao((atual) => ({ ...atual, erp: { ...atual.erp, caminho } }))} />}
+          {testeErp?.dados && <p className="campo-novo-aviso">{t('Resultado')}: {textoNoCaminho(testeErp.dados, definicao.erp.caminho) ?? t('Escolha um dado da resposta.')}
+            {testeErp.validade ? ` · ${t('Validade')}: ${testeErp.validade}` : ''}</p>}
+        </>}
+      </div>
       <button type="button" className="campo-novo-avancado" onClick={() => setAvancado((atual) => !atual)}>{t('Avançado')} {avancado ? '⌃' : '⌄'}</button>
       {avancado && <TextField label={t('Código técnico')} value={codigoFinal} onChange={(evento) => setCodigo(evento.target.value)} fullWidth
         helperText={campo?.publicada ? t('O código técnico não pode ser alterado após a publicação.') : t('Gerado automaticamente a partir do nome.')} disabled={!editavel || Boolean(campo?.publicada)} />}
       {campo && <p className="campo-novo-aviso">{t('Alterações na definição aparecem em todos os formulários que usam este campo.')}</p>}
     </DialogContent>
     <DialogActions><Button onClick={aoFechar} disabled={salvando}>{t('Cancelar')}</Button>
-      {editavel && <Button variant="contained" onClick={salvar} disabled={salvando || !nome.trim()}>{t('Salvar campo')}</Button>}</DialogActions>
+      {editavel && <Button type="button" variant="contained" onClick={salvar} disabled={salvando || !nome.trim()}>{t('Salvar campo')}</Button>}</DialogActions>
   </Dialog>;
 }
 
@@ -170,45 +247,131 @@ export function BibliotecaCamposNovo({ dados, fluxo, idProtocolo, editavel, aoAt
   </section>;
 }
 
-export function BibliotecaFormulariosNovo({ dados, fluxo, aoAbrirFormulario, aoSelecionarEtapa }) {
+export function BibliotecaFormulariosNovo({ dados, fluxo, idProtocolo, editavel, aoAbrirFormulario, aoSelecionarEtapa, aoAtualizar }) {
   const { t } = useI18n();
+  const [excluindo, setExcluindo] = useState(false);
+  const [erro, setErro] = useState('');
   const formularios = dados?.formularios || [];
   const etapas = fluxo?.etapas || [];
-  return <section className="biblioteca-nova"><header><div><h2>{t('Formulários')}</h2><p>{t('Cada etapa do fluxo possui seu formulário.')}</p></div></header>
+  const semEtapa = formularios.filter((formulario) => !etapas.some((etapa) => etapa.formularioId === formulario.id));
+
+  async function excluir(idFormulario, mensagem) {
+    if (!editavel || excluindo) return;
+    if (!await confirmar({ titulo: t('Excluir formulário'), mensagem, textoConfirmar: t('Excluir'), perigo: true })) return;
+    setExcluindo(true);
+    setErro('');
+    try {
+      await executar('EXCLUIR_FORMULARIOS_PROTOCOLO', idFormulario ? { idProtocolo, idFormulario } : { idProtocolo });
+      await aoAtualizar?.();
+    } catch (falha) {
+      setErro(falha.codigo === 'FORMULARIO_EM_USO' ? t('Em uso numa etapa: exclua a etapa ou troque o formulário dela antes.') : falha.message);
+    } finally { setExcluindo(false); }
+  }
+
+  return <section className="biblioteca-nova"><header><div><h2>{t('Formulários')}</h2>
+    <p>{t('Cada etapa do fluxo tem o seu formulário. Os campos são compartilhados; a montagem de cada tela é própria da etapa.')}</p></div></header>
+    {erro && <Alert severity="error">{erro}</Alert>}
+    {editavel && semEtapa.length > 0 && <div className="biblioteca-formularios-sobras">
+      <p>{semEtapa.length} {semEtapa.length === 1 ? t('formulário não está em nenhuma etapa.') : t('formulários não estão em nenhuma etapa.')} {t('Sobraram de etapas excluídas. Podem ser excluídos sem afetar o fluxo.')}</p>
+      <Button variant="outlined" color="error" disabled={excluindo} onClick={() => excluir(null,
+        t('Excluir os formulários que não estão em nenhuma etapa? Os campos continuam no protocolo.'))}>{t('Excluir os')} {semEtapa.length} {t('sem etapa…')}</Button>
+    </div>}
     <div className="biblioteca-formularios-grade">{formularios.map((formulario) => {
-      const etapa = etapas.find((item) => item.formularioId === formulario.id);
+      const usadas = etapas.filter((item) => item.formularioId === formulario.id);
+      const etapa = usadas[0];
       const itens = itensDoFormulario(formulario);
-      return <article key={formulario.id}><LayoutTemplate size={22} /><strong>{formulario.titulo}</strong><small>{t('Etapa')}: {etapa?.titulo || '—'}</small>
+      return <article key={formulario.id}><LayoutTemplate size={22} />
+        {!usadas.length && <span className="biblioteca-formularios-aviso">{t('Sem etapa')}</span>}
+        <strong>{formulario.titulo}</strong>
+        <small>{usadas.length ? `${t('Etapa')}: ${usadas.map((item) => item.titulo).join(', ')}` : t('Sem etapa')}</small>
         <p>{formulario.campos?.length || 0} {t('campos')} · {itens.length - (formulario.campos?.length || 0)} {t('itens visuais')}</p>
         {!formulario.campos?.length && <span className="biblioteca-formularios-aviso">{t('Sem campos')}</span>}
         <div><Button size="small" variant="contained" onClick={() => aoAbrirFormulario(formulario.id)}>{t('Abrir')}</Button>
-          {etapa && <Button size="small" onClick={() => aoSelecionarEtapa(etapa.id)}>{t('Ver no fluxo')}</Button>}</div>
+          {etapa && <Button size="small" onClick={() => aoSelecionarEtapa(etapa.id)}>{t('Ver no fluxo')}</Button>}
+          {editavel && (usadas.length
+            ? <Button size="small" disabled>{t('Excluir')}</Button>
+            : <Button size="small" color="error" disabled={excluindo} onClick={() => excluir(formulario.id,
+              `${t('Excluir o formulário')} ${formulario.titulo}? ${t('Os campos continuam no protocolo.')}`)}>{t('Excluir')}</Button>)}
+        </div>
+        {editavel && usadas.length > 0 && <small>{t('Em uso numa etapa: exclua a etapa ou troque o formulário dela antes.')}</small>}
       </article>;
     })}</div>
   </section>;
+}
+
+function blocosDoFormulario(itens) {
+  const grupos = [];
+  let atual = { secao: null, itens: [] };
+  itens.forEach((item) => {
+    if (item.tipo === 'S') {
+      if (atual.secao || atual.itens.length) grupos.push(atual);
+      atual = { secao: item, itens: [] };
+    } else atual.itens.push(item);
+  });
+  if (atual.secao || atual.itens.length || !grupos.length) grupos.push(atual);
+  return grupos;
+}
+
+function indiceDoItem(itens, item) {
+  return itens.findIndex((entrada) => (entrada.idVariavel || entrada.id) === (item.idVariavel || item.id));
+}
+
+function painelAntes(lista, indice) {
+  for (let i = 0; i < indice; i += 1) if (lista[i].tipo === 'S') return true;
+  return false;
+}
+
+function bordaDePainel(lista, indice) {
+  if (indice === lista.length) return true;
+  return lista[indice]?.tipo === 'S' && painelAntes(lista, indice);
+}
+
+function fimDoPainel(lista, secao) {
+  const inicio = indiceDoItem(lista, secao);
+  if (inicio < 0) return lista.length;
+  let fim = inicio + 1;
+  while (fim < lista.length && lista[fim].tipo !== 'S') fim += 1;
+  return fim;
+}
+
+function itensDaApi(lista) {
+  return lista.map((item) => item.tipo === 'H' ? { tipo: 'T', conteudo: item.conteudo, titulo: '' } : item);
+}
+
+function mencionaCodigo(texto, codigo) {
+  if (!texto || !codigo) return false;
+  const escapado = codigo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_])${escapado}([^A-Za-z0-9_]|$)`).test(texto);
 }
 
 export function EditorFormularioNovo({ dados, fluxo, idProtocolo, idFormulario, editavel, aoVoltar, aoAtualizar }) {
   const { t } = useI18n();
   const formulario = dados?.formularios?.find((item) => item.id === idFormulario);
   const etapa = fluxo?.etapas?.find((item) => item.formularioId === idFormulario);
-  const campos = dados?.variaveis || [];
+  const [camposNovos, setCamposNovos] = useState([]);
+  const campos = [...(dados?.variaveis || []), ...camposNovos.filter((item) => !(dados?.variaveis || []).some((campo) => campo.id === item.id))];
   const [itens, setItens] = useState(() => itensDoFormulario(formulario));
+  const [tituloFormulario, setTituloFormulario] = useState(formulario?.titulo || '');
+  const [descricaoFormulario, setDescricaoFormulario] = useState(formulario?.descricao || '');
   const [selecionado, setSelecionado] = useState(null);
-  const [busca, setBusca] = useState('');
   const [modo, setModo] = useState('editar');
   const [celular, setCelular] = useState(false);
   const [novoCampo, setNovoCampo] = useState(false);
   const [campoDefinicao, setCampoDefinicao] = useState(null);
-  const [inserirApos, setInserirApos] = useState(null);
+  const [arrastandoPainel, setArrastandoPainel] = useState(false);
+  const arrasteRef = useRef('');
+  const [recolhidas, setRecolhidas] = useState([]);
+  const [menuSecao, setMenuSecao] = useState(null);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const salvandoRef = useRef(false);
   const pendenteRef = useRef(null);
+  const itensRef = useRef(itens);
+  const gravadoRef = useRef({ lista: itens, titulo: tituloFormulario, descricao: descricaoFormulario });
 
   if (!formulario) return <p>{t('Formulário não encontrado.')}</p>;
   const ids = new Set(itens.filter((item) => item.tipo === 'campo').map((item) => item.idVariavel));
-  const disponiveis = campos.filter((campo) => !ids.has(campo.id) && `${campo.nome} ${campo.codigo}`.toLocaleLowerCase().includes(busca.toLocaleLowerCase()));
+  const disponiveis = campos.filter((campo) => !ids.has(campo.id));
   const anteriores = new Set();
   const pendentes = etapa ? [etapa.id] : [];
   while (pendentes.length) {
@@ -224,152 +387,353 @@ export function EditorFormularioNovo({ dados, fluxo, idProtocolo, idFormulario, 
   const atual = itens.find((item) => item.idVariavel === selecionado || item.id === selecionado);
   const variavelAtual = atual?.tipo === 'campo' ? campos.find((campo) => campo.id === atual.idVariavel) : null;
 
-  async function persistir(proximos) {
+  function restaurarGravado() {
+    itensRef.current = gravadoRef.current.lista;
+    setItens(gravadoRef.current.lista);
+    setTituloFormulario(gravadoRef.current.titulo);
+    setDescricaoFormulario(gravadoRef.current.descricao);
+  }
+  async function persistir(proximos, meta = {}) {
     if (!editavel) return;
-    setItens(proximos);
-    if (salvandoRef.current) { pendenteRef.current = proximos; return; }
+    const lista = proximos || itensRef.current;
+    const tituloSalvo = meta.titulo ?? tituloFormulario;
+    const descricaoSalva = meta.descricao ?? descricaoFormulario;
+    if (!String(tituloSalvo || '').trim()) { setErro(t('Informe um título de formulário.')); setTituloFormulario(gravadoRef.current.titulo); return; }
+    if (lista.some((item) => (item.tipo === 'S' && !String(item.titulo || '').trim()) || ((item.tipo === 'T' || item.tipo === 'H') && !String(item.conteudo || '').trim()))) {
+      setErro(t('Preencha o texto do item visual.'));
+      restaurarGravado();
+      return;
+    }
+    itensRef.current = lista;
+    setItens(lista);
+    if (salvandoRef.current) { pendenteRef.current = { lista, titulo: tituloSalvo, descricao: descricaoSalva }; return; }
     salvandoRef.current = true;
     setSalvando(true); setErro('');
     try {
-      let atual = proximos;
-      while (atual) {
-        await executar('SALVAR_FORMULARIO_PROTOCOLO', { idProtocolo, idFormulario, titulo: formulario.titulo,
-          descricao: formulario.descricao || '', campos: [], itens: atual });
-        await aoAtualizar();
-        atual = pendenteRef.current;
+      let pedido = { lista, titulo: tituloSalvo, descricao: descricaoSalva };
+      while (pedido) {
+        await executar('SALVAR_FORMULARIO_PROTOCOLO', { idProtocolo, idFormulario, titulo: pedido.titulo,
+          descricao: pedido.descricao, campos: [], itens: itensDaApi(pedido.lista) });
+        gravadoRef.current = pedido;
+        pedido = pendenteRef.current;
         pendenteRef.current = null;
       }
-    } catch (falha) { pendenteRef.current = null; setErro(falha.message); setItens(itensDoFormulario(formulario)); }
+    } catch (falha) { pendenteRef.current = null; setErro(falha.message); restaurarGravado(); }
     finally { salvandoRef.current = false; setSalvando(false); }
   }
-  function incluirCampo(campo, indice = inserirApos === null ? itens.length : inserirApos) {
-    if (ids.has(campo.id)) return;
+  function marcarArraste(tipo) {
+    arrasteRef.current = tipo;
+    setArrastandoPainel(tipo === 'painel');
+  }
+  function limparArraste() {
+    arrasteRef.current = '';
+    setArrastandoPainel(false);
+  }
+  function incluirCampo(campo, indice) {
+    const lista = itensRef.current;
+    if (!painelAntes(lista, indice) || lista.some((item) => item.idVariavel === campo.id)) return;
     const item = { tipo: 'campo', idVariavel: campo.id, campo: { idVariavel: campo.id, acesso: jaPreenchidos.has(campo.id) ? 'L' : 'E',
       obrigatorio: false, apresentacao: '1', nomeAlternativo: '', textoAjuda: '', scriptAoEntrar: '', scriptAoMudar: '', scriptAoSair: '' } };
     setSelecionado(campo.id);
-    setInserirApos(null);
-    persistir([...itens.slice(0, indice), item, ...itens.slice(indice)]);
+    persistir([...lista.slice(0, indice), item, ...lista.slice(indice)]);
   }
-  function incluirVisual(tipo, indice = itens.length) {
-    const item = { id: crypto.randomUUID(), tipo, titulo: tipo === 'S' ? t('Nova seção') : '', conteudo: tipo === 'T' ? t('Texto de orientação') : '' };
+  function incluirVisual(tipo, indice) {
+    const lista = itensRef.current;
+    const painel = tipo === 'S';
+    if (painel ? !bordaDePainel(lista, indice) : !painelAntes(lista, indice)) return;
+    const item = painel ? { id: crypto.randomUUID(), tipo: 'S', titulo: t('Painel'), conteudo: '' }
+      : { id: crypto.randomUUID(), tipo, titulo: '', conteudo: tipo === 'D' ? '' : t(tipo === 'H' ? 'Título' : 'Texto') };
     setSelecionado(item.id);
-    setInserirApos(null);
-    persistir([...itens.slice(0, indice), item, ...itens.slice(indice)]);
+    setMenuSecao(null);
+    persistir([...lista.slice(0, indice), item, ...lista.slice(indice)]);
   }
   function atualizarItem(changes, gravar = false) {
-    const proximos = itens.map((item) => item === atual ? { ...item, ...changes, campo: changes.campo ? { ...item.campo, ...changes.campo } : item.campo } : item);
+    const proximos = itens.map((item) => (item.idVariavel || item.id) === (atual.idVariavel || atual.id)
+      ? { ...item, ...changes, campo: changes.campo ? { ...item.campo, ...changes.campo } : item.campo } : item);
+    itensRef.current = proximos;
     if (gravar) persistir(proximos); else setItens(proximos);
   }
-  function soltar(evento, indice) {
-    evento.preventDefault();
-    const id = evento.dataTransfer.getData('application/argousforms-campo');
-    if (id) { const campo = campos.find((item) => item.id === id); if (campo) incluirCampo(campo, indice); return; }
-    const origem = Number(evento.dataTransfer.getData('application/argousforms-item'));
-    if (!Number.isInteger(origem) || origem < 0 || origem >= itens.length) return;
-    const proximos = [...itens];
+  function moverBloco(secao, indiceAlvo) {
+    const lista = itensRef.current;
+    const inicio = indiceDoItem(lista, secao);
+    if (inicio < 0) return;
+    let fim = inicio + 1;
+    while (fim < lista.length && lista[fim].tipo !== 'S') fim += 1;
+    if (indiceAlvo >= inicio && indiceAlvo <= fim) return;
+    const bloco = lista.slice(inicio, fim);
+    const resto = [...lista.slice(0, inicio), ...lista.slice(fim)];
+    resto.splice(indiceAlvo > fim ? indiceAlvo - bloco.length : indiceAlvo, 0, ...bloco);
+    persistir(resto);
+  }
+  function moverSecao(secao, direcao) {
+    const grupos = blocosDoFormulario(itensRef.current);
+    const indice = grupos.findIndex((grupo) => grupo.secao && indiceDoItem([grupo.secao], secao) === 0);
+    const destino = indice + (direcao === 'cima' ? -1 : 1);
+    if (indice < 0 || destino < 0 || destino >= grupos.length) return;
+    const ordem = [...grupos];
+    const [bloco] = ordem.splice(indice, 1);
+    ordem.splice(destino, 0, bloco);
+    persistir(ordem.flatMap((grupo) => [...(grupo.secao ? [grupo.secao] : []), ...grupo.itens]));
+  }
+  function moverInterno(origem, indice) {
+    const lista = itensRef.current;
+    if (!painelAntes(lista, indice) || !Number.isInteger(origem) || origem < 0 || origem >= lista.length || lista[origem]?.tipo === 'S') return;
+    if (origem === indice || origem + 1 === indice) return;
+    const proximos = [...lista];
     const [item] = proximos.splice(origem, 1);
-    proximos.splice(origem < indice ? indice - 1 : indice, 0, item);
+    const destino = origem < indice ? indice - 1 : indice;
+    if (!painelAntes(proximos, destino)) return;
+    proximos.splice(destino, 0, item);
     persistir(proximos);
   }
-  function itemVisual(item, indice) {
-    const campo = item.tipo === 'campo' ? campos.find((variavel) => variavel.id === item.idVariavel) : null;
-    const ativo = selecionado === (item.idVariavel || item.id);
-    return <div key={item.idVariavel || item.id} className={`formulario-novo-item ${ativo ? 'ativo' : ''}`} draggable={editavel && modo === 'editar'}
-      onDragStart={(evento) => evento.dataTransfer.setData('application/argousforms-item', String(indice))}
-      onDragOver={(evento) => evento.preventDefault()} onDrop={(evento) => soltar(evento, indice)}>
-      {modo === 'editar' && <GripVertical size={16} className="formulario-novo-alca" />}
-      <button type="button" aria-pressed={ativo} className="formulario-novo-item-selecionar" onClick={() => setSelecionado(item.idVariavel || item.id)}>
-      {item.tipo === 'S' ? <h3>{item.titulo}</h3> : item.tipo === 'T' ? <p>{item.conteudo}</p> : item.tipo === 'D' ? <hr />
-        : <div className="formulario-novo-campo"><label>{item.campo?.nomeAlternativo || campo?.nome || t('Campo')} {item.campo?.obrigatorio ? '*' : ''}</label>
-          <span className="formulario-novo-entrada">{campo?.definicao?.valorExemplo || t('Resposta')}</span><small>{item.campo?.textoAjuda}</small></div>}
+  function soltarDentro(evento, indice) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    if (!painelAntes(itensRef.current, indice)) return;
+    const visual = evento.dataTransfer.getData('application/argousforms-visual');
+    if (visual === 'H' || visual === 'T' || visual === 'D') { incluirVisual(visual, indice); return; }
+    const idCampo = evento.dataTransfer.getData('application/argousforms-campo');
+    if (idCampo) { const campo = campos.find((item) => item.id === idCampo); if (campo) incluirCampo(campo, indice); return; }
+    moverInterno(Number(evento.dataTransfer.getData('application/argousforms-item')), indice);
+  }
+  function soltarEntre(evento, indice) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    if (!bordaDePainel(itensRef.current, indice)) return;
+    if (evento.dataTransfer.getData('application/argousforms-visual') === 'P') { incluirVisual('S', indice); return; }
+    const origem = Number(evento.dataTransfer.getData('application/argousforms-item'));
+    if (itensRef.current[origem]?.tipo === 'S') moverBloco(itensRef.current[origem], indice);
+  }
+  function sobreDentro(evento) {
+    if (arrasteRef.current === 'painel' || !arrasteRef.current) return;
+    evento.preventDefault();
+    evento.stopPropagation();
+  }
+  function sobreEntre(evento, indice) {
+    if (arrasteRef.current !== 'painel' || !bordaDePainel(itensRef.current, indice)) return;
+    evento.preventDefault();
+    evento.stopPropagation();
+  }
+  function iniciarItem(evento, indice, tipo) {
+    evento.stopPropagation();
+    marcarArraste(tipo);
+    evento.dataTransfer.setData('application/argousforms-item', String(indice));
+    evento.dataTransfer.effectAllowed = 'move';
+  }
+  function usosDocumento(campo) {
+    return (dados?.documentos || []).filter((documento) => (documento.campos || []).some((item) => item.idVariavel === campo.id)
+      || (documento.partes || []).some((parte) => parte.html?.includes(`{{${campo.codigo}}}`))).map((documento) => documento.titulo);
+  }
+  function etapaAnterior(campo) {
+    return (fluxo?.etapas || []).find((item) => anteriores.has(item.id) && dados.formularios.find((form) => form.id === item.formularioId)
+      ?.campos?.some((entrada) => entrada.idVariavel === campo.id && entrada.acesso === 'E'));
+  }
+  function decideCaminho(campo) {
+    return (fluxo?.ligacoes || []).some((ligacao) => ligacao.tipo === 'T' && mencionaCodigo(ligacao.teste, campo.codigo));
+  }
+  function visibilidadePorScript(campo) {
+    return itens.some((item) => item.tipo === 'campo' && mencionaCodigo(item.campo?.scriptAoMudar, campo.codigo));
+  }
+  function leituras(campo) {
+    const forms = (dados?.formularios || []).filter((form) => form.id !== idFormulario && form.campos?.some((item) => item.idVariavel === campo.id)).map((form) => form.titulo);
+    return [...forms, ...usosDocumento(campo)];
+  }
+  const editando = editavel && modo === 'editar';
+  const grupos = blocosDoFormulario(itens);
+  function campoNoPapel(item, indice) {
+    const campo = campos.find((variavel) => variavel.id === item.idVariavel);
+    const ativo = selecionado === item.idVariavel;
+    const anterior = campo ? etapaAnterior(campo) : null;
+    const nome = item.campo?.nomeAlternativo || campo?.nome || t('Campo');
+    const exibe = item.campo?.acesso === 'L';
+    const script = campo && visibilidadePorScript(campo);
+    return <div key={item.idVariavel} className={`formulario-novo-item ${ativo ? 'ativo' : ''} ${script ? 'script' : ''}`} draggable={editando}
+      onDragStart={(evento) => iniciarItem(evento, indice, 'campo')}
+      onDragOver={sobreDentro} onDrop={(evento) => soltarDentro(evento, indice)}>
+      {editando && <span className="formulario-novo-alca" aria-hidden="true">⋮⋮</span>}
+      <button type="button" className="formulario-novo-item-selecionar" onClick={() => setSelecionado(item.idVariavel)}>
+        <span className="formulario-novo-rotulo"><span>{nome}{item.campo?.obrigatorio ? <em> *</em> : ''}</span>
+          {editando && <>
+            <span className={exibe ? 'selo selo-exibe' : 'selo selo-preenche'}>{exibe && anterior ? `${t('Só exibe')} · ${t('vem do')} ${anterior.titulo}` : t(exibe ? 'Só exibe' : 'Preenche')}</span>
+            {!exibe && anterior && <span className="selo selo-exibe">{t('já preenchido em')} {anterior.titulo}</span>}
+            {campo && decideCaminho(campo) && <span className="selo selo-caminho">{t('Decide o caminho no fluxo')}</span>}
+            {script && <span className="selo selo-script">{t('Visibilidade por script')}</span>}
+          </>}
+        </span>
+        {exibe ? <span className="formulario-novo-entrada leitura">{anterior ? t('O texto preenchido na etapa anterior aparece aqui') : (campo?.definicao?.valorExemplo || t('Valor já preenchido'))}</span>
+          : campo?.tipo === 'B' ? <span className="formulario-novo-escolha"><span>{t('Sim')}</span><span>{t('Não')}</span></span>
+          : campo?.tipo === 'O' ? <span className="formulario-novo-entrada">{t('Selecione…')}</span>
+          : campo?.tipo === 'C' ? <span className="formulario-novo-entrada">{t('Selecione uma ou mais…')}</span>
+          : <span className="formulario-novo-entrada">{campo?.definicao?.valorExemplo || ''}</span>}
+        {item.campo?.textoAjuda && <small>{item.campo.textoAjuda}</small>}
       </button>
-      {ativo && editavel && modo === 'editar' && item.tipo === 'S' && <TextField size="small" fullWidth value={item.titulo} label={t('Título da seção')}
-        inputProps={{ maxLength: 120 }} onChange={(evento) => atualizarItem({ titulo: evento.target.value })} onBlur={() => persistir(itens)} />}
-      {ativo && editavel && modo === 'editar' && item.tipo === 'T' && <TextField size="small" fullWidth multiline minRows={2} value={item.conteudo}
-        label={t('Texto de orientação')} onChange={(evento) => atualizarItem({ conteudo: evento.target.value })} onBlur={() => persistir(itens)} />}
-      {modo === 'editar' && item.tipo === 'campo' && <span className="formulario-novo-acesso">{t(item.campo?.acesso === 'L' ? 'Só exibe' : 'Preenche')}</span>}
-      {editavel && modo === 'editar' && <div className="formulario-novo-inserir-linha">
-        <button type="button" onClick={() => setInserirApos(inserirApos === indice + 1 ? null : indice + 1)}><Plus size={13} /> {t('Adicionar campo ou seção')}</button>
-        {inserirApos === indice + 1 && <div className="formulario-novo-inserir-menu">
-          <span>{t('Escolha um campo à esquerda ou adicione:')}</span>
-          <button type="button" onClick={() => incluirVisual('S', indice + 1)}>{t('Título de seção')}</button>
-          <button type="button" onClick={() => incluirVisual('T', indice + 1)}>{t('Texto de orientação')}</button>
-          <button type="button" onClick={() => incluirVisual('D', indice + 1)}>{t('Divisor')}</button>
-        </div>}
-      </div>}
     </div>;
   }
 
-  return <div className="formulario-novo"><header className="formulario-novo-topo"><button type="button" onClick={aoVoltar}><ArrowLeft size={16} />{t('Voltar ao fluxo')}</button>
-    <span>{t('Fluxo')} / {etapa?.titulo || t('Etapa')} / {t('Formulário')}</span>
-    <div><button type="button" aria-pressed={modo === 'editar'} onClick={() => setModo('editar')}>{t('Editar')}</button>
-      <button type="button" aria-pressed={modo === 'executor'} onClick={() => setModo('executor')}>{t('Ver como executor')}</button>
-      <button type="button" aria-pressed={celular} onClick={() => setCelular((atual) => !atual)}>{t('Celular')}</button></div>
-    <small>{salvando ? t('Salvando...') : t('Salvo automaticamente')}</small></header>
+  return <div className={`formulario-novo${arrastandoPainel ? ' arrastando' : ''}${!editando ? ' formulario-novo-leitura' : ''}${modo === 'executor' ? ' formulario-novo-executor' : ''}`} onDragEnd={limparArraste}><header className="formulario-novo-topo">
+    <button type="button" onClick={aoVoltar}>{t('Fluxo')}</button>
+    <span aria-hidden="true">/</span>
+    <span>{t('Etapa')}: {etapa?.titulo || t('Etapa')}</span>
+    <span aria-hidden="true">/</span>
+    <h1>{t('Formulário')} “{tituloFormulario}”</h1>
+    <small>{salvando ? t('Salvando...') : t('Salvo automaticamente')}</small>
+    <div>{editavel && <button type="button" aria-pressed={modo === 'editar'} onClick={() => setModo('editar')}>{t('Editar')}</button>}
+      {editavel && <button type="button" aria-pressed={modo === 'executor'} onClick={() => setModo('executor')}>{t('Ver como executor')}</button>}
+      {!editavel && <span>{t('Somente leitura')}</span>}
+      <button type="button" aria-pressed={celular} onClick={() => setCelular((valor) => !valor)}>{t('Celular')}</button></div>
+    <button type="button" className="formulario-novo-voltar" onClick={aoVoltar}>{t('Voltar ao fluxo')}</button></header>
     {erro && <Alert severity="error" onClose={() => setErro('')}>{erro}</Alert>}
     <div className="formulario-novo-grade">
-      <aside className="formulario-novo-esquerda"><div className="formulario-novo-lado-titulo"><Variable size={16} />{t('Campos do protocolo')}</div>
-        <TextField size="small" placeholder={t('Buscar campo')} value={busca} onChange={(evento) => setBusca(evento.target.value)} fullWidth />
-        <h4>{t('Precisa ser coletado')}</h4>
-        {disponiveis.filter((campo) => !jaPreenchidos.has(campo.id)).map((campo) => <button key={campo.id} type="button" draggable={editavel}
-          onDragStart={(evento) => evento.dataTransfer.setData('application/argousforms-campo', campo.id)} onClick={() => incluirCampo(campo)}>
-          <strong>{campo.nome}</strong><small>{t(nomeTipo(campo.tipo))}</small></button>)}
-        <h4>{t('Já preenchidos antes desta etapa')}</h4>
-        {disponiveis.filter((campo) => jaPreenchidos.has(campo.id)).map((campo) => <button key={campo.id} type="button" draggable={editavel}
-          onDragStart={(evento) => evento.dataTransfer.setData('application/argousforms-campo', campo.id)} onClick={() => incluirCampo(campo)}>
-          <strong>{campo.nome}</strong><small>{t('Só exibe por padrão')}</small></button>)}
-        {editavel && <Button startIcon={<Plus size={15} />} onClick={() => setNovoCampo(true)}>{t('Novo campo')}</Button>}
-      </aside>
+      {editando && <aside className="formulario-novo-esquerda">
+        <div className="formulario-novo-lado">
+        <h4>{t('Conteúdo do formulário')}</h4>
+        <div className="formulario-novo-conteudo">
+          <button type="button" className="painel" draggable
+            onDragStart={(evento) => { marcarArraste('painel'); evento.dataTransfer.setData('application/argousforms-visual', 'P'); }}>
+            {t('Painel')}</button>
+          {[['T', 'Texto'], ['D', 'Divisor']].map(([tipo, rotulo]) => <button key={tipo} type="button" draggable
+            onDragStart={(evento) => { marcarArraste('interno'); evento.dataTransfer.setData('application/argousforms-visual', tipo); }}>
+            {t(rotulo)}</button>)}
+        </div>
+        <div className="formulario-novo-variaveis">
+          <h4>{t('Variáveis')}</h4>
+          <button type="button" className="formulario-novo-novo-campo" aria-label={t('Novo campo')} onClick={() => setNovoCampo(true)}>+</button>
+        </div>
+        {disponiveis.map((campo) => {
+          const usos = usosDocumento(campo);
+          const anterior = jaPreenchidos.has(campo.id) ? etapaAnterior(campo) : null;
+          return <button key={campo.id} type="button" className={usos.length && !anterior ? 'coleta' : anterior ? 'anterior' : ''} draggable
+            onDragStart={(evento) => { marcarArraste('campo'); evento.dataTransfer.setData('application/argousforms-campo', campo.id); evento.dataTransfer.effectAllowed = 'copy'; }}>
+            {anterior ? <><span><strong>{campo.nome}</strong><small>{t(nomeTipo(campo.tipo))}</small></span><small>{anterior.titulo}</small></>
+              : <><strong>{campo.nome}</strong><small>{usos.length ? `${t('Usado em')} ${usos.join(', ')} · ${t('ninguém preenche ainda')}` : t(nomeTipo(campo.tipo))}</small></>}</button>;
+        })}
+        </div>
+      </aside>}
       <main className="formulario-novo-centro"><div className={`formulario-novo-papel ${celular ? 'celular' : ''}`}>
-        <h2>{formulario.titulo}</h2>{formulario.descricao && <p>{formulario.descricao}</p>}
-        {itens.map(itemVisual)}
-        {editavel && modo === 'editar' && <div className="formulario-novo-adicionar" onDragOver={(evento) => evento.preventDefault()}
-          onDrop={(evento) => soltar(evento, itens.length)}>
-          <button type="button" onClick={() => incluirVisual('S')}>{t('Título de seção')}</button>
-          <button type="button" onClick={() => incluirVisual('T')}>{t('Texto de orientação')}</button>
-          <button type="button" onClick={() => incluirVisual('D')}>{t('Divisor')}</button></div>}
+        <button type="button" className={`formulario-novo-capa ${selecionado === 'capa' ? 'ativo' : ''}`} onClick={() => editando && setSelecionado('capa')}>
+          <span><strong>{tituloFormulario}</strong>{editando && <small>{t('Título e descrição do formulário')}</small>}</span>
+          <p>{descricaoFormulario}</p>
+        </button>
+        {grupos.map((grupo) => {
+          const recolhida = grupo.secao && recolhidas.includes(grupo.secao.id);
+          const quantidade = grupo.itens.filter((item) => item.tipo === 'campo').length;
+          if (!grupo.secao && !grupo.itens.length) return null;
+          const indiceSecao = grupo.secao ? indiceDoItem(itens, grupo.secao) : -1;
+          return <Fragment key={grupo.secao?.id || 'solta'}>
+            {editando && grupo.secao && painelAntes(itens, indiceSecao) && <div className="formulario-novo-entre" onDragOver={(evento) => sobreEntre(evento, indiceSecao)} onDrop={(evento) => soltarEntre(evento, indiceSecao)} />}
+            <section className="formulario-novo-cartao" onDragOver={sobreDentro} onDrop={(evento) => grupo.secao && soltarDentro(evento, fimDoPainel(itensRef.current, grupo.secao))}>
+            {grupo.secao && <header className={selecionado === grupo.secao.id ? 'ativo' : ''} draggable={editando}
+              onDragStart={(evento) => iniciarItem(evento, indiceSecao, 'painel')}
+              onDragOver={(evento) => sobreEntre(evento, indiceSecao)} onDrop={(evento) => arrasteRef.current === 'painel' && soltarEntre(evento, indiceSecao)}>
+              {editando && <span className="formulario-novo-alca" aria-hidden="true">⋮⋮</span>}
+              {editando && <button type="button" className={recolhida ? 'recolhida' : ''} aria-expanded={!recolhida} onClick={() => setRecolhidas((lista) => lista.includes(grupo.secao.id) ? lista.filter((id) => id !== grupo.secao.id) : [...lista, grupo.secao.id])}><ChevronDown size={16} /></button>}
+              <button type="button" className="formulario-novo-secao-titulo" onClick={() => setSelecionado(grupo.secao.id)}>{grupo.secao.titulo}</button>
+              <small>{t('Painel')} · {quantidade} {t(quantidade === 1 ? 'campo' : 'campos')}</small>
+              {editando && <button type="button" className="formulario-novo-mais" aria-label={t('Ações do painel')} onClick={() => setMenuSecao(menuSecao === grupo.secao.id ? null : grupo.secao.id)}>⋯</button>}
+              {menuSecao === grupo.secao?.id && <div className="formulario-novo-inserir-menu">
+                <button type="button" onClick={() => { moverSecao(grupo.secao, 'cima'); setMenuSecao(null); }}>{t('Mover para cima')}</button>
+                <button type="button" onClick={() => { moverSecao(grupo.secao, 'baixo'); setMenuSecao(null); }}>{t('Mover para baixo')}</button>
+                <button type="button" onClick={() => { persistir(itens.filter((item) => item.id !== grupo.secao.id)); setMenuSecao(null); setSelecionado(null); }}>{t('Excluir painel')}</button>
+              </div>}
+            </header>}
+            {!recolhida && grupo.itens.map((item) => {
+              const indice = indiceDoItem(itens, item);
+              if (item.tipo === 'campo') return campoNoPapel(item, indice);
+              if (item.tipo === 'H') return <div key={item.id} className={`formulario-novo-titulo ${selecionado === item.id ? 'ativo' : ''}`} draggable={editando}
+                onDragStart={(evento) => iniciarItem(evento, indice, 'interno')} onDragOver={sobreDentro} onDrop={(evento) => soltarDentro(evento, indice)}>
+                <button type="button" onClick={() => setSelecionado(item.id)}>{item.conteudo}</button></div>;
+              if (item.tipo === 'T') return <div key={item.id} className={`formulario-novo-orientacao ${selecionado === item.id ? 'ativo' : ''}`} draggable={editando}
+                onDragStart={(evento) => iniciarItem(evento, indice, 'interno')} onDragOver={sobreDentro} onDrop={(evento) => soltarDentro(evento, indice)}>
+                <button type="button" onClick={() => setSelecionado(item.id)}><span>{t('Texto')}</span>{item.conteudo}</button></div>;
+              return <div key={item.id} className={`formulario-novo-divisor ${selecionado === item.id ? 'ativo' : ''}`} draggable={editando}
+                onDragStart={(evento) => iniciarItem(evento, indice, 'interno')} onDragOver={sobreDentro} onDrop={(evento) => soltarDentro(evento, indice)}>
+                <button type="button" onClick={() => setSelecionado(item.id)} aria-label={t('Divisor')}><hr /></button></div>;
+            })}
+            </section>
+          </Fragment>;
+        })}
+        {editando && <div className="formulario-novo-entre final" onDragOver={(evento) => sobreEntre(evento, itens.length)} onDrop={(evento) => soltarEntre(evento, itens.length)} />}
       </div></main>
-      <aside className="formulario-novo-direita"><div className="formulario-novo-lado-titulo">{atual ? t('Propriedades') : t('Selecione um item')}</div>
-        {atual?.tipo === 'campo' && <><div className="formulario-novo-grupo"><strong>{variavelAtual?.nome}</strong><small>{variavelAtual?.codigo}</small>
+      {editando && <aside className="formulario-novo-direita">
+        {selecionado === 'capa' && <div className="formulario-novo-grupo"><strong>{t('Título e descrição do formulário')}</strong>
+          <TextField size="small" label={t('Título')} value={tituloFormulario} disabled={!editavel} fullWidth inputProps={{ maxLength: 255 }}
+            onChange={(evento) => setTituloFormulario(evento.target.value)} onBlur={() => persistir(itensRef.current, { titulo: tituloFormulario })} />
+          <TextField size="small" label={t('Descrição')} value={descricaoFormulario} disabled={!editavel} fullWidth multiline minRows={3}
+            onChange={(evento) => setDescricaoFormulario(evento.target.value)} onBlur={() => persistir(itensRef.current, { descricao: descricaoFormulario })} />
+        </div>}
+        {atual?.tipo === 'campo' && <><div className="formulario-novo-inspetor-topo"><span className="formulario-novo-kicker">{t('Campo')} · {t(nomeTipo(variavelAtual?.tipo))}</span><strong>{variavelAtual?.nome}</strong></div>
+          <div className="formulario-novo-grupo"><h4>{t('Nesta etapa, o campo…')}</h4>
           <div className="formulario-novo-segmentado"><button type="button" aria-pressed={atual.campo.acesso === 'E'} disabled={!editavel}
             onClick={() => atualizarItem({ campo: { acesso: 'E' } }, true)}>{t('Preenche')}</button>
             <button type="button" aria-pressed={atual.campo.acesso === 'L'} disabled={!editavel}
               onClick={() => atualizarItem({ campo: { acesso: 'L', obrigatorio: false } }, true)}>{t('Só exibe')}</button></div>
+          <p>{t('Se o campo já tiver valor de uma etapa anterior, quem executa vê “já preenchido em ‹etapa›” e pode corrigir.')}</p>
           <FormControlLabel control={<Checkbox checked={Boolean(atual.campo.obrigatorio)} disabled={!editavel || atual.campo.acesso === 'L'}
             onChange={(evento) => atualizarItem({ campo: { obrigatorio: evento.target.checked } }, true)} />} label={t('Obrigatório')} />
-        </div><div className="formulario-novo-grupo"><TextField size="small" label={t('Nome neste formulário')} disabled={!editavel} fullWidth
-          value={atual.campo.nomeAlternativo || ''} onChange={(evento) => atualizarItem({ campo: { nomeAlternativo: evento.target.value } })}
-          onBlur={() => persistir(itens)} />
+        </div><div className="formulario-novo-grupo"><h4>{t('Texto que o usuário vê')}</h4>
+          <TextField size="small" label={t('Nome apresentado neste formulário')} disabled={!editavel} fullWidth
+            value={atual.campo.nomeAlternativo || ''} onChange={(evento) => atualizarItem({ campo: { nomeAlternativo: evento.target.value } })}
+            onBlur={() => persistir(itensRef.current)} />
           <TextField size="small" label={t('Texto de ajuda')} disabled={!editavel} fullWidth multiline minRows={2}
             value={atual.campo.textoAjuda || ''} onChange={(evento) => atualizarItem({ campo: { textoAjuda: evento.target.value } })}
-            onBlur={() => persistir(itens)} /></div>
-          <div className="formulario-novo-grupo"><strong>{t('Definição do campo')}</strong><small>{variavelAtual?.codigo} · {t(nomeTipo(variavelAtual?.tipo))}</small>
-            <Button onClick={() => setCampoDefinicao(variavelAtual)}>{t('Editar campo')}</Button></div>
-          {['O', 'C'].includes(variavelAtual?.tipo) && <div className="formulario-novo-grupo"><strong>{t('Opções')}</strong>
-            {(variavelAtual.definicao?.opcoes || []).map((opcao) => <small key={opcao.codigo}>{opcao.rotulo}</small>)}</div>}
+            onBlur={() => persistir(itensRef.current)} /></div>
+          <div className="formulario-novo-grupo"><h4>{t('Definição do campo')}</h4>
+            <div className="formulario-novo-definicao"><span><strong>{variavelAtual?.nome}</strong><button type="button" onClick={() => setCampoDefinicao(variavelAtual)}>{t('Editar campo')}</button></span>
+              <code>{variavelAtual?.codigo}</code>
+              <small>{t('Também lido em:')} {variavelAtual ? (leituras(variavelAtual).join(' · ') || t('nenhum outro lugar')) : ''}</small></div>
+            <p>{t('Tipo, regras, formato e opções da lista pertencem ao campo: alterar vale para todos os formulários.')}</p>
+            {['O', 'C'].includes(variavelAtual?.tipo) && <div className="formulario-novo-opcoes">{(variavelAtual.definicao?.opcoes || []).map((opcao) => <span key={opcao.codigo}><i aria-hidden="true">⋮⋮</i>{opcao.rotulo}</span>)}
+              <button type="button" onClick={() => setCampoDefinicao(variavelAtual)}>+ {t('Opção')}</button></div>}
+          </div>
           <details className="formulario-novo-grupo"><summary>{t('Scripts deste campo')}</summary>
+            <p>{t('Ao entrar, ao mudar (mostrar ou esconder outros campos), ao sair · só neste formulário')}</p>
             {[['scriptAoEntrar', 'Ao entrar'], ['scriptAoMudar', 'Ao mudar'], ['scriptAoSair', 'Ao sair']].map(([chave, rotulo]) =>
               <TextField key={chave} size="small" label={t(rotulo)} value={atual.campo[chave] || ''} fullWidth multiline minRows={2} disabled={!editavel}
-                onChange={(evento) => atualizarItem({ campo: { [chave]: evento.target.value } })} onBlur={() => persistir(itens)} />)}</details>
-          {editavel && <Button color="error" startIcon={<Trash2 size={15} />} onClick={() => { persistir(itens.filter((item) => item !== atual)); setSelecionado(null); }}>
-            {t('Remover do formulário')}</Button>}
+                onChange={(evento) => atualizarItem({ campo: { [chave]: evento.target.value } })} onBlur={() => persistir(itensRef.current)} />)}</details>
+          {editavel && <div className="formulario-novo-rodape"><button type="button" className="formulario-novo-remover" onClick={() => { persistir(itens.filter((item) => item !== atual)); setSelecionado(null); }}>{t('Remover do formulário')}</button>
+            <small>{t('O campo continua existindo no protocolo.')}</small></div>}
         </>}
-        {atual && atual.tipo !== 'campo' && <div className="formulario-novo-grupo">
-          {atual.tipo === 'S' && <TextField label={t('Título da seção')} value={atual.titulo} inputProps={{ maxLength: 120 }} disabled={!editavel}
-            onChange={(evento) => atualizarItem({ titulo: evento.target.value })} onBlur={() => persistir(itens)} fullWidth />}
-          {atual.tipo === 'T' && <TextField label={t('Texto de orientação')} value={atual.conteudo} multiline minRows={4} disabled={!editavel}
-            onChange={(evento) => atualizarItem({ conteudo: evento.target.value })} onBlur={() => persistir(itens)} fullWidth />}
-          {atual.tipo === 'D' && <p>{t('Divisor visual')}</p>}
-          {editavel && <Button color="error" startIcon={<Trash2 size={15} />} onClick={() => { persistir(itens.filter((item) => item !== atual)); setSelecionado(null); }}>
-            {t('Remover')}</Button>}
-        </div>}
-      </aside>
+        {atual?.tipo === 'S' && <><div className="formulario-novo-inspetor-topo"><span className="formulario-novo-kicker">{t('Painel')}</span><strong>{atual.titulo}</strong></div>
+          <div className="formulario-novo-grupo"><label>{t('Nome do painel')}</label>
+          <input className="formulario-novo-input" maxLength={120} disabled={!editavel} value={atual.titulo}
+            onChange={(evento) => atualizarItem({ titulo: evento.target.value })} onBlur={() => persistir(itensRef.current)} />
+          <p>{t('O painel agrupa o que está dentro dele. Título, texto e divisor só entram aqui.')}</p></div>
+          <div className="formulario-novo-grupo"><h4>{t('Posição')}</h4>
+          <div className="formulario-novo-mover"><button type="button" disabled={!editavel} onClick={() => moverSecao(atual, 'cima')}>↑ {t('Mover para cima')}</button>
+            <button type="button" disabled={!editavel} onClick={() => moverSecao(atual, 'baixo')}>↓ {t('Mover para baixo')}</button></div>
+          <p>{t('O painel vai junto com o que está dentro. Também dá para arrastar pela alça.')}</p></div>
+          <div className="formulario-novo-depois"><p>{t('Mostrar ou esconder por script')}</p><small>{t('Depois do MVP.')}</small></div>
+          {editavel && <div className="formulario-novo-rodape"><button type="button" className="formulario-novo-remover" onClick={() => { persistir(itens.filter((item) => item.id !== atual.id)); setSelecionado(null); }}>{t('Excluir painel')}</button>
+            <small>{t('Os campos não são excluídos: passam a fazer parte do painel de cima.')}</small></div>}
+        </>}
+        {atual?.tipo === 'H' && <><div className="formulario-novo-inspetor-topo"><span className="formulario-novo-kicker">{t('Título')}</span><strong>{atual.conteudo}</strong></div>
+          <div className="formulario-novo-grupo"><label>{t('Texto do título')}</label>
+          <input className="formulario-novo-input" maxLength={120} disabled={!editavel} value={atual.conteudo}
+            onChange={(evento) => atualizarItem({ conteudo: evento.target.value })} onBlur={() => persistir(itensRef.current)} />
+          </div>
+          {editavel && <div className="formulario-novo-rodape"><button type="button" className="formulario-novo-remover" onClick={() => { persistir(itens.filter((item) => item.id !== atual.id)); setSelecionado(null); }}>{t('Remover título')}</button></div>}
+        </>}
+        {atual?.tipo === 'T' && <><div className="formulario-novo-inspetor-topo"><span className="formulario-novo-kicker">{t('Texto')}</span><strong>{t('Texto para quem preenche')}</strong></div>
+          <div className="formulario-novo-grupo"><label>{t('Texto (sem formatação)')}</label>
+          <textarea className="formulario-novo-input" rows={6} disabled={!editavel} value={atual.conteudo}
+            onChange={(evento) => atualizarItem({ conteudo: evento.target.value })} onBlur={() => persistir(itensRef.current)} />
+          <p>{t('Aparece em cinza, com uma barra à esquerda, no ponto em que foi inserida. Não tem título e não agrupa campos.')}</p></div>
+          {editavel && <div className="formulario-novo-rodape"><button type="button" className="formulario-novo-remover" onClick={() => { persistir(itens.filter((item) => item.id !== atual.id)); setSelecionado(null); }}>{t('Remover orientação')}</button></div>}
+        </>}
+        {atual?.tipo === 'D' && <><div className="formulario-novo-inspetor-topo"><span className="formulario-novo-kicker">{t('Divisor')}</span><strong>{t('Linha')}</strong></div>
+          {editavel && <div className="formulario-novo-rodape"><button type="button" className="formulario-novo-remover" onClick={() => { persistir(itens.filter((item) => item.id !== atual.id)); setSelecionado(null); }}>{t('Remover')}</button></div>}
+        </>}
+        {!atual && selecionado !== 'capa' && <p>{t('Selecione um item do formulário.')}</p>}
+      </aside>}
     </div>
     <CampoDialogNovo campo={campoDefinicao} campos={campos} idProtocolo={idProtocolo} editavel={editavel} aberto={Boolean(campoDefinicao || novoCampo)}
-      aoFechar={() => { setCampoDefinicao(null); setNovoCampo(false); }} aoSalvar={async (resposta) => {
-        await aoAtualizar();
-        const id = resposta?.idVariavel;
-        if (novoCampo && id) incluirCampo({ id });
+      aoFechar={() => { setCampoDefinicao(null); setNovoCampo(false); }} aoSalvar={(resposta) => {
+        setCampoDefinicao(null);
+        setNovoCampo(false);
+        if (!resposta?.usar && resposta?.idVariavel) setCamposNovos((lista) => [...lista.filter((item) => item.id !== resposta.idVariavel),
+          { id: resposta.idVariavel, nome: resposta.nome, codigo: resposta.codigo, tipo: resposta.tipo, definicao: resposta.definicao || {} }]);
+        if (resposta?.usar && resposta.idVariavel) return Promise.resolve(aoAtualizar?.()).then(() => incluirCampo({ id: resposta.idVariavel }));
+        void aoAtualizar?.();
       }} />
   </div>;
 }

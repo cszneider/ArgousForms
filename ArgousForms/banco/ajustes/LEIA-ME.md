@@ -57,6 +57,15 @@ Conferência de 20/11/2026 (contra os scripts oficiais): cada coluna, tabela, í
 | 2026-12-09 | `2026-12-09-adequar-ligacao-sem-destino.sql` | M-01, T16: `ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional (losango sem saídas no rascunho); publicação recusa ligação sem destino. Não altera dados. Aplicar depois do de 07/12 | aplicado na base atual (09/12) |
 | 2026-12-10 | `2026-12-10-adequar-lados-losango.sql` | M-01, T17: `TP_LADO_ENTRADA`, `TP_LADO_SIM`, `TP_LADO_NAO` em `ENCAMINHAMENTOS` (cantos do losango; juntos, distintos, só em T). Não altera dados | aplicado na base atual (10/12) |
 | 2026-12-10 | `2026-12-10-adequar-visao-e-ligacao.sql` | M-01, T17: `VL_ZOOM`, `NR_VISAO_X/Y` (visão do fluxo, gravável também na versão publicada) e `TP_LIGACAO` (O, R, C; padrão O) em `PROTOCOLO_VERSOES` | aplicado na base atual (10/12) |
+| 2026-12-12 | `2026-12-12-adequar-lados-etapa-e-modelos-existentes.sql` | M-01: lados da etapa. M-17: `DS_CAMPO_PDF` e espaço sem campo no rascunho; `TP_MODELO` H/P/W; tabelas do Word; publicação recusa espaço ou marca sem campo. Não altera dados | aplicado na base atual (12/12) |
+| 2026-12-12 | `2026-12-12-proteger-modelo-word.sql` | M-17, T23: modelo Word referenciado não vai para a lixeira, não é excluído nem muda de MIME ou de pasta (como o PDF). Não altera dados | aplicado na base atual (12/12) |
+| 2026-12-14 | `2026-12-14-adequar-cache-integracao.sql` | T29: `Cadastro.INTEGRACAO_CACHE` (cache das consultas ao ERP no PostgreSQL; validade do ERP). Não migra o cache do MongoDB | aplicado na base atual (14/12) |
+
+`2026-12-14-adequar-cache-integracao.sql`, testado: duas execuções sem erro, catálogo igual ao de um banco novo; `testes/testar-cache-integracao.sql` 6/6.
+
+`2026-12-12-proteger-modelo-word.sql`, testado: duas execuções sem erro, catálogo idêntico ao de um banco novo; `testar-modelos-existentes.sql` 23/23 e os demais testes sem falha.
+
+`2026-12-12-adequar-lados-etapa-e-modelos-existentes.sql`, testado sobre a estrutura de 10/12: duas execuções sem erro, catálogo idêntico ao de um banco novo (inclusive as chaves estrangeiras); `testes/testar-modelos-existentes.sql` 20/20 e os demais testes sem falha.
 
 `2026-12-10-adequar-visao-e-ligacao.sql`, testado sobre a estrutura anterior com dados: duas execuções sem erro, catálogo idêntico ao de um banco novo, versões existentes com `TP_LIGACAO = 'O'`; `testar-lados-losango.sql` 15/15 e os demais testes sem falha.
 

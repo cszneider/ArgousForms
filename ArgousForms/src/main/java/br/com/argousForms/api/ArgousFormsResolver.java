@@ -327,6 +327,12 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "CONSULTAR_DADO_ERP".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().consultarDadoErp( usuario, getServletContext(), uuidObrigatorio( dados, "idEtapa" ), dados.optString( "codigo", "" ), dados.optJSONObject( "parametros" ) ) );
+			return;
+		}
+
 		if( "ASSUMIR_ETAPA_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().assumir( usuario, uuidObrigatorio( dados, "idEtapa" ) ) );
@@ -407,6 +413,12 @@ public final class ArgousFormsResolver extends HttpServlet {
 			}
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarFormulario( usuario, uuidObrigatorio( dados, "idProtocolo" ),
 				uuidOpcional( dados, "idFormulario" ), dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), campos, dados.optJSONArray( "itens" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_FORMULARIOS_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirFormularios( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidOpcional( dados, "idFormulario" ) ) );
 			return;
 		}
 
@@ -559,9 +571,16 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "SALVAR_LADOS_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarLadosEtapa( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idEtapa" ), dados ) );
+			return;
+		}
+
 		if( "SALVAR_VISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarVisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idVersao" ), dados ) );
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarVisao( hashSessao, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idVersao" ), dados ) );
 			return;
 		}
 
@@ -635,36 +654,6 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
-		if( "ALTERAR_MODELO_PDF".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.alterarModeloPdf( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
-				dados.optString( "titulo", "" ), dados.optString( "observacoes", "" ), diasVencimento( dados ) ) );
-			return;
-		}
-
-		if( "SALVAR_MODELO_HTML".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarModeloHtml( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidOpcional( dados, "idModelo" ),
-				dados.optString( "codigo", "" ), dados.optString( "titulo", "" ), dados.optString( "observacoes", "" ),
-				dados.optJSONArray( "estilos" ), dados.optJSONArray( "partes" ), diasVencimento( dados ) ) );
-			return;
-		}
-
-		if( "IMPORTAR_CSS_MODELO_HTML".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.importarCssRemoto( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), dados.optString( "url", "" ) ) );
-			return;
-		}
-
-		if( "AUTORIZAR_DOMINIO_CSS".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, instituicao.autorizarDominioCss( usuario, dados.optString( "dominio", "" ) ) );
-			return;
-		}
-
 		if( "SALVAR_CAMPOS_MODELO_PDF".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarCamposPdf( usuario,
@@ -672,17 +661,34 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
-		if( "EXCLUIR_MODELO_PDF".equals( operacao ) ) {
+		if( "MAPEAR_CAMPOS_MODELO_PDF".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirModeloPdf( usuario,
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.mapearCamposPdf( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
+				dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) ) );
+			return;
+		}
+
+		if( "MAPEAR_MARCAS_MODELO_WORD".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.mapearMarcasWord( usuario, getServletContext(),
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) ) );
+			return;
+		}
+
+		if( "CONSULTAR_MARCAS_MODELO_WORD".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.consultarMarcasWord( usuario, getServletContext(),
 				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ) ) );
 			return;
 		}
 
-		if( "EXCLUIR_MODELO_HTML".equals( operacao ) ) {
+		if( "GERAR_FORMULARIO_DO_MODELO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirModeloHtml( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ) ) );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.gerarFormularioDoModelo( usuario, getServletContext(),
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
+				dados.has( "idEtapa" ) && !dados.isNull( "idEtapa" ) ? uuidObrigatorio( dados, "idEtapa" ) : null,
+				dados.optJSONObject( "novaEtapa" ) ) );
 			return;
 		}
 

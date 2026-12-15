@@ -59,6 +59,16 @@ BEGIN
         IF finais < 1 THEN
             RAISE EXCEPTION 'Publicação requer pelo menos uma etapa que leve ao fim.';
         END IF;
+        -- M-17: todo espaço do PDF e toda marca do Word dos documentos desta versão ligados a um campo.
+        IF EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
+                     JOIN Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS c USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
+                    WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND c.ID_VARIAVEL IS NULL AND c.ID_ATRIBUTO IS NULL)
+           OR EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
+                     JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS c USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
+                    WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND c.ID_VARIAVEL IS NULL AND c.ID_ATRIBUTO IS NULL) THEN
+            RAISE EXCEPTION 'Há espaço de documento (PDF ou Word) sem campo ligado. Ligue antes de publicar.';
+        END IF;
+
         -- M-01 (T16): o Fim é um marcador colocado pelo modelador; etapa sem saída e sem Fim não leva a lugar nenhum.
         SELECT string_agg(etapa.DS_TITULO, ', ' ORDER BY etapa.DS_TITULO) INTO sem_fim
           FROM Processos.PROTOCOLOS_ETAPAS etapa
@@ -247,6 +257,8 @@ CREATE TRIGGER trg_documento_html_parte_publicada BEFORE INSERT OR UPDATE OR DEL
 CREATE TRIGGER trg_documento_html_css_publicado BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_HTML_CSS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
 CREATE TRIGGER trg_documento_pdf_publicado BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_PDF FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
 CREATE TRIGGER trg_documento_pdf_campo_publicado BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
+CREATE TRIGGER trg_documento_docx_publicado BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_DOCX FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
+CREATE TRIGGER trg_documento_docx_campo_publicado BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
 
 CREATE OR REPLACE FUNCTION Processos.bloquear_identidade_publicada() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -536,7 +548,8 @@ FOR EACH ROW EXECUTE FUNCTION Processos.validar_pdf_protocolo();
 
 CREATE OR REPLACE FUNCTION Processos.validar_pdf_campo() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.ID_ATRIBUTO IS NOT NULL THEN
+    -- M-17: sem variável e sem atributo (ainda não ligado) só no rascunho; a publicação recusa.
+    IF NEW.ID_ATRIBUTO IS NOT NULL OR NEW.ID_VARIAVEL IS NULL THEN
         RETURN NEW;
     END IF;
     IF NOT EXISTS (
@@ -553,6 +566,48 @@ END;
 $$;
 CREATE TRIGGER trg_validar_pdf_campo BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_pdf_campo();
+
+-- M-17: modelo Word: arquivo .docx ativo numa subpasta do Protocolo; marca ligada a campo do mesmo Protocolo.
+CREATE OR REPLACE FUNCTION Processos.validar_docx_protocolo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM Processos.PROTOCOLO_DOCUMENTO_VERSOES dv
+        JOIN Processos.PROTOCOLO_DOCUMENTOS d USING (ID_PROTOCOLO_DOCUMENTO)
+        JOIN Processos.PROTOCOLOS p USING (ID_PROTOCOLO)
+        JOIN Docs.ARQUIVO_VERSOES av ON av.ID_ARQUIVO_VERSAO = NEW.ID_ARQUIVO_MODELO_DOCX
+        JOIN Docs.ARQUIVOS a ON a.ID_ARQUIVO = av.ID_ARQUIVO
+        JOIN Docs.PASTAS pasta ON pasta.ID_PASTA = a.ID_PASTA
+        WHERE dv.ID_PROTOCOLO_DOCUMENTO_VERSAO = NEW.ID_PROTOCOLO_DOCUMENTO_VERSAO
+          AND dv.TP_MODELO = 'W'
+          AND lower(a.CD_CONTENT_TYPE) = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          AND a.DT_LIXEIRA IS NULL AND a.DT_EXCLUSAO IS NULL
+          AND pasta.ID_PASTA_PAI = p.ID_PASTA
+          AND pasta.DT_LIXEIRA IS NULL AND pasta.DT_EXCLUSAO IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Modelo Word deve ser um arquivo .docx ativo em uma subpasta do Protocolo, numa versão de documento do tipo Word.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_validar_docx_protocolo BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_DOCUMENTO_DOCX
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_docx_protocolo();
+
+CREATE OR REPLACE FUNCTION Processos.validar_docx_campo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.ID_VARIAVEL IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM Processos.PROTOCOLO_DOCUMENTO_VERSOES dv
+        JOIN Processos.PROTOCOLO_DOCUMENTOS d USING (ID_PROTOCOLO_DOCUMENTO)
+        JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_PROTOCOLO = d.ID_PROTOCOLO
+        WHERE dv.ID_PROTOCOLO_DOCUMENTO_VERSAO = NEW.ID_PROTOCOLO_DOCUMENTO_VERSAO
+          AND v.ID_VARIAVEL = NEW.ID_VARIAVEL
+    ) THEN
+        RAISE EXCEPTION 'Marca do Word deve usar variável do mesmo Protocolo.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_validar_docx_campo BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_docx_campo();
 
 -- Impede que um PDF referenciado deixe de ser legível por lixeira, mudança de MIME ou pasta.
 CREATE OR REPLACE FUNCTION Processos.proteger_arquivo_pdf_referenciado() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -611,6 +666,64 @@ END;
 $$;
 CREATE TRIGGER trg_proteger_pasta_pdf BEFORE UPDATE OF ID_PASTA_PAI, DT_LIXEIRA, DT_EXCLUSAO OR DELETE ON Docs.PASTAS
 FOR EACH ROW EXECUTE FUNCTION Processos.proteger_pasta_pdf_referenciado();
+
+-- M-17: impede que um modelo Word referenciado deixe de ser legível por lixeira, mudança de MIME ou pasta.
+CREATE OR REPLACE FUNCTION Processos.proteger_arquivo_docx_referenciado() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Docs.ARQUIVO_VERSOES av JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX pdf
+                   ON pdf.ID_ARQUIVO_MODELO_DOCX = av.ID_ARQUIVO_VERSAO WHERE av.ID_ARQUIVO = OLD.ID_ARQUIVO) THEN
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'Arquivo Word ainda referenciado por um Protocolo.'; END IF;
+    IF NEW.ID_PASTA IS DISTINCT FROM OLD.ID_PASTA OR NEW.CD_CONTENT_TYPE IS DISTINCT FROM OLD.CD_CONTENT_TYPE
+       OR NEW.DT_LIXEIRA IS NOT NULL OR NEW.DT_EXCLUSAO IS NOT NULL THEN
+        IF NEW.DT_LIXEIRA IS NOT NULL OR NEW.DT_EXCLUSAO IS NOT NULL
+           OR lower(NEW.CD_CONTENT_TYPE) IS DISTINCT FROM 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+           OR EXISTS (
+               SELECT 1 FROM Docs.ARQUIVO_VERSOES av
+               JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX pdf ON pdf.ID_ARQUIVO_MODELO_DOCX = av.ID_ARQUIVO_VERSAO
+               JOIN Processos.PROTOCOLO_DOCUMENTO_VERSOES dv USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
+               JOIN Processos.PROTOCOLO_DOCUMENTOS d USING (ID_PROTOCOLO_DOCUMENTO)
+               JOIN Processos.PROTOCOLOS p USING (ID_PROTOCOLO)
+               LEFT JOIN Docs.PASTAS pasta ON pasta.ID_PASTA = NEW.ID_PASTA
+               WHERE av.ID_ARQUIVO = OLD.ID_ARQUIVO
+                 AND (pasta.ID_PASTA IS NULL OR pasta.ID_PASTA_PAI IS DISTINCT FROM p.ID_PASTA
+                      OR pasta.DT_LIXEIRA IS NOT NULL OR pasta.DT_EXCLUSAO IS NOT NULL)
+           ) THEN
+            RAISE EXCEPTION 'Alteração deixaria indisponível um modelo Word de Protocolo.';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_proteger_arquivo_docx BEFORE UPDATE OF ID_PASTA, CD_CONTENT_TYPE, DT_LIXEIRA, DT_EXCLUSAO OR DELETE ON Docs.ARQUIVOS
+FOR EACH ROW EXECUTE FUNCTION Processos.proteger_arquivo_docx_referenciado();
+
+CREATE OR REPLACE FUNCTION Processos.proteger_pasta_docx_referenciado() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Docs.ARQUIVOS a JOIN Docs.ARQUIVO_VERSOES av USING (ID_ARQUIVO)
+                   JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX pdf ON pdf.ID_ARQUIVO_MODELO_DOCX = av.ID_ARQUIVO_VERSAO
+                   WHERE a.ID_PASTA = OLD.ID_PASTA) THEN
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'Pasta contém modelo Word referenciado por um Protocolo.'; END IF;
+    IF NEW.DT_LIXEIRA IS NOT NULL OR NEW.DT_EXCLUSAO IS NOT NULL OR EXISTS (
+        SELECT 1 FROM Docs.ARQUIVOS a JOIN Docs.ARQUIVO_VERSOES av USING (ID_ARQUIVO)
+        JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX pdf ON pdf.ID_ARQUIVO_MODELO_DOCX = av.ID_ARQUIVO_VERSAO
+        JOIN Processos.PROTOCOLO_DOCUMENTO_VERSOES dv USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
+        JOIN Processos.PROTOCOLO_DOCUMENTOS d USING (ID_PROTOCOLO_DOCUMENTO)
+        JOIN Processos.PROTOCOLOS p USING (ID_PROTOCOLO)
+        WHERE a.ID_PASTA = OLD.ID_PASTA AND NEW.ID_PASTA_PAI IS DISTINCT FROM p.ID_PASTA
+    ) THEN
+        RAISE EXCEPTION 'Pasta de modelo Word referenciado deve permanecer ativa e sob o Protocolo.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_proteger_pasta_docx BEFORE UPDATE OF ID_PASTA_PAI, DT_LIXEIRA, DT_EXCLUSAO OR DELETE ON Docs.PASTAS
+FOR EACH ROW EXECUTE FUNCTION Processos.proteger_pasta_docx_referenciado();
 
 -- O responsável atual da etapa deve ser o único vínculo de responsabilidade vigente.
 -- A verificação é diferida para permitir inserir o histórico e atualizar a etapa na mesma transação.

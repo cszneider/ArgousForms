@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from '@mui/material';
-import { ArrowLeft, FileText, GitBranch, History, Image, LayoutTemplate, MoreHorizontal, Play, Plus, Settings2, Variable } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, FileText, GitBranch, History, Image, LayoutTemplate, MoreHorizontal, Play, Plus, Settings2, Variable } from 'lucide-react';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { executar } from '../login/autenticacao.js';
 import FluxoNovo from './fluxo-novo.js';
 import PainelBlocoNovo from './painel-bloco-novo.js';
 import { BibliotecaCamposNovo, BibliotecaFormulariosNovo, EditorFormularioNovo } from './formulario-novo.js';
+import ModelosDocumentoNovo from './modelos-documento-novo.js';
 
 const secoes = [
   { id: 'fluxo', nome: 'Fluxo', Icone: GitBranch },
@@ -15,6 +16,17 @@ const secoes = [
   { id: 'configuracoes', nome: 'Configurações', Icone: Settings2 },
   { id: 'versoes', nome: 'Versões', Icone: History },
 ];
+
+const CHAVE_PAINEL_ESQUERDO = 'argousforms.fluxo.painel-esquerdo';
+const CHAVE_PAINEL_DIREITO = 'argousforms.fluxo.painel-direito';
+
+function lerPainelRecolhido(chave) {
+  try { return localStorage.getItem(chave) === 'recolhido'; } catch { return false; }
+}
+
+function gravarPainelRecolhido(chave, recolhido) {
+  try { localStorage.setItem(chave, recolhido ? 'recolhido' : 'aberto'); } catch { /* o navegador bloqueou o armazenamento local */ }
+}
 
 const biblioteca = [
   { id: 'campos', nome: 'Campos', Icone: Variable, chave: 'variaveis' },
@@ -46,8 +58,11 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
   const [blocoSelecionado, setBlocoSelecionado] = useState(null);
   const [erroFluxo, setErroFluxo] = useState('');
   const [blocoArmado, setBlocoArmado] = useState(null);
+  const [painelEsquerdoRecolhido, setPainelEsquerdoRecolhido] = useState(() => lerPainelRecolhido(CHAVE_PAINEL_ESQUERDO));
+  const [painelDireitoRecolhido, setPainelDireitoRecolhido] = useState(() => lerPainelRecolhido(CHAVE_PAINEL_DIREITO));
   const [listaPendencias, setListaPendencias] = useState(false);
   const [formularioAberto, setFormularioAberto] = useState(null);
+  const [documentoAberto, setDocumentoAberto] = useState(null);
   const aoErroFluxo = useCallback((mensagem) => setErroFluxo(mensagem), []);
 
   useEffect(() => {
@@ -178,6 +193,26 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
   const pendenciasFim = (fluxo?.etapas || []).filter((etapa) => etapa.tipoBloco === 'E'
     && !(fluxo?.ligacoes || []).some((ligacao) => ligacao.origem === etapa.id)
     && (etapa.fimX == null || etapa.fimY == null));
+  const pendenciasDocumento = (dados?.documentos || []).flatMap((documento) => {
+    if (documento.tipo !== 'P' && documento.tipo !== 'W') return [];
+    return (documento.campos || []).filter((campo) => campo.idVariavel == null && campo.idAtributo == null).map((campo) => ({
+      id: `${documento.id}:${campo.id}`,
+      documentoId: documento.id,
+      texto: `${documento.titulo}: ${campo.campoPdf || campo.marca || t('Retângulo')}`,
+    }));
+  });
+  const pendencias = [
+    ...pendenciasFim.map((etapa) => ({ id: etapa.id, texto: etapa.titulo || t('Etapa'), aoAbrir: () => { setSecao('fluxo'); setBlocoSelecionado(etapa.id); } })),
+    ...pendenciasDocumento.map((item) => ({ id: item.id, texto: item.texto, aoAbrir: () => { setItemBiblioteca('documentos'); setSecao('biblioteca'); setDocumentoAberto(item.documentoId); } })),
+  ];
+  function receberProtocolo(proximo) {
+    setProtocolo((atual) => {
+      const dadosProtocolo = typeof proximo === 'function' ? proximo(atual) : proximo;
+      if (!dadosProtocolo?.rascunho) return dadosProtocolo || atual;
+      return { ...atual, ...dadosProtocolo, rascunho: { ...atual?.rascunho, ...dadosProtocolo.rascunho,
+        recursosAtuais: dadosProtocolo.rascunho.recursosAtuais?.length ? dadosProtocolo.rascunho.recursosAtuais : (atual?.rascunho?.recursosAtuais || []) } };
+    });
+  }
   const abasVisiveis = rascunho ? temEtapas ? secoes : secoes.filter((item) => ['fluxo', 'configuracoes'].includes(item.id))
     : secoes.filter((item) => ['fluxo', 'versoes'].includes(item.id));
   function atualizarBloco(id, alteracoes) {
@@ -190,6 +225,10 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
 
   function atualizarLados(idDecisao, lados) {
     document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('atualizar-lados', { detail: { idDecisao, lados } }));
+  }
+
+  function atualizarLadosEtapa(idEtapa, lados) {
+    document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('atualizar-lados-etapa', { detail: { idEtapa, lados } }));
   }
 
   async function atualizarConclusao(gestorFinaliza) {
@@ -238,7 +277,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
     {erro && <Alert severity="error" onClose={() => setErro('')}>{erro}</Alert>}
     {!protocolo ? <>
       <header className="protocolos-novo-lista-cabecalho">
-        <div><span className="eyebrow">{t('ÁREA DO CRIADOR')}</span><h1>{t('Protocolos Novo')}</h1>
+        <div><span className="eyebrow">{t('ÁREA DO CRIADOR')}</span><h1>{t('Protocolos')}</h1>
           <p>{t('Escolha um Protocolo para acompanhar sua estrutura.')}</p></div>
         {podeCriar && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setNovo(true)}>{t('Criar Protocolo')}</Button>}
       </header>
@@ -271,12 +310,12 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
         </nav>
         <div className="protocolos-novo-acoes">
           {rascunho ? <><Button size="small" variant="outlined" startIcon={<Play size={15} />} disabled title={t('Chega no T15')}>{t('Simular')}</Button>
-            {pendenciasFim.length > 0 && <div className="protocolos-novo-pendencias">
+            {pendencias.length > 0 && <div className="protocolos-novo-pendencias">
               <button type="button" aria-expanded={listaPendencias} onClick={() => setListaPendencias((atual) => !atual)}>
-                {pendenciasFim.length} {pendenciasFim.length === 1 ? t('pendência') : t('pendências')}</button>
-              {listaPendencias && <ul>{pendenciasFim.map((etapa) => <li key={etapa.id}><button type="button" onClick={() => { setBlocoSelecionado(etapa.id); setListaPendencias(false); }}>{etapa.titulo || t('Etapa')}</button></li>)}</ul>}
+                {pendencias.length} {pendencias.length === 1 ? t('pendência') : t('pendências')}</button>
+              {listaPendencias && <ul>{pendencias.map((item) => <li key={item.id}><button type="button" onClick={() => { item.aoAbrir(); setListaPendencias(false); }}>{item.texto}</button></li>)}</ul>}
             </div>}
-            <Button size="small" variant="contained" disabled title={pendenciasFim.length ? pendenciasFim.map((etapa) => etapa.titulo).join(', ') : t('A verificação das pendências será adicionada em uma próxima etapa.')}>{t('Publicar')}</Button></>
+            <Button size="small" variant="contained" disabled title={pendencias.length ? pendencias.map((item) => item.texto).join(', ') : t('A verificação das pendências será adicionada em uma próxima etapa.')}>{t('Publicar')}</Button></>
             : <><span className="protocolos-novo-somente-leitura">{t('Somente visualização')}</span>
               <Button size="small" variant="contained" onClick={editarPublicado} disabled={carregando}>{t('Editar')}</Button></>}
           <div className="protocolos-novo-menu">
@@ -286,50 +325,75 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
         </div>
       </header>
       <div className="protocolos-novo-area">
-        {secao === 'fluxo' && rascunho && <aside className="protocolos-novo-blocos" aria-label={t('Blocos e biblioteca')}>
-          <h2>{t('ADICIONAR AO FLUXO')}</h2>
-          {[['E', 'Etapa', 'Alguém preenche um formulário'], ['T', 'Decisão', 'Desvia conforme uma condição'], ['J', 'Em paralelo', 'Etapas ao mesmo tempo'], ['F', 'Fim', 'Encerra uma etapa sem saída']]
+        {(secao === 'fluxo' || secao === 'biblioteca') && rascunho && <aside className={`protocolos-novo-blocos${painelEsquerdoRecolhido ? ' recolhido' : ''}`} aria-label={t('Blocos e biblioteca')}>
+          <div className="protocolos-novo-painel-topo">
+            {secao === 'fluxo' && !painelEsquerdoRecolhido && <h2>{t('ADICIONAR AO FLUXO')}</h2>}
+            <button type="button" className="protocolos-novo-painel-recolher" aria-expanded={!painelEsquerdoRecolhido}
+              aria-label={t(painelEsquerdoRecolhido ? 'Abrir painel' : 'Recolher painel')}
+              onClick={() => { const proximo = !painelEsquerdoRecolhido; setPainelEsquerdoRecolhido(proximo); gravarPainelRecolhido(CHAVE_PAINEL_ESQUERDO, proximo); }}>
+              {painelEsquerdoRecolhido ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+            </button>
+          </div>
+          {secao === 'fluxo' && [['E', 'Etapa', 'Alguém preenche um formulário'], ['T', 'Decisão', 'Desvia conforme uma condição'], ['J', 'Em paralelo', 'Etapas ao mesmo tempo'], ['F', 'Fim', 'Encerra uma etapa sem saída']]
             .map(([tipo, nome, descricao]) => <button key={tipo} type="button" draggable
               className={blocoArmado === tipo ? 'pressionado' : ''} aria-pressed={blocoArmado === tipo}
+              title={painelEsquerdoRecolhido ? t(nome) : undefined} aria-label={painelEsquerdoRecolhido ? t(nome) : undefined}
               onDragStart={(evento) => evento.dataTransfer.setData('application/argousforms-bloco', tipo)}
               onClick={() => {
                 if (tipo === 'E' || tipo === 'F' || tipo === 'J' || tipo === 'T') setBlocoArmado((atual) => atual === tipo ? null : tipo);
                 else document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('adicionar-bloco', { detail: { tipo } }));
               }}>
               <span className={`protocolos-novo-bloco-icone tipo-${tipo}`}>{tipo === 'E' ? '●' : tipo === 'T' ? '◇' : tipo === 'F' ? 'Fim' : '⑂'}</span>
-              <span><strong>{t(nome)}</strong><small>{t(descricao)}</small></span>
+              {!painelEsquerdoRecolhido && <span><strong>{t(nome)}</strong><small>{t(descricao)}</small></span>}
             </button>)}
-          <h2 className="protocolos-novo-blocos-divisor">{t('BIBLIOTECA DO PROTOCOLO')}</h2>
-          {biblioteca.map(({ id, nome, Icone, chave }) => <button key={id} type="button" className="protocolos-novo-bloco-biblioteca"
-            onClick={() => { setItemBiblioteca(id); setSecao('biblioteca'); }}><Icone size={16} /><span>{t(nome)}</span><small>{dados?.[chave]?.length ?? 0}</small></button>)}
-          <p>{t('Arraste um bloco para o fluxo ou clique em + numa conexão.')}</p>
+          {secao === 'fluxo' && <hr className="protocolos-novo-blocos-divisor" />}
+          <button type="button" className={`protocolos-novo-bloco-biblioteca protocolos-novo-bloco-fluxo${secao === 'fluxo' ? ' ativo' : ''}`}
+            aria-current={secao === 'fluxo' ? 'page' : undefined}
+            title={painelEsquerdoRecolhido ? t('Fluxo') : undefined} aria-label={painelEsquerdoRecolhido ? t('Fluxo') : undefined}
+            onClick={() => setSecao('fluxo')}>
+            <GitBranch size={16} />{!painelEsquerdoRecolhido && <span>{t('Fluxo')}</span>}
+          </button>
+          {!painelEsquerdoRecolhido && <h2 className="protocolos-novo-biblioteca-titulo">{t('BIBLIOTECA DO PROTOCOLO')}</h2>}
+          {biblioteca.map(({ id, nome, Icone, chave }) => <button key={id} type="button"
+            className={`protocolos-novo-bloco-biblioteca${secao === 'biblioteca' && itemBiblioteca === id ? ' ativo' : ''}`}
+            aria-current={secao === 'biblioteca' && itemBiblioteca === id ? 'page' : undefined}
+            title={painelEsquerdoRecolhido ? t(nome) : undefined} aria-label={painelEsquerdoRecolhido ? t(nome) : undefined}
+            onClick={() => { setItemBiblioteca(id); setSecao('biblioteca'); if (id !== 'documentos') setDocumentoAberto(null); }}><Icone size={16} />
+            {!painelEsquerdoRecolhido && <><span>{t(nome)}</span><small>{dados?.[chave]?.length ?? 0}</small></>}</button>)}
+          {secao === 'fluxo' && !painelEsquerdoRecolhido && <p>{t('Arraste um bloco para o fluxo ou clique em + numa conexão.')}</p>}
         </aside>}
-        {secao === 'biblioteca' && !formularioAberto && <aside className="protocolos-novo-biblioteca" aria-label={t('Seções da biblioteca')}>
-          <h2>{t('Biblioteca')}</h2>
-          {biblioteca.map(({ id, nome, Icone, chave }) => <button key={id} type="button" aria-current={itemBiblioteca === id ? 'page' : undefined}
-            className={itemBiblioteca === id ? 'ativo' : ''} onClick={() => setItemBiblioteca(id)}><Icone size={17} /><span>{t(nome)}</span><small>{dados?.[chave]?.length ?? 0}</small></button>)}
-        </aside>}
-        <main className={`protocolos-novo-conteudo${secao === 'formulario' ? ' formulario-aberto' : ''}`}>
+        <main className={`protocolos-novo-conteudo${secao === 'formulario' ? ' formulario-aberto' : ''}${secao === 'fluxo' ? ' fluxo-visivel' : ''}`}>
           {carregando && <p>{t('Carregando Protocolo...')}</p>}
-          {secao === 'fluxo' && <FluxoNovo fluxo={fluxo} formularios={dados?.formularios || []} gestorFinaliza={dados?.gestorFinaliza} gestoresElegiveis={dados?.gestoresElegiveis?.length || 0}
-            editavel={Boolean(rascunho)} selecionado={blocoSelecionado} aoSelecionar={setBlocoSelecionado}
-            idProtocolo={protocolo.id} idVersao={rascunho?.id || fluxo?.idVersao} titulo={protocolo.titulo} aoErro={aoErroFluxo}
-            blocoArmado={blocoArmado} aoBlocoPosicionado={() => setBlocoArmado(null)}
-            aoPosicoesSalvas={setFluxoRascunho} aoFluxoSalvo={(salvo) => {
-              setFluxoRascunho(salvo);
-              if (salvo.formulariosCriados?.length) setProtocolo((atual) => ({ ...atual, rascunho: { ...atual.rascunho,
-                formularios: [...(atual.rascunho?.formularios || []), ...salvo.formulariosCriados] } }));
-            }} />}
+          {(secao === 'fluxo' || secao === 'biblioteca') && <div className={`protocolos-novo-fluxo-guarda${secao === 'fluxo' ? '' : ' oculto'}`}>
+            <FluxoNovo fluxo={fluxo} formularios={dados?.formularios || []} gestorFinaliza={dados?.gestorFinaliza} gestoresElegiveis={dados?.gestoresElegiveis?.length || 0}
+              editavel={Boolean(rascunho)} visivel={secao === 'fluxo'} selecionado={blocoSelecionado} aoSelecionar={setBlocoSelecionado}
+              idProtocolo={protocolo.id} idVersao={rascunho?.id || fluxo?.idVersao} titulo={protocolo.titulo} aoErro={aoErroFluxo}
+              blocoArmado={blocoArmado} aoBlocoPosicionado={() => setBlocoArmado(null)}
+              aoPosicoesSalvas={setFluxoRascunho} aoFluxoSalvo={(salvo) => {
+                const { idFormularioRemovido, ...fluxoSalvo } = salvo || {};
+                setFluxoRascunho(fluxoSalvo);
+                if (salvo?.formulariosCriados?.length || idFormularioRemovido) setProtocolo((atual) => {
+                  if (!atual?.rascunho) return atual;
+                  let formularios = atual.rascunho.formularios || [];
+                  if (salvo.formulariosCriados?.length) formularios = [...formularios, ...salvo.formulariosCriados];
+                  if (idFormularioRemovido) formularios = formularios.filter((item) => item.id !== idFormularioRemovido);
+                  return { ...atual, rascunho: { ...atual.rascunho, formularios } };
+                });
+              }} />
+          </div>}
           {secao === 'formulario' && <EditorFormularioNovo key={formularioAberto} dados={dados} fluxo={fluxo} idProtocolo={protocolo.id} idFormulario={formularioAberto}
             editavel={Boolean(rascunho)} aoVoltar={() => { setFormularioAberto(null); setSecao('fluxo'); }} aoAtualizar={atualizarDados} />}
           {secao === 'biblioteca' && <section>
             {itemBiblioteca === 'campos' && <BibliotecaCamposNovo dados={dados} fluxo={fluxo} idProtocolo={protocolo.id}
               editavel={Boolean(rascunho)} aoAtualizar={atualizarDados} aoAbrirFormulario={abrirFormulario} />}
-            {itemBiblioteca === 'formularios' && <BibliotecaFormulariosNovo dados={dados} fluxo={fluxo}
-              aoAbrirFormulario={abrirFormulario} aoSelecionarEtapa={selecionarEtapa} />}
-            {itemBiblioteca === 'documentos' && (dados?.documentos || []).map((item) => <article key={item.id} className="protocolos-novo-linha"><strong>{item.titulo}</strong><small>{t('Código técnico')}: {item.codigo}</small></article>)}
+            {itemBiblioteca === 'formularios' && <BibliotecaFormulariosNovo dados={dados} fluxo={fluxo} idProtocolo={protocolo.id}
+              editavel={Boolean(rascunho)} aoAbrirFormulario={abrirFormulario} aoSelecionarEtapa={selecionarEtapa} aoAtualizar={atualizarDados} />}
+            {itemBiblioteca === 'documentos' && <ModelosDocumentoNovo idProtocolo={protocolo.id} documentos={dados?.documentos || []}
+              variaveis={dados?.variaveis || []} formularios={dados?.formularios || []} etapas={(fluxo?.etapas || []).filter((etapa) => etapa.tipoBloco === 'E')}
+              editavel={Boolean(rascunho)} abertoId={documentoAberto} aoAbrir={setDocumentoAberto}
+              aoProtocolo={receberProtocolo} aoFluxo={setFluxoRascunho} aoAbrirFormulario={abrirFormulario} />}
             {itemBiblioteca === 'imagens' && (dados?.recursosAtuais || []).map((item) => <article key={item.id || item.codigo} className="protocolos-novo-linha"><strong>{item.codigo || item.nome}</strong></article>)}
-            {!dados?.[biblioteca.find((item) => item.id === itemBiblioteca)?.chave]?.length && <div className="protocolos-novo-vazio">{t('Nenhum item cadastrado nesta seção.')}</div>}
+            {itemBiblioteca !== 'documentos' && !dados?.[biblioteca.find((item) => item.id === itemBiblioteca)?.chave]?.length && <div className="protocolos-novo-vazio">{t('Nenhum item cadastrado nesta seção.')}</div>}
           </section>}
           {secao === 'configuracoes' && <section><h2>{t('Configurações')}</h2>
             <article className="protocolos-novo-linha"><strong>{t('Nome apresentado')}</strong><span>{protocolo.titulo}</span></article>
@@ -354,11 +418,18 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
             {!rascunho && !protocolo.versaoPublicada && <div className="protocolos-novo-vazio">{t('Nenhuma versão publicada.')}</div>}
           </section>}
         </main>
-        {secao === 'fluxo' && <aside className={`protocolos-novo-inspetor${blocoSelecionado ? ' selecionado' : ''}`}
+        {secao === 'fluxo' && <aside className={`protocolos-novo-inspetor${blocoSelecionado ? ' selecionado' : ''}${painelDireitoRecolhido ? ' recolhido' : ''}`}
           aria-label={blocoSelecionado ? t('Bloco selecionado') : t('Resumo do Protocolo')}>
-          {blocoSelecionado ? <PainelBlocoNovo selecionado={blocoSelecionado} fluxo={fluxoPainel} dados={dados} editavel={Boolean(rascunho)}
+          <div className="protocolos-novo-painel-topo direita">
+            <button type="button" className="protocolos-novo-painel-recolher" aria-expanded={!painelDireitoRecolhido}
+              aria-label={t(painelDireitoRecolhido ? 'Abrir painel' : 'Recolher painel')}
+              onClick={() => { const proximo = !painelDireitoRecolhido; setPainelDireitoRecolhido(proximo); gravarPainelRecolhido(CHAVE_PAINEL_DIREITO, proximo); }}>
+              {painelDireitoRecolhido ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+            </button>
+          </div>
+          {!painelDireitoRecolhido && (blocoSelecionado ? <PainelBlocoNovo selecionado={blocoSelecionado} fluxo={fluxoPainel} dados={dados} editavel={Boolean(rascunho)}
             erroSalvamento={erroFluxo}
-            aoAtualizar={atualizarBloco} aoAtualizarLigacoes={atualizarLigacoes} aoAtualizarLados={atualizarLados} aoFechar={() => setBlocoSelecionado(null)}
+            aoAtualizar={atualizarBloco} aoAtualizarLigacoes={atualizarLigacoes} aoAtualizarLados={atualizarLados} aoAtualizarLadosEtapa={atualizarLadosEtapa} aoFechar={() => setBlocoSelecionado(null)}
             aoRemover={(id) => document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(new CustomEvent('remover-bloco', { detail: { id } }))}
             aoRemoverEstrutura={(tipo, origem) => document.querySelector('.protocolos-novo-fluxo')?.dispatchEvent(
               new CustomEvent('remover-estrutura', { detail: { tipo, origem } }))}
@@ -368,7 +439,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
             <dl><dt>{t('Quem inicia')}</dt><dd>{t('Definido nas regras da primeira etapa')}</dd>
               <dt>{t('Prazo previsto')}</dt><dd>{t('Conforme as etapas')}</dd>
               <dt>{t('Quem conclui')}</dt><dd>{dados?.gestorFinaliza ? t('Gestor do Processo') : t('Automático')}</dd>
-              <dt>{t('Versão em uso')}</dt><dd>{t(rascunho ? 'Rascunho' : 'Publicada')} · {versao}</dd></dl></>}
+              <dt>{t('Versão em uso')}</dt><dd>{t(rascunho ? 'Rascunho' : 'Publicada')} · {versao}</dd></dl></>)}
         </aside>}
       </div>
     </>}

@@ -85,7 +85,6 @@ const Tarefas = lazy(() => import('../../programas/processos/tarefas.js'));
 const Notificacoes = lazy(() => import('../../programas/processos/notificacoes.js'));
 const VisaoGeralTarefas = lazy(() => import('../../programas/processos/visao-geral-tarefas.js'));
 const TemplateEditor = lazy(() => import('../../programas/modelos/template-editor.js').then((modulo) => ({ default: modulo.TemplateEditor })));
-const Protocolos = lazy(() => import('../../programas/protocolos/protocolos.js'));
 const ProtocolosNovo = lazy(() => import('../../programas/protocolos/protocolos-novo.js'));
 const Instituicao = lazy(() => import('../../programas/protocolos/instituicao.js'));
 const Integracao = lazy(() => import('../../programas/integracao/integracao.js'));
@@ -112,7 +111,6 @@ const nav = [
   ['processes', 'Processos', GitBranch],
   ['tasks', 'Tarefas', Columns3],
   ['protocols', 'Protocolos', FileStack],
-  ['protocols-new', 'Protocolos Novo', FileStack],
   ['organization', 'Organização e acessos', Users],
   ['integrations', 'Integração', Webhook],
 ];
@@ -1125,7 +1123,7 @@ export default function Workspace() {
   );
   return (
     <WorkspaceContext.Provider value={contextValues}>
-      <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${view === 'protocols-new' && editorProtocoloNovoAberto ? ' editor-protocolo-novo-aberto' : ''}`}>
+      <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${(view === 'protocols' || view === 'protocols-new') && editorProtocoloNovoAberto ? ' editor-protocolo-novo-aberto' : ''}`}>
         <aside className="desktop-sidebar">{sidebar}</aside>
         <Drawer
           open={mobile}
@@ -1285,14 +1283,8 @@ export default function Workspace() {
                   aoNotificacoesAlteradas={() => carregarNotificacoes()} aoAbrirProcesso={(idProcesso) => {
                   dispatch({ field: 'processoNotificacao', value: idProcesso }); navigate('processes');
                 }} aoAbrirTarefas={() => navigate('tasks')} />}
-                {view === 'protocols' && protocolCreator && <Protocolos key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id}
-                  usuarioPapeis={usuario?.papeis || []} protocoloInicial={pageState.protocoloEditorAtual?.idProtocolo}
-                  formularioInicial={pageState.protocoloEditorAtual?.idFormulario} />}
-                {view === 'protocols-new' && protocolCreator && <ProtocolosNovo key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []}
-                  aoEditorAlterado={aoEditorProtocoloNovoAlterado} aoAbrirFormulario={(idProtocolo, idFormulario) => {
-                    dispatch({ field: 'protocoloEditorAtual', value: { idProtocolo, idFormulario } });
-                    navigate('protocols');
-                  }} />}
+                {(view === 'protocols' || view === 'protocols-new') && protocolCreator && <ProtocolosNovo key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []}
+                  aoEditorAlterado={aoEditorProtocoloNovoAlterado} />}
                 {view === 'templates' && designer && (
                   <>
                     <div className="page-heading">
@@ -1635,7 +1627,7 @@ export default function Workspace() {
                 )}
               </>
             )}
-            {!['protocols-new', 'settings', 'security'].includes(view) && <div className="workspace-footer no-print">
+            {!['protocols', 'protocols-new', 'settings', 'security'].includes(view) && <div className="workspace-footer no-print">
               <span>ArgousDocs</span>
             </div>}
           </main>

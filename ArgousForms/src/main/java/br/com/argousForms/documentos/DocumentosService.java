@@ -265,6 +265,7 @@ public final class DocumentosService {
 
 		String sql = "select 1 from Docs.ARQUIVO_VERSOES v where v.ID_ARQUIVO = ? and ("
 			+ "exists (select 1 from Processos.PROTOCOLO_DOCUMENTO_PDF p where p.ID_ARQUIVO_MODELO_PDF = v.ID_ARQUIVO_VERSAO) "
+			+ "or exists (select 1 from Processos.PROTOCOLO_DOCUMENTO_DOCX w where w.ID_ARQUIVO_MODELO_DOCX = v.ID_ARQUIVO_VERSAO) "
 			+ "or exists (select 1 from Processos.PROTOCOLO_RECURSOS r where r.ID_ARQUIVO_VERSAO = v.ID_ARQUIVO_VERSAO) "
 			+ "or exists (select 1 from Cadastro.RECURSOS_INSTITUICAO r where r.ID_ARQUIVO_VERSAO = v.ID_ARQUIVO_VERSAO)) limit 1";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {

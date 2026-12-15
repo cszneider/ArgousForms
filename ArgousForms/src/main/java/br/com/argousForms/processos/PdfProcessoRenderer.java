@@ -12,6 +12,10 @@ import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
+import org.apache.pdfbox.pdmodel.interactive.form.PDCheckBox;
+import org.apache.pdfbox.pdmodel.interactive.form.PDChoice;
+import org.apache.pdfbox.pdmodel.interactive.form.PDField;
 import org.json.JSONObject;
 
 import br.com.argousForms.api.ArgousFormsApiException;
@@ -19,16 +23,38 @@ import br.com.argousForms.api.ArgousFormsApiException;
 /** Sobrepõe os valores do Processo aos campos de um modelo PDF publicado. */
 public final class PdfProcessoRenderer {
 
-	public record Campo( int pagina, float x, float y, float largura, float altura, String valor, JSONObject apresentacao ) {}
+	public record Campo( int pagina, float x, float y, float largura, float altura, String valor, JSONObject apresentacao, String campoPdf ) {}
 
 	public byte[] gerar( byte[] origem, List<Campo> campos ) throws Exception {
 
 		try ( PDDocument documento = Loader.loadPDF( origem ) ) {
-			for( Campo campo : campos ) desenhar( documento, campo );
+			boolean preencherNativos = false;
+			for( Campo campo : campos ) {
+				if( campo.campoPdf() == null ) desenhar( documento, campo );
+				else { preencherNativo( documento, campo ); preencherNativos = true; }
+			}
+			if( preencherNativos ) documento.getDocumentCatalog().getAcroForm().flatten();
 			ByteArrayOutputStream destino = new ByteArrayOutputStream();
 			documento.save( destino );
 			return destino.toByteArray();
 		}
+	}
+
+	private void preencherNativo( PDDocument documento, Campo campo ) throws Exception {
+
+		PDAcroForm formulario = documento.getDocumentCatalog().getAcroForm();
+		PDField destino = formulario == null ? null : formulario.getField( campo.campoPdf() );
+		if( destino == null ) throw new ArgousFormsApiException( 409, "CAMPO_PDF_AUSENTE", "O campo " + campo.campoPdf() + " não existe no PDF de origem." );
+		String valor = campo.valor() == null ? "" : campo.valor();
+		if( destino instanceof PDCheckBox caixa ) {
+			if( "true".equalsIgnoreCase( valor ) || "sim".equalsIgnoreCase( valor ) || "1".equals( valor ) ) caixa.check();
+			else caixa.unCheck();
+		} else if( destino instanceof PDChoice escolha ) {
+			List<String> rotulos = escolha.getOptionsDisplayValues();
+			List<String> codigos = escolha.getOptionsExportValues();
+			int indice = rotulos.indexOf( valor );
+			escolha.setValue( indice >= 0 && indice < codigos.size() ? codigos.get( indice ) : valor );
+		} else destino.setValue( valor );
 	}
 
 	private void desenhar( PDDocument documento, Campo campo ) throws Exception {

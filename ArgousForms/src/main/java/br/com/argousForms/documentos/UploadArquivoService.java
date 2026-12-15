@@ -14,6 +14,7 @@ import java.util.logging.Logger;
 import jakarta.servlet.ServletContext;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.auth.AutenticacaoLocalService;
@@ -22,6 +23,7 @@ import br.com.argousForms.model.negocio.docs.ArquivoVersaoNegocio;
 import br.com.argousForms.model.persistencia.docs.Arquivo;
 import br.com.argousForms.model.persistencia.docs.ArquivoVersao;
 import br.com.argousForms.protocolos.ProtocolosService;
+import br.com.argousForms.processos.FontesWord;
 import br.com.argousForms.recursos.RecursosService;
 import quatro.sql.Conexao;
 import quatro.sql.PoolDeConexoes;
@@ -48,10 +50,12 @@ public final class UploadArquivoService {
 	public JSONObject enviar( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idPasta, Path temporario,
 		String nomeInformado, String tituloInformado, String descricaoInformada, String contentTypeInformado,
 		String classificacao, Integer diasValidade, boolean novaVersao, int tamanho, String hash, UUID idProtocoloModelo,
-		String codigoModelo, String observacoesModelo, Integer diasVencimentoModelo,
+		String codigoModelo, String observacoesModelo, Integer diasVencimentoModelo, String tipoModelo,
+		UUID idModeloSubstituir, boolean confirmarRemocaoMarcas,
 		UUID idProtocoloRecurso, boolean recursoInstituicao, String codigoRecurso ) throws Exception {
 
 		int modos = ( idProtocoloModelo != null ? 1 : 0 ) + ( idProtocoloRecurso != null ? 1 : 0 ) + ( recursoInstituicao ? 1 : 0 );
+		if( idModeloSubstituir != null && !"W".equals( tipoModelo ) ) throw new ArgousFormsApiException( 400, "MODELO_INVALIDO", "A substituição de arquivo está disponível para modelos Word." );
 		if( modos > 1 ) throw new ArgousFormsApiException( 400, "MODO_INVALIDO", "Escolha apenas uma finalidade para o envio." );
 		if( idPasta == null && modos == 0 ) throw new ArgousFormsApiException( 400, "PASTA_OBRIGATORIA", "Escolha a pasta de destino." );
 		String nome = nomeInformado == null ? "" : nomeInformado.strip();
@@ -72,6 +76,8 @@ public final class UploadArquivoService {
 			mongo.verificar();
 			conexao.beginTransaction();
 			UUID idVersao = null;
+			UUID idModelo = null;
+			JSONArray fontesAusentes = null;
 			boolean enviado = false;
 			boolean commitTentado = false;
 			try {
@@ -118,10 +124,10 @@ public final class UploadArquivoService {
 				versao.setDtInclusao( new QtData( Instant.now().toEpochMilli() ) );
 				new ArquivoVersaoNegocio( conexao, versao ).insere();
 				idVersao = versao.getIdArquivoVersao();
-				if( idProtocoloModelo != null ) {
-					new ProtocolosService().registrarModeloPdf( conexao, usuario, idProtocoloModelo, idVersao,
-						codigoModelo, titulo, observacoesModelo, diasVencimentoModelo );
-				}
+				if( idProtocoloModelo != null ) idModelo = "W".equals( tipoModelo )
+					? idModeloSubstituir == null ? new ProtocolosService().registrarModeloWord( conexao, usuario, idProtocoloModelo, idVersao, temporario, codigoModelo, titulo, observacoesModelo, diasVencimentoModelo )
+						: new ProtocolosService().substituirModeloWord( conexao, usuario, idProtocoloModelo, idModeloSubstituir, idVersao, temporario, confirmarRemocaoMarcas )
+					: new ProtocolosService().registrarModeloPdf( conexao, usuario, idProtocoloModelo, idVersao, temporario, codigoModelo, titulo, observacoesModelo, diasVencimentoModelo );
 				if( idProtocoloRecurso != null ) new RecursosService().registrarProtocolo( conexao, usuario, idProtocoloRecurso, idVersao, codigoRecurso );
 				if( recursoInstituicao ) new RecursosService().registrarInstituicao( conexao, usuario, idVersao, codigoRecurso );
 
@@ -129,10 +135,12 @@ public final class UploadArquivoService {
 					mongo.enviar( arquivo.getIdArquivo(), idVersao, nome, arquivo.getDsTitulo(), arquivo.getCdContentType(), conteudo );
 				}
 				enviado = true;
+				if( idProtocoloModelo != null && "W".equals( tipoModelo ) ) fontesAusentes = new JSONArray( new FontesWord().ausentes( Files.readAllBytes( temporario ), conexao, mongo ) );
 				commitTentado = true;
 				conexao.commit();
 				return new JSONObject().put( "idArquivo", arquivo.getIdArquivo().toString() )
-					.put( "idArquivoVersao", idVersao.toString() ).put( "nome", nome ).put( "versao", numeroVersao );
+					.put( "idArquivoVersao", idVersao.toString() ).put( "idModelo", idModelo == null ? JSONObject.NULL : idModelo.toString() )
+					.put( "nome", nome ).put( "versao", numeroVersao ).put( "fontesAusentes", fontesAusentes == null ? JSONObject.NULL : fontesAusentes );
 			} catch ( Exception e ) {
 				if( conexao.inTransaction() ) {
 					try { conexao.rollback(); }

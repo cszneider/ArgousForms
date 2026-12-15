@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.16 · 10/12/2026**
+**Versão 1.19 · 14/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -515,6 +515,41 @@ Casos: pedido de orçamento, pedido de compra, denúncia a comitê de conduta. Q
 
 ---
 
+### M-17 · Documentos a partir de modelos existentes: PDF com campos, PDF chapado e Word — DECIDIDO (Carlos, 12/12/2026); no banco pelo ajuste de 12/12
+
+**Problema (Carlos, 12/12):** empresas que já têm formulários prontos (em geral PDF, muitas vezes Word) querem só automatizar o preenchimento. O protocolo deve partir desses documentos.
+
+**Princípio:** o **campo** (`PROTOCOLO_VARIAVEIS`) é a fonte. Formulário é onde o campo é preenchido; documento é onde ele é impresso. A ordem de criação não importa: o usuário começa pelo que tiver (documento pronto → campos → formulários; ou formulários → campos → documento). Um campo pode ser criado na Biblioteca, no editor do formulário ou no mapeamento do documento.
+
+**Marcador único:** `{{CD_VARIAVEL}}` (mesma forma já usada no nome do arquivo, M-02). Vale no editor HTML, que é base em evolução e pode ser aperfeiçoado, e no Word. Copiar texto entre os dois continua funcionando.
+
+**Os três tipos de modelo**
+
+| Tipo | Onde nasce | Como o campo entra | Ligação marca → campo |
+|---|---|---|---|
+| HTML | no nosso editor | inserido da Biblioteca como `{{CD_VARIAVEL}}` | dentro do texto |
+| PDF | importado | campo preenchível do PDF (lido automaticamente) ou retângulo desenhado sobre página chapada | `PROTOCOLO_DOCUMENTO_PDF_CAMPOS` (já existe) |
+| Word (.docx) | importado | campo de mala direta, controle de conteúdo ou `{{marcador}}` | tabela nova, só nome → campo |
+
+**Importação (PDF e Word):** o sistema lista os espaços encontrados e, para cada um, oferece "ligar a campo existente" ou "criar campo" (nome e tipo sugeridos pelo documento). Botão **"gerar formulário a partir do documento"**: rascunho de formulário com os campos na ordem em que aparecem; o usuário distribui entre as etapas.
+
+**Geração:** PDF com campos → preenche os campos nativos (mantém a aparência); PDF chapado → escreve o texto na posição; Word → preenche e entrega em PDF (opção de baixar o .docx). A conversão Word → PDF no servidor deve ser testada com documentos reais (fontes).
+
+**Mudanças propostas no banco**
+
+1. `PROTOCOLO_DOCUMENTO_PDF_CAMPOS`:
+   - `DS_CAMPO_PDF Varchar(255) NULL`: nome do campo preenchível de origem; preenchido = preencher o campo nativo; nulo = escrever sobre a página.
+   - `ck_pdf_campo_origem` passa a aceitar campo ainda não ligado no rascunho (`ID_VARIAVEL` e `ID_ATRIBUTO` nulos); a publicação recusa espaço sem campo.
+2. Novo tipo de modelo **Word** em `PROTOCOLO_DOCUMENTO_VERSOES.TP_MODELO`, com:
+   - `PROTOCOLO_DOCUMENTO_DOCX (ID_PROTOCOLO_DOCUMENTO_VERSAO PK, ID_ARQUIVO_MODELO_DOCX → Docs.ARQUIVO_VERSOES, DT_INCLUSAO)`;
+   - `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS (ID_DOCX_CAMPO PK, ID_PROTOCOLO_DOCUMENTO_VERSAO, DS_MARCA Varchar(255) NOT NULL, TP_MARCA Char(1) M mala direta / C controle de conteúdo / T marcador no texto, ID_VARIAVEL NULL, ID_ATRIBUTO NULL)`; marca única por versão; no máximo um entre variável e atributo; sem nenhum só no rascunho.
+
+**Publicação recusa, para os três tipos:** espaço ou marca sem campo; marcador `{{...}}` que não corresponde a campo; campo usado no documento que nenhum formulário preenche e nenhum script calcula; campo preenchido só em etapa posterior à que gera o documento (M-02).
+
+**No banco (12/12):** colunas e tabelas acima; Word valida arquivo .docx numa subpasta do Protocolo e campo do mesmo Protocolo; trava de versão publicada nas tabelas do Word; a publicação recusa espaço do PDF ou marca do Word sem campo. Proteção do arquivo .docx contra lixeira, exclusão e mudança de pasta: ajuste `2026-12-12-proteger-modelo-word.sql`. **Ainda não no banco:** as verificações de campo inexistente, não preenchido ou preenchido depois da etapa que gera o documento (ficam com o back até o motor de geração).
+
+**Versão 2:** tabelas que repetem linhas no Word; leitura do texto ao lado do retângulo em PDF escaneado para sugerir o nome do campo.
+
 ## 6. Ordem sugerida das migrações
 
 | Etapa | Mudanças | Por quê nesta ordem |
@@ -572,3 +607,6 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.14 | 09/12/2026 | M-01: ligação sem destino no rascunho (`ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional), para o losango existir sem saídas; publicação exige destino. Excluir ligação nunca cria outra. |
 | 1.15 | 10/12/2026 | M-01: cantos do losango (`TP_LADO_ENTRADA`, `TP_LADO_SIM`, `TP_LADO_NAO` em `ENCAMINHAMENTOS`; C, D, B, E; juntos e distintos, só em T; nulos = padrão entrada C, Sim E, Não D). |
 | 1.16 | 10/12/2026 | M-01: visão do fluxo gravada no modelo (`VL_ZOOM`, `NR_VISAO_X/Y`; gravável também na versão publicada) e tipo de ligação do modelo (`TP_LIGACAO`: O ângulos retos, R reta, C curva). |
+| 1.17 | 12/12/2026 | M-17 proposto: documentos a partir de modelos existentes (PDF com campos, PDF chapado, Word); marcador único `{{CD_VARIAVEL}}`; verificações de publicação comuns aos três tipos. |
+| 1.18 | 12/12/2026 | M-17 decidido e no banco (PDF: `DS_CAMPO_PDF`, espaço sem campo no rascunho; Word: `PROTOCOLO_DOCUMENTO_DOCX`, `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS`; `TP_MODELO` H/P/W). M-01: lados da etapa (`PROTOCOLOS_ETAPAS.TP_LADO_ENTRADA`, `TP_LADO_SAIDA`). |
+| 1.19 | 14/12/2026 | Integração com o ERP (MVP): consulta = código + uma chave → JSON; cache em `Cadastro.INTEGRACAO_CACHE` (PostgreSQL, antes MongoDB), validade definida pelo ERP; campo preenchido pelo ERP configurado em `JS_DEFINICAO`. |

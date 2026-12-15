@@ -27,6 +27,7 @@ import org.json.JSONObject;
 import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.auth.AutenticacaoLocalService;
 import br.com.argousForms.documentos.MongoArmazenamento;
+import br.com.argousForms.integracao.IntegracaoService;
 import br.com.argousForms.model.negocio.processos.ProcessoEtapaNegocio;
 import br.com.argousForms.model.negocio.processos.ProcessoEtapaEncaminhamentoNegocio;
 import br.com.argousForms.model.negocio.processos.ProcessoEtapaResponsavelNegocio;
@@ -72,6 +73,120 @@ public final class PreenchimentoEtapaService {
 			boolean disponivel = elegivel( conexao, usuario, etapa );
 			if( !responsavel && !disponivel ) throw new ArgousFormsApiException( 403, "ETAPA_SEM_ACESSO", "Esta etapa não está disponível para seu usuário." );
 			return etapa.put( "podeAssumir", disponivel ).put( "podeEditar", responsavel && ( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) );
+		}
+	}
+
+	public JSONObject consultarDadoErp( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idEtapa, String codigo, JSONObject parametros ) throws Exception {
+
+		JSONObject etapa = consultar( usuario, idEtapa );
+		if( !etapa.getBoolean( "podeEditar" ) ) throw new ArgousFormsApiException( 403, "ETAPA_SEM_EDICAO", "Esta etapa não está disponível para edição." );
+		if( parametros == null || parametros.length() != 1 ) throw new ArgousFormsApiException( 400, "CONSULTA_ERP_INVALIDA", "Informe somente a chave da consulta." );
+		String codigoChave = String.valueOf( parametros.keys().next() );
+		String chave = parametros.optString( codigoChave, "" ).strip();
+		if( chave.isEmpty() || chave.length() > 255 ) throw new ArgousFormsApiException( 400, "CHAVE_ERP_INVALIDA", "Informe uma chave de até 255 caracteres." );
+		JSONArray campos = etapa.getJSONArray( "campos" );
+		boolean configurada = false;
+		for( int i = 0; i < campos.length(); i++ ) {
+			JSONObject campo = campos.getJSONObject( i );
+			JSONObject erp = campo.getJSONObject( "definicao" ).optJSONObject( "erp" );
+			if( erp == null || !codigo.equals( erp.optString( "consulta" ) ) ) continue;
+			String idChave = erp.optString( "idVariavelChave" );
+			for( int j = 0; j < campos.length(); j++ ) {
+				JSONObject origem = campos.getJSONObject( j );
+				if( idChave.equals( origem.getString( "id" ) ) && codigoChave.equals( origem.getString( "codigo" ) ) ) configurada = true;
+			}
+		}
+		if( !configurada ) throw new ArgousFormsApiException( 403, "CONSULTA_ERP_NAO_CONFIGURADA", "Esta consulta não está configurada para a etapa." );
+		UUID idProtocolo;
+		try ( Conexao conexao = PoolDeConexoes.getConexao(); PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, UUID.fromString( etapa.getString( "idVersao" ) ) );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw new ArgousFormsApiException( 404, "PROTOCOLO_NAO_ENCONTRADO", "Protocolo não encontrado." );
+				idProtocolo = linha.getObject( 1, UUID.class );
+			}
+		}
+		try {
+			JSONObject resposta = new IntegracaoService().consultarDadoErp( usuario, contexto, idProtocolo, UUID.fromString( etapa.getString( "idProcesso" ) ), codigo, new JSONObject().put( codigoChave, chave ) );
+			persistirDadoErp( usuario, idEtapa, codigo, codigoChave, chave, resposta.optBoolean( "status" ) ? resposta.getJSONObject( "dados" ) : null );
+			if( !resposta.optBoolean( "status" ) ) throw new ArgousFormsApiException( 404, "NAO_ENCONTRADO", "Não encontrado no ERP." );
+			return resposta;
+		} catch ( ArgousFormsApiException e ) {
+			if( e.getStatusHttp() >= 500 ) throw new ArgousFormsApiException( 503, "ERP_INDISPONIVEL", "ERP indisponível, tente de novo." );
+			throw e;
+		}
+	}
+
+	private void persistirDadoErp( AutenticacaoLocalService.Usuario usuario, UUID idEtapa, String codigo, String codigoChave, String chave, JSONObject resposta ) throws Exception {
+
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				bloquearEtapa( conexao, idEtapa );
+				JSONObject etapa = etapa( conexao, idEtapa );
+				if( !usuario.idUsuario().toString().equals( etapa.optString( "responsavel" ) ) || !( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) ) {
+					throw new ArgousFormsApiException( 403, "ETAPA_SEM_EDICAO", "Esta etapa não está disponível para edição." );
+				}
+				JSONArray campos = etapa.getJSONArray( "campos" );
+				JSONObject campoChave = null;
+				for( int i = 0; i < campos.length(); i++ ) {
+					JSONObject campo = campos.getJSONObject( i );
+					if( codigoChave.equals( campo.getString( "codigo" ) ) ) campoChave = campo;
+				}
+				if( campoChave == null || !"E".equals( campoChave.getString( "acesso" ) ) ) throw new ArgousFormsApiException( 403, "CHAVE_ERP_INVALIDA", "O campo da chave não está disponível para edição." );
+				persistirValorErp( conexao, usuario, etapa, campoChave, chave );
+				for( int i = 0; i < campos.length(); i++ ) {
+					JSONObject campo = campos.getJSONObject( i );
+					JSONObject erp = campo.getJSONObject( "definicao" ).optJSONObject( "erp" );
+					if( erp == null || !codigo.equals( erp.optString( "consulta" ) ) || !campoChave.getString( "id" ).equals( erp.optString( "idVariavelChave" ) ) ) continue;
+					Object valor = resposta == null ? null : valorNoCaminho( resposta, erp.optString( "caminho", "" ) );
+					persistirValorErp( conexao, usuario, etapa, campo, valor );
+				}
+				conexao.commit();
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	private Object valorNoCaminho( JSONObject dados, String caminho ) {
+
+		Object atual = dados;
+		for( String parte : caminho.split( "\\." ) ) {
+			if( parte.isBlank() || !( atual instanceof JSONObject objeto ) ) return null;
+			atual = objeto.opt( parte );
+		}
+		return atual == JSONObject.NULL ? null : atual;
+	}
+
+	private void persistirValorErp( Conexao conexao, AutenticacaoLocalService.Usuario usuario, JSONObject etapa, JSONObject campo, Object informado ) throws Exception {
+
+		UUID idEtapa = UUID.fromString( etapa.getString( "id" ) );
+		UUID idProcesso = UUID.fromString( etapa.getString( "idProcesso" ) );
+		UUID idVariavel = UUID.fromString( campo.getString( "id" ) );
+		ProcessoVariavelValor valor = ProcessoVariavelValorLocalizador.buscaProcessoVariavelValor( conexao, idEtapa, idVariavel );
+		boolean novo = valor == null;
+		if( novo ) {
+			valor = new ProcessoVariavelValor();
+			valor.setIdProcessoEtapa( idEtapa );
+			valor.setIdVariavel( idVariavel );
+		}
+		preencher( valor, campo.getString( "tipo" ), informado );
+		valor.setDtUltimaGravacao( new QtData( Instant.now().toEpochMilli() ) );
+		valor.setIdUsuarioUltimaGravacao( usuario.idUsuario() );
+		if( novo ) new ProcessoVariavelValorNegocio( conexao, valor ).insere();
+		else new ProcessoVariavelValorNegocio( conexao, valor ).altera();
+		ProcessoVariavelAtual atual = new ProcessoVariavelAtual();
+		atual.setIdProcesso( idProcesso );
+		atual.setIdVariavel( idVariavel );
+		atual.setIdProcessoEtapa( idEtapa );
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select 1 from Processos.PROCESSO_VARIAVEIS_ATUAIS where ID_PROCESSO = ? and ID_VARIAVEL = ?" ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setObject( 2, idVariavel );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( linha.next() ) new ProcessoVariavelAtualNegocio( conexao, atual ).altera();
+				else new ProcessoVariavelAtualNegocio( conexao, atual ).insere();
+			}
 		}
 	}
 
@@ -356,12 +471,28 @@ public final class PreenchimentoEtapaService {
 				Map<String, JSONObject> campos = new HashMap<>();
 				JSONArray formulario = dados.getJSONArray( "campos" );
 				for( int i = 0; i < formulario.length(); i++ ) campos.put( formulario.getJSONObject( i ).getString( "id" ), formulario.getJSONObject( i ) );
+				JSONObject valoresEfetivos = new JSONObject( valores.toString() );
+				for( JSONObject campo : campos.values() ) {
+					JSONObject erp = campo.getJSONObject( "definicao" ).optJSONObject( "erp" );
+					if( erp == null ) continue;
+					JSONObject origem = campos.get( erp.optString( "idVariavelChave" ) );
+					if( origem == null ) throw new ArgousFormsApiException( 409, "CHAVE_ERP_AUSENTE", "O campo da chave do ERP não está neste formulário." );
+					Object chaveInformada = valores.opt( origem.getString( "id" ) );
+					Object chaveGravada = origem.opt( "valor" );
+					String informada = chaveInformada == null || JSONObject.NULL.equals( chaveInformada ) ? "" : String.valueOf( chaveInformada ).strip();
+					String gravada = chaveGravada == null || JSONObject.NULL.equals( chaveGravada ) ? "" : String.valueOf( chaveGravada ).strip();
+					if( !informada.equals( gravada ) ) {
+						throw new ArgousFormsApiException( 409, "CONSULTA_ERP_PENDENTE", "Consulte o ERP novamente após alterar a chave." );
+					}
+					valoresEfetivos.put( campo.getString( "id" ), campo.opt( "valor" ) );
+				}
 
 				Iterator<?> chaves = valores.keys();
 				while( chaves.hasNext() ) {
 					String chave = (String) chaves.next();
 					JSONObject campo = campos.get( chave );
 					if( campo == null || !"E".equals( campo.getString( "acesso" ) ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O formulário não permite alterar um dos campos enviados." );
+					if( campo.getJSONObject( "definicao" ).optJSONObject( "erp" ) != null ) continue;
 					UUID idVariavel = UUID.fromString( chave );
 					ProcessoVariavelValor valor = ProcessoVariavelValorLocalizador.buscaProcessoVariavelValor( conexao, idEtapa, idVariavel );
 					boolean novo = valor == null;
@@ -397,7 +528,7 @@ public final class PreenchimentoEtapaService {
 						}
 					}
 				}
-				if( completo ) validarObrigatorios( formulario, valores );
+				if( completo ) validarObrigatorios( formulario, valoresEfetivos );
 				ProcessoEtapa etapa = ProcessoEtapaLocalizador.buscaProcessoEtapa( conexao, idEtapa );
 				etapa.setTpSituacao( completo ? "S" : "P" );
 				new ProcessoEtapaNegocio( conexao, etapa ).altera();

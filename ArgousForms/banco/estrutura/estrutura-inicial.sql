@@ -14,6 +14,7 @@ CREATE SCHEMA IF NOT EXISTS Cadastro;
 CREATE SCHEMA IF NOT EXISTS Docs;
 
 DROP TABLE IF EXISTS Cadastro.RECURSOS_INSTITUICAO;
+DROP TABLE IF EXISTS Cadastro.INTEGRACAO_CACHE;
 DROP TABLE IF EXISTS Cadastro.INTEGRACAO_TENTATIVAS;
 DROP TABLE IF EXISTS Cadastro.INTEGRACAO_CONSULTAS;
 DROP TABLE IF EXISTS Cadastro.CHAVES_WEBHOOK;
@@ -304,6 +305,23 @@ Create unique index chave_webhook_unica_ativa on Cadastro.CHAVES_WEBHOOK ((1)) w
 Create index tentativa_integracao_por_destino on Cadastro.INTEGRACAO_TENTATIVAS (ID_REQUISICAO, TP_DESTINO);
 Create index integracao_consultas_dt_fim on Cadastro.INTEGRACAO_CONSULTAS (DT_FIM);
 Create index integracao_tentativas_requisicao on Cadastro.INTEGRACAO_TENTATIVAS (ID_REQUISICAO);
+
+Create table Cadastro.INTEGRACAO_CACHE
+(
+	ID_CACHE Varchar(64) NOT NULL,
+	ID_PROTOCOLO UUID NULL,
+	CD_CONSULTA Varchar(100) NOT NULL Check (BTRIM(CD_CONSULTA) <> ''),
+	DS_CHAVE Varchar(255) NOT NULL Check (BTRIM(DS_CHAVE) <> ''),
+	JS_RESPOSTA JSONB NOT NULL,
+	DT_CONSULTA Timestamp with time zone NOT NULL,
+	DT_VALIDADE Timestamp with time zone NOT NULL,
+	primary key (ID_CACHE),
+	CONSTRAINT ck_integracao_cache_validade CHECK (DT_VALIDADE > DT_CONSULTA)
+);
+
+Create index integracao_cache_por_consulta on Cadastro.INTEGRACAO_CACHE (CD_CONSULTA, DS_CHAVE);
+Create index integracao_cache_validade on Cadastro.INTEGRACAO_CACHE (DT_VALIDADE);
+COMMENT ON TABLE Cadastro.INTEGRACAO_CACHE IS 'Cache das consultas ao ERP (GET_DATA): código da consulta + uma chave -> JSON. A validade vem do ERP na resposta; sem validade, a resposta não é guardada. ID_CACHE é o mesmo código de INTEGRACAO_CONSULTAS.ID_CACHE. ID_PROTOCOLO nulo: consulta fora de protocolo (tela de teste).';
 
 Create table Cadastro.RECURSOS_INSTITUICAO
 (

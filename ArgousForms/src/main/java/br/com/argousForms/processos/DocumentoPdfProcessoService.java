@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import org.json.JSONArray;
@@ -16,6 +18,7 @@ import org.json.JSONObject;
 
 import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.documentos.MongoArmazenamento;
+import br.com.argousForms.documentos.DocumentosService;
 import br.com.argousForms.model.negocio.docs.ArquivoNegocio;
 import br.com.argousForms.model.negocio.docs.ArquivoVersaoNegocio;
 import br.com.argousForms.model.negocio.docs.PastaNegocio;
@@ -25,12 +28,13 @@ import br.com.argousForms.model.persistencia.docs.ArquivoVersao;
 import br.com.argousForms.model.persistencia.docs.Pasta;
 import br.com.argousForms.model.persistencia.processos.ProcessoDocumento;
 import quatro.sql.Conexao;
+import quatro.sql.PoolDeConexoes;
 import quatro.util.QtData;
 
 /** Gera e registra os PDFs da etapa dentro da transação da finalização. */
 public final class DocumentoPdfProcessoService {
 
-	private record Modelo( UUID idVersao, UUID idArquivoModelo, String codigo, String titulo, String classificacao,
+	private record Modelo( UUID idVersao, UUID idArquivoModelo, String tipo, String codigo, String titulo, String classificacao,
 		long tamanhoOrigem, Integer diasVencimento ) {}
 
 	public void gerar( Conexao conexao, MongoArmazenamento mongo, UUID idUsuario, UUID idProcesso, UUID idEtapa,
@@ -47,7 +51,9 @@ public final class DocumentoPdfProcessoService {
 			ByteArrayOutputStream origem = new ByteArrayOutputStream();
 			mongo.baixar( modelo.idArquivoModelo(), origem );
 			if( origem.size() > limite ) throw new ArgousFormsApiException( 409, "MODELO_PDF_EXTENSO", "O PDF de origem excede o limite de arquivos da instituição." );
-			byte[] conteudo = renderer.gerar( origem.toByteArray(), campos( conexao, idProcesso, idVersaoProtocolo, idModelo ) );
+			byte[] conteudo = "W".equals( modelo.tipo() )
+				? new WordPdfConversor().converter( new br.com.argousForms.protocolos.DocxMarcadores().preencher( origem.toByteArray(), marcasWord( conexao, idProcesso, idVersaoProtocolo, idModelo ) ), conexao, mongo )
+				: renderer.gerar( origem.toByteArray(), campos( conexao, idProcesso, idVersaoProtocolo, idModelo ) );
 			if( conteudo.length > limite ) throw new ArgousFormsApiException( 409, "PDF_EXTENSO", "O PDF gerado excede o limite de arquivos da instituição." );
 			registrar( conexao, mongo, idUsuario, idProcesso, idEtapa, pasta, modelo, conteudo, enviados );
 		}
@@ -55,21 +61,22 @@ public final class DocumentoPdfProcessoService {
 
 	private Modelo modelo( Conexao conexao, UUID idVersaoProtocolo, UUID idModelo ) throws Exception {
 
-		String sql = "select pdf.ID_ARQUIVO_MODELO_PDF, d.CD_DOCUMENTO, d.DS_TITULO, a.TP_CLASSIFICACAO, av.NR_TAMANHO_BYTES, v.NR_DIAS_VENCIMENTO "
+		String sql = "select coalesce(pdf.ID_ARQUIVO_MODELO_PDF, word.ID_ARQUIVO_MODELO_DOCX), v.TP_MODELO, d.CD_DOCUMENTO, d.DS_TITULO, a.TP_CLASSIFICACAO, av.NR_TAMANHO_BYTES, v.NR_DIAS_VENCIMENTO "
 			+ "from Processos.PROTOCOLO_VERSAO_DOCUMENTOS vd "
 			+ "join Processos.PROTOCOLO_DOCUMENTO_VERSOES v on v.ID_PROTOCOLO_DOCUMENTO_VERSAO = vd.ID_PROTOCOLO_DOCUMENTO_VERSAO "
 			+ "join Processos.PROTOCOLO_DOCUMENTOS d on d.ID_PROTOCOLO_DOCUMENTO = vd.ID_PROTOCOLO_DOCUMENTO "
-			+ "join Processos.PROTOCOLO_DOCUMENTO_PDF pdf on pdf.ID_PROTOCOLO_DOCUMENTO_VERSAO = v.ID_PROTOCOLO_DOCUMENTO_VERSAO "
-			+ "join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = pdf.ID_ARQUIVO_MODELO_PDF "
+			+ "left join Processos.PROTOCOLO_DOCUMENTO_PDF pdf on pdf.ID_PROTOCOLO_DOCUMENTO_VERSAO = v.ID_PROTOCOLO_DOCUMENTO_VERSAO "
+			+ "left join Processos.PROTOCOLO_DOCUMENTO_DOCX word on word.ID_PROTOCOLO_DOCUMENTO_VERSAO = v.ID_PROTOCOLO_DOCUMENTO_VERSAO "
+			+ "join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = coalesce(pdf.ID_ARQUIVO_MODELO_PDF, word.ID_ARQUIVO_MODELO_DOCX) "
 			+ "join Docs.ARQUIVOS a on a.ID_ARQUIVO = av.ID_ARQUIVO "
-			+ "where vd.ID_PROTOCOLO_VERSAO = ? and vd.ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and v.TP_MODELO = 'P'";
+			+ "where vd.ID_PROTOCOLO_VERSAO = ? and vd.ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and v.TP_MODELO in ('P', 'W')";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idVersaoProtocolo );
 			consulta.setObject( 2, idModelo );
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				if( !linha.next() ) throw new ArgousFormsApiException( 409, "MODELO_PDF_INVALIDO", "O documento configurado não é um PDF desta versão do Protocolo." );
-				return new Modelo( idModelo, linha.getObject( 1, UUID.class ), linha.getString( 2 ), linha.getString( 3 ), linha.getString( 4 ),
-					linha.getLong( 5 ), linha.getObject( 6 ) == null ? null : linha.getInt( 6 ) );
+				return new Modelo( idModelo, linha.getObject( 1, UUID.class ), linha.getString( 2 ), linha.getString( 3 ), linha.getString( 4 ), linha.getString( 5 ),
+					linha.getLong( 6 ), linha.getObject( 7 ) == null ? null : linha.getInt( 7 ) );
 			}
 		}
 	}
@@ -77,22 +84,41 @@ public final class DocumentoPdfProcessoService {
 	private List<PdfProcessoRenderer.Campo> campos( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idModelo ) throws Exception {
 
 		List<PdfProcessoRenderer.Campo> campos = new ArrayList<>();
-		String sql = "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO "
+		String sql = "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF "
 			+ "from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? order by NR_PAGINA, ID_PDF_CAMPO";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idModelo );
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				while( linha.next() ) {
 					UUID idVariavel = linha.getObject( "ID_VARIAVEL", UUID.class );
+					if( idVariavel == null && linha.getObject( "ID_ATRIBUTO" ) == null ) throw new ArgousFormsApiException( 409, "CAMPO_PDF_SEM_ORIGEM", "O modelo PDF possui um espaço sem campo ligado." );
 					String valor = idVariavel == null ? valorInstituicao( conexao, linha.getInt( "ID_ATRIBUTO" ) )
 						: valorVariavel( conexao, idProcesso, idVersao, idVariavel );
 					campos.add( new PdfProcessoRenderer.Campo( linha.getInt( "NR_PAGINA" ), linha.getFloat( "VL_POS_X" ),
 						linha.getFloat( "VL_POS_Y" ), linha.getFloat( "VL_LARGURA" ), linha.getFloat( "VL_ALTURA" ),
-						valor, new JSONObject( linha.getString( "JS_APRESENTACAO" ) ) ) );
+						valor, new JSONObject( linha.getString( "JS_APRESENTACAO" ) ), linha.getString( "DS_CAMPO_PDF" ) ) );
 				}
 			}
 		}
 		return campos;
+	}
+
+	private Map<String, String> marcasWord( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idModelo ) throws Exception {
+
+		Map<String, String> valores = new LinkedHashMap<>();
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select DS_MARCA, ID_VARIAVEL, ID_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, idModelo );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) {
+					UUID idVariavel = linhas.getObject( "ID_VARIAVEL", UUID.class );
+					Integer idAtributo = linhas.getObject( "ID_ATRIBUTO", Integer.class );
+					if( idVariavel == null && idAtributo == null ) throw new ArgousFormsApiException( 409, "MARCA_WORD_SEM_ORIGEM", "O Word possui marca sem campo ligado: " + linhas.getString( "DS_MARCA" ) );
+					String valor = idVariavel == null ? valorInstituicao( conexao, idAtributo ) : valorVariavel( conexao, idProcesso, idVersao, idVariavel );
+					valores.put( linhas.getString( "DS_MARCA" ), valor );
+				}
+			}
+		}
+		return valores;
 	}
 
 	private String valorInstituicao( Conexao conexao, int idAtributo ) throws Exception {

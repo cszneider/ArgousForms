@@ -42,6 +42,12 @@ export async function salvarTipoLigacao( idProtocolo, tipoLigacao ) {
   return { persistido: false, pendenteBackend: true };
 }
 
+export async function salvarLadosEtapa( idProtocolo, idVersao, idEtapa, lados ) {
+  const resultado = await tentar( 'SALVAR_LADOS_ETAPA_FLUXO_PROTOCOLO', { idProtocolo, idVersao, idEtapa, ...lados } );
+  if( resultado.ok ) return { persistido: true, ...resultado.dados };
+  return { persistido: false, pendenteBackend: true };
+}
+
 export async function salvarLadosDecisao( idProtocolo, idDecisao, lados ) {
   const resultado = await tentar( 'SALVAR_LADOS_DECISAO_FLUXO_PROTOCOLO', { idProtocolo, idDecisao, ...lados } );
   if( resultado.ok ) return { persistido: true, ...resultado.dados };

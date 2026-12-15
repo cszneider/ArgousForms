@@ -144,7 +144,28 @@ function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, ed
   </section>;
 }
 
-function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos, aoAtualizar, aoAbrirFormulario, aoRemover }) {
+function ladosDaEtapa(etapa) {
+  return { ladoEntrada: etapa?.ladoEntrada || 'C', ladoSaida: etapa?.ladoSaida || 'B' };
+}
+
+function LadosEtapa({ etapa, editavel, aoAtualizar }) {
+  const lados = ladosDaEtapa(etapa);
+  function escolher(papel, novo) {
+    const proximo = { ...lados, [papel]: novo };
+    const outro = papel === 'ladoEntrada' ? 'ladoSaida' : 'ladoEntrada';
+    if (proximo[outro] === novo) proximo[outro] = lados[papel];
+    aoAtualizar?.(etapa.id, proximo);
+  }
+  return <section className="painel-bloco-secao"><h3>Lados</h3>
+    {[['ladoEntrada', 'Entrada'], ['ladoSaida', 'Saída']].map(([papel, rotulo]) => <TextField key={papel} select size="small" fullWidth
+      label={rotulo} value={lados[papel]} disabled={!editavel} onChange={(evento) => escolher(papel, evento.target.value)}>
+      {CANTOS.map((canto) => <MenuItem key={canto.value} value={canto.value}>{canto.label}</MenuItem>)}
+    </TextField>)}
+    <small>Entrada e saída ficam em lados diferentes. O lado ocupado troca de lugar.</small>
+  </section>;
+}
+
+function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos, aoAtualizar, aoAtualizarLados, aoAbrirFormulario, aoRemover }) {
   const [titulo, setTitulo] = useState(etapa.titulo);
   const [prazoDigitado, setPrazoDigitado] = useState(etapa.prazo || '');
   const [scriptsAbertos, setScriptsAbertos] = useState(false);
@@ -205,11 +226,12 @@ function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos
           <TextField fullWidth multiline minRows={3} label="Script de finalização" defaultValue={etapa.scriptFinalizacao || ''}
             disabled={!editavel} onBlur={(evento) => aoAtualizar(etapa.id, { scriptFinalizacao: evento.target.value })} /></>}
       </section></>}
+    <LadosEtapa etapa={etapa} editavel={editavel} aoAtualizar={aoAtualizarLados} />
     {editavel && <button type="button" className="painel-bloco-remover" onClick={() => aoRemover(etapa.id)}>Remover etapa do fluxo</button>}
   </>;
 }
 
-export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, aoAtualizar, aoAtualizarLigacoes, aoAtualizarLados,
+export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, aoAtualizar, aoAtualizarLigacoes, aoAtualizarLados, aoAtualizarLadosEtapa,
   aoRemover, aoRemoverEstrutura, aoFechar, aoAbrirFormulario, aoAtualizarConclusao, aoAtualizarGestores, erroSalvamento }) {
   const [catalogo, setCatalogo] = useState({ usuarios: [], grupos: [], tags: [] });
   const [erro, setErro] = useState('');
@@ -251,12 +273,10 @@ export default function PainelBlocoNovo({ selecionado, fluxo, dados, editavel, a
         + Adicionar primeira etapa</button>}</>}
     {etapa && ['inicio', 'etapa'].includes(tipo) && <PainelEtapa etapa={etapa} inicial={tipo === 'inicio'} dados={{ ...dados, etapasFluxo: etapas }}
       permitirUnicos={fluxo?.permitirDestinatariosUnicos !== false}
-      editavel={editavel} catalogo={catalogo} aoAtualizar={aoAtualizar} aoRemover={aoRemover} aoAbrirFormulario={aoAbrirFormulario} />}
+      editavel={editavel} catalogo={catalogo} aoAtualizar={aoAtualizar} aoAtualizarLados={aoAtualizarLadosEtapa} aoRemover={aoRemover} aoAbrirFormulario={aoAbrirFormulario} />}
     {tipo === 'concentrador' && <><div className="painel-bloco-topo"><span>EM PARALELO · AGUARDA</span></div>
-      <h2>{etapa?.titulo || 'Junção'}</h2><p>Segue quando nenhum ramo que pode chegar aqui ainda estiver em andamento.</p></>}
-    {tipo === 'paralelo' && <><div className="painel-bloco-topo"><span>EM PARALELO</span></div><h2>Saídas de “{etapa?.titulo}”</h2>
-      <p>As etapas dos ramos podem ocorrer ao mesmo tempo. O concentrador aguarda os ramos ativos.</p>
-      {editavel && <button type="button" className="painel-bloco-remover" onClick={() => aoRemoverEstrutura('paralelo', etapa.id)}>Remover paralelo do fluxo</button>}</>}
+      <h2>{etapa?.titulo || 'Em paralelo'}</h2>
+      <p>A faixa aguarda os ramos ativos. Cada ligação tem um ponto; o ponto livre recebe a próxima. Um ramo que só dispara com condição aparece com a marca “se”.</p></>}
     {decisaoSolta && <><div className="painel-bloco-topo decisao"><span>DECISÃO</span></div>
       <h2>Decisão</h2><p className="painel-bloco-aviso">Condição ainda não definida</p>
       <p>Ligue uma etapa a este losango e depois ligue as saídas. Nada é criado automaticamente.</p>

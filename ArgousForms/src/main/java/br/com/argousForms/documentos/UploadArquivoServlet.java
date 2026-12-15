@@ -24,6 +24,7 @@ import com.mongodb.MongoException;
 import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.api.ArgousFormsJson;
 import br.com.argousForms.auth.AutenticacaoLocalService;
+import br.com.argousForms.processos.FontesWord;
 
 @WebServlet( name = "UploadArquivoServlet", urlPatterns = "/upload-arquivo" )
 @MultipartConfig( fileSizeThreshold = 0, maxFileSize = 2147483647L, maxRequestSize = 2147549183L )
@@ -43,8 +44,10 @@ public final class UploadArquivoServlet extends HttpServlet {
 			request.setCharacterEncoding( "UTF-8" );
 			AutenticacaoLocalService.Usuario usuario = autenticacao.consultar( tokenSessao( request ) );
 			UUID idProtocoloModelo = request.getParameter( "idProtocoloModelo" ) == null ? null : uuid( request.getParameter( "idProtocoloModelo" ) );
+			UUID idModeloSubstituir = request.getParameter( "idModeloSubstituir" ) == null ? null : uuid( request.getParameter( "idModeloSubstituir" ) );
 			UUID idProtocoloRecurso = request.getParameter( "idProtocoloRecurso" ) == null ? null : uuid( request.getParameter( "idProtocoloRecurso" ) );
 			boolean recursoInstituicao = "true".equals( request.getParameter( "recursoInstituicao" ) );
+			if( idModeloSubstituir != null && idProtocoloModelo == null ) throw new ArgousFormsApiException( 400, "MODELO_INVALIDO", "Informe o Protocolo do modelo a substituir." );
 			if( idProtocoloModelo == null && idProtocoloRecurso == null && !recursoInstituicao && !usuario.papeis().contains( "EDITOR_DE_DOCUMENTOS" ) ) {
 				throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Seu usuário não pode enviar arquivos." );
 			}
@@ -56,6 +59,8 @@ public final class UploadArquivoServlet extends HttpServlet {
 			if( parte.getSize() > limite ) throw limiteExcedido( limite );
 
 			String nome = nomeSeguro( parte.getSubmittedFileName() );
+			String tipoModelo = request.getParameter( "tipoModelo" ) == null ? "P" : request.getParameter( "tipoModelo" );
+			if( idProtocoloModelo != null && !( "P".equals( tipoModelo ) || "W".equals( tipoModelo ) ) ) throw new ArgousFormsApiException( 400, "TIPO_MODELO_INVALIDO", "Escolha PDF ou Word para o modelo." );
 			boolean recurso = idProtocoloRecurso != null || recursoInstituicao;
 			boolean envioEspecial = idProtocoloModelo != null || recurso;
 			UUID idPasta = envioEspecial ? null : uuid( request.getParameter( "idPasta" ) );
@@ -68,18 +73,24 @@ public final class UploadArquivoServlet extends HttpServlet {
 			temporario = Files.createTempFile( "agforms-upload-", ".bin" );
 			MessageDigest digest = MessageDigest.getInstance( "SHA-256" );
 			int tamanho = copiarLimitado( parte, temporario, digest, limite );
-			if( idProtocoloModelo != null && !pdfValido( temporario ) ) {
+			if( idProtocoloModelo != null && "P".equals( tipoModelo ) && !pdfValido( temporario ) ) {
 				throw new ArgousFormsApiException( 400, "PDF_INVALIDO", "Escolha um arquivo PDF válido para o modelo." );
 			}
-			if( recurso && !imagemValida( temporario, parte.getContentType() ) ) {
+			if( idProtocoloModelo != null && "W".equals( tipoModelo ) && ( !nome.toLowerCase( java.util.Locale.ROOT ).endsWith( ".docx" ) || !docxValido( temporario ) ) ) throw new ArgousFormsApiException( 400, "WORD_INVALIDO", "Escolha um arquivo .docx válido para o modelo." );
+			String contentType = parte.getContentType();
+			if( recursoInstituicao && ( nome.toLowerCase( java.util.Locale.ROOT ).endsWith( ".ttf" ) || nome.toLowerCase( java.util.Locale.ROOT ).endsWith( ".otf" ) ) ) {
+				new FontesWord().validarFonte( temporario, nome );
+				contentType = nome.toLowerCase( java.util.Locale.ROOT ).endsWith( ".ttf" ) ? "font/ttf" : "font/otf";
+			} else if( recurso && !imagemValida( temporario, parte.getContentType() ) ) {
 				throw new ArgousFormsApiException( 400, "IMAGEM_INVALIDA", "Escolha uma imagem PNG, JPEG ou WebP válida." );
 			}
 			String hash = HexFormat.of().formatHex( digest.digest() );
 			ArgousFormsJson.enviarSucesso( response, 201, upload.enviar( usuario, getServletContext(), idPasta, temporario,
-				nome, titulo, descricao, idProtocoloModelo == null ? parte.getContentType() : "application/pdf",
+				nome, titulo, descricao, idProtocoloModelo == null ? contentType : "W".equals( tipoModelo ) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf",
 				classificacao, dias, novaVersao, tamanho, hash, idProtocoloModelo,
 				request.getParameter( "codigoModelo" ), request.getParameter( "observacoesModelo" ),
-				idProtocoloModelo == null ? null : dias( request.getParameter( "diasVencimentoModelo" ) ), idProtocoloRecurso,
+				idProtocoloModelo == null ? null : dias( request.getParameter( "diasVencimentoModelo" ) ), tipoModelo, idModeloSubstituir,
+				"true".equals( request.getParameter( "confirmarRemocaoMarcas" ) ), idProtocoloRecurso,
 				recursoInstituicao, request.getParameter( "codigoRecurso" ) ) );
 		} catch ( ArgousFormsApiException e ) {
 			ArgousFormsJson.enviarErro( response, e.getStatusHttp(), e.getCodigoErro(), e.getMessage() );
@@ -106,6 +117,13 @@ public final class UploadArquivoServlet extends HttpServlet {
 
 		try ( InputStream entrada = Files.newInputStream( arquivo ) ) {
 			return entrada.read() == '%' && entrada.read() == 'P' && entrada.read() == 'D' && entrada.read() == 'F' && entrada.read() == '-';
+		}
+	}
+
+	private boolean docxValido( Path arquivo ) throws IOException {
+
+		try ( InputStream entrada = Files.newInputStream( arquivo ) ) {
+			return entrada.read() == 'P' && entrada.read() == 'K' && entrada.read() == 3 && entrada.read() == 4;
 		}
 	}
 

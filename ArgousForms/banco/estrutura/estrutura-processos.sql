@@ -123,6 +123,9 @@ CREATE TABLE Processos.PROTOCOLOS_ETAPAS
 	-- M-01 (a3): largura e altura juntas; posição do Fim com X e Y juntos.
 	CONSTRAINT ck_etapa_tamanho CHECK ((VL_LARGURA IS NULL) = (VL_ALTURA IS NULL)),
 	CONSTRAINT ck_etapa_posicao_fim CHECK ((NR_POSICAO_FIM_X IS NULL) = (NR_POSICAO_FIM_Y IS NULL)),
+	TP_LADO_ENTRADA Char(1) NULL ,
+	TP_LADO_SAIDA Char(1) NULL ,
+	CONSTRAINT ck_etapa_lados CHECK ((TP_LADO_ENTRADA IS NULL AND TP_LADO_SAIDA IS NULL) OR (TP_BLOCO = 'E' AND TP_LADO_ENTRADA IS NOT NULL AND TP_LADO_SAIDA IS NOT NULL AND TP_LADO_ENTRADA IN ('C','D','B','E') AND TP_LADO_SAIDA IN ('C','D','B','E') AND TP_LADO_ENTRADA <> TP_LADO_SAIDA)),
 	-- M-01 (b): prazo e unidade juntos; concentrador não tem prazo.
 	CONSTRAINT ck_etapa_prazo CHECK ((NR_PRAZO IS NULL) = (TP_UNIDADE_PRAZO IS NULL) AND (TP_BLOCO = 'E' OR NR_PRAZO IS NULL)),
 	-- M-01: etapa (E) tem formulário; concentrador (J) não tem formulário, documento nem resultado padrão.
@@ -290,7 +293,7 @@ CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_VERSOES
 	ID_PROTOCOLO_DOCUMENTO_VERSAO UUID   NOT NULL,
 	ID_PROTOCOLO_DOCUMENTO UUID   NOT NULL,
 	NR_VERSAO Smallint NOT NULL,
-	TP_MODELO Char(1) NOT NULL,
+	TP_MODELO Char(1) NOT NULL CONSTRAINT ck_documento_versao_modelo CHECK (TP_MODELO IN ('H', 'P', 'W')),
 	DS_OBSERVACOES Text NULL ,
 	DT_INCLUSAO Timestamp NOT NULL,
 	DT_PUBLICACAO Timestamp NULL ,
@@ -363,9 +366,40 @@ CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS
 	VL_LARGURA Numeric(10,2) NOT NULL,
 	VL_ALTURA Numeric(10,2) NOT NULL,
 	JS_APRESENTACAO JSONB NOT NULL,
-	CONSTRAINT ck_pdf_campo_origem CHECK ((ID_VARIAVEL IS NULL) <> (ID_ATRIBUTO IS NULL)),
+	DS_CAMPO_PDF Varchar(255) NULL CONSTRAINT ck_pdf_campo_nome CHECK (DS_CAMPO_PDF IS NULL OR BTRIM(DS_CAMPO_PDF) <> ''),
+	CONSTRAINT ck_pdf_campo_origem CHECK (ID_VARIAVEL IS NULL OR ID_ATRIBUTO IS NULL),
  primary key (ID_PDF_CAMPO)
 );
+
+CREATE UNIQUE INDEX PdfCampoPorNome ON Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS (ID_PROTOCOLO_DOCUMENTO_VERSAO, DS_CAMPO_PDF);
+
+CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX
+(
+	ID_PROTOCOLO_DOCUMENTO_VERSAO UUID NOT NULL,
+	ID_ARQUIVO_MODELO_DOCX UUID NOT NULL,
+	DT_INCLUSAO Timestamp NOT NULL,
+ primary key (ID_PROTOCOLO_DOCUMENTO_VERSAO)
+);
+
+CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS
+(
+	ID_DOCX_CAMPO UUID NOT NULL,
+	ID_PROTOCOLO_DOCUMENTO_VERSAO UUID NOT NULL,
+	DS_MARCA Varchar(255) NOT NULL CONSTRAINT ck_docx_campo_marca CHECK (BTRIM(DS_MARCA) <> ''),
+	TP_MARCA Char(1) NOT NULL CONSTRAINT ck_docx_campo_tipo CHECK (TP_MARCA IN ('M', 'C', 'T')),
+	ID_VARIAVEL UUID NULL,
+	ID_ATRIBUTO Integer NULL,
+	CONSTRAINT ck_docx_campo_origem CHECK (ID_VARIAVEL IS NULL OR ID_ATRIBUTO IS NULL),
+ primary key (ID_DOCX_CAMPO)
+);
+
+CREATE UNIQUE INDEX DocxCampoPorMarca ON Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS (ID_PROTOCOLO_DOCUMENTO_VERSAO, DS_MARCA);
+
+COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.TP_LADO_ENTRADA IS 'M-01 (12/12): lado da entrada (C cima, D direita, B baixo, E esquerda) e TP_LADO_SAIDA o da saída; juntos, diferentes, só em etapa (E). Nulos: entrada C, saída B.';
+COMMENT ON COLUMN Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS.DS_CAMPO_PDF IS 'M-17: nome do campo preenchível do PDF de origem. Preenchido: preenche o campo nativo; nulo: escreve sobre a página. Sem variável e sem atributo só no rascunho.';
+COMMENT ON COLUMN Processos.PROTOCOLO_DOCUMENTO_VERSOES.TP_MODELO IS 'H HTML (editor próprio); P PDF; W Word (.docx), M-17.';
+COMMENT ON TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX IS 'M-17: versão Word de um modelo de documento: arquivo .docx de origem.';
+COMMENT ON COLUMN Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS.TP_MARCA IS 'M-17: M campo de mala direta; C controle de conteúdo; T marcador {{...}} no texto. Sem variável e sem atributo só no rascunho.';
 
 CREATE TABLE Processos.PROCESSOS
 (
@@ -734,6 +768,7 @@ ALTER TABLE Processos.PROCESSOS add  foreign key (ID_PROTOCOLO_VERSAO) REFERENCE
 
 ALTER TABLE Processos.PROTOCOLOS_ETAPAS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 ALTER TABLE Processos.PROTOCOLO_VERSOES add  foreign key (ID_ETAPA_INICIAL) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA)  on update restrict  on delete restrict ;
+ALTER TABLE Cadastro.INTEGRACAO_CACHE add  foreign key (ID_PROTOCOLO) REFERENCES Processos.PROTOCOLOS (ID_PROTOCOLO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.FORMULARIO_VARIAVEIS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 ALTER TABLE Processos.FORMULARIO_ELEMENTOS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
@@ -782,6 +817,11 @@ ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF add  foreign key (ID_PROTOCOLO_DOC
 ALTER TABLE Processos.PROCESSO_DOCUMENTO add  foreign key (ID_PROTOCOLO_DOCUMENTO_VERSAO) REFERENCES Processos.PROTOCOLO_DOCUMENTO_VERSOES (ID_PROTOCOLO_DOCUMENTO_VERSAO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS add  foreign key (ID_PROTOCOLO_DOCUMENTO_VERSAO) REFERENCES Processos.PROTOCOLO_DOCUMENTO_PDF (ID_PROTOCOLO_DOCUMENTO_VERSAO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX add  foreign key (ID_PROTOCOLO_DOCUMENTO_VERSAO) REFERENCES Processos.PROTOCOLO_DOCUMENTO_VERSOES (ID_PROTOCOLO_DOCUMENTO_VERSAO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX add  foreign key (ID_ARQUIVO_MODELO_DOCX) REFERENCES Docs.ARQUIVO_VERSOES (ID_ARQUIVO_VERSAO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS add  foreign key (ID_PROTOCOLO_DOCUMENTO_VERSAO) REFERENCES Processos.PROTOCOLO_DOCUMENTO_DOCX (ID_PROTOCOLO_DOCUMENTO_VERSAO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS add  foreign key (ID_VARIAVEL) REFERENCES Processos.PROTOCOLO_VARIAVEIS (ID_VARIAVEL)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS add  foreign key (ID_ATRIBUTO) REFERENCES Cadastro.VARIAVEIS_INSTITUICAO (ID_ATRIBUTO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROCESSO_ETAPAS add  foreign key (ID_PROCESSO) REFERENCES Processos.PROCESSOS (ID_PROCESSO)  on update restrict  on delete restrict ;
 

@@ -39,6 +39,11 @@ export default defineConfig(({ mode }) => {
       changeOrigin: true,
       rewrite: () => `${backend.pathname.replace(/\/$/, '')}/upload-arquivo`,
     },
+    '/ArgousForms/modelo-previa': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: () => `${backend.pathname.replace(/\/$/, '')}/modelo-previa`,
+    },
     '/ArgousForms/arquivo-conteudo': {
       target: backend.origin,
       changeOrigin: true,

@@ -20,6 +20,8 @@ import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHTMLNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHtmlCssNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHtmlParteNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPDFNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxCampoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPdfCampoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoVersaoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloEtapaDestinatarioNegocio;
@@ -37,6 +39,8 @@ import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHTML;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHtmlCss;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHtmlParte;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPDF;
+import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocx;
+import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocxCampo;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPdfCampo;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoVersao;
 import br.com.argousForms.model.persistencia.processos.ProtocoloEtapa;
@@ -243,6 +247,7 @@ public final class NovaVersaoProtocoloService {
 					new ProtocoloDocumentoVersaoNegocio( conexao, versao ).insere();
 					UUID idNovo = versao.getIdProtocoloDocumentoVersao();
 					if( "P".equals( versao.getTpModelo() ) ) copiarPdf( conexao, idAnterior, idNovo, agora );
+					else if( "W".equals( versao.getTpModelo() ) ) copiarWord( conexao, idAnterior, idNovo, agora );
 					else if( "H".equals( versao.getTpModelo() ) ) copiarHtml( conexao, idAnterior, idNovo, agora );
 					else throw new ArgousFormsApiException( 409, "MODELO_DESCONHECIDO", "Há um tipo de modelo de documento desconhecido." );
 					ProtocoloVersaoDocumento vinculo = new ProtocoloVersaoDocumento();
@@ -265,6 +270,36 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
+	private void copiarWord( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ARQUIVO_MODELO_DOCX from Processos.PROTOCOLO_DOCUMENTO_DOCX where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw new ArgousFormsApiException( 409, "WORD_AUSENTE", "Modelo Word publicado sem arquivo de origem." );
+				ProtocoloDocumentoDocx word = new ProtocoloDocumentoDocx();
+				word.setIdProtocoloDocumentoVersao( destino );
+				word.setIdArquivoModeloDocx( linha.getObject( 1, UUID.class ) );
+				word.setDtInclusao( agora );
+				new ProtocoloDocumentoDocxNegocio( conexao, word ).insere();
+			}
+		}
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select DS_MARCA, TP_MARCA, ID_VARIAVEL, ID_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) {
+					ProtocoloDocumentoDocxCampo campo = new ProtocoloDocumentoDocxCampo();
+					campo.setIdDocxCampo( UUID.randomUUID() );
+					campo.setIdProtocoloDocumentoVersao( destino );
+					campo.setDsMarca( linhas.getString( 1 ) );
+					campo.setTpMarca( linhas.getString( 2 ) );
+					campo.setIdVariavel( linhas.getObject( 3, UUID.class ) );
+					campo.setIdAtributo( (Integer) linhas.getObject( 4 ) );
+					new ProtocoloDocumentoDocxCampoNegocio( conexao, campo ).insere();
+				}
+			}
+		}
+	}
+
 	private void copiarPdf( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
 
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ARQUIVO_MODELO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
@@ -278,7 +313,7 @@ public final class NovaVersaoProtocoloService {
 				new ProtocoloDocumentoPDFNegocio( conexao, pdf ).insere();
 			}
 		}
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -293,6 +328,7 @@ public final class NovaVersaoProtocoloService {
 					campo.setVlLargura( linhas.getBigDecimal( 6 ) );
 					campo.setVlAltura( linhas.getBigDecimal( 7 ) );
 					campo.setJsApresentacao( linhas.getString( 8 ) );
+					campo.setDsCampoPdf( linhas.getString( 9 ) );
 					new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).insere();
 				}
 			}
@@ -345,7 +381,7 @@ public final class NovaVersaoProtocoloService {
 
 		Map<UUID, UUID> etapas = new HashMap<>();
 		Map<UUID, UUID> saidas = new HashMap<>();
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -369,6 +405,8 @@ public final class NovaVersaoProtocoloService {
 					etapa.setVlAltura( linhas.getObject( 16 ) == null ? null : linhas.getInt( 16 ) );
 					etapa.setNrPosicaoFimX( linhas.getObject( 17 ) == null ? null : linhas.getInt( 17 ) );
 					etapa.setNrPosicaoFimY( linhas.getObject( 18 ) == null ? null : linhas.getInt( 18 ) );
+					etapa.setTpLadoEntrada( linhas.getString( 19 ) );
+					etapa.setTpLadoSaida( linhas.getString( 20 ) );
 					etapa.setTxScriptInicializacao( linhas.getString( 7 ) );
 					etapa.setTxScriptFinalizacao( linhas.getString( 8 ) );
 					UUID saida = linhas.getObject( 9, UUID.class );

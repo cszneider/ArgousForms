@@ -11,36 +11,25 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.Iterator;
-import java.util.List;
 import java.util.UUID;
 
 import jakarta.servlet.ServletContext;
 
-import org.bson.Document;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import com.mongodb.client.MongoCollection;
-import com.mongodb.client.model.IndexOptions;
-import com.mongodb.client.model.ReplaceOptions;
-import static com.mongodb.client.model.Filters.eq;
-import static com.mongodb.client.model.Filters.and;
-import static com.mongodb.client.model.Filters.gt;
-import static com.mongodb.client.model.Indexes.ascending;
-
 import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.auth.AutenticacaoLocalService;
-import br.com.argousForms.documentos.MongoArmazenamento;
+import br.com.argousForms.model.negocio.cadastro.IntegracaoConsultaNegocio;
+import br.com.argousForms.model.persistencia.cadastro.IntegracaoConsulta;
+import br.com.argousForms.model.persistencia.cadastro.IntegracaoConsultaLocalizador;
 import quatro.sql.Conexao;
 import quatro.sql.PoolDeConexoes;
+import quatro.util.QtData;
 
 /** GET_DATA: consulta assinada e cache por Protocolo, sem executar scripts de formulário. */
 public final class IntegracaoService {
 
-	private static volatile boolean indiceCachePreparado;
 	private final HttpClient cliente = HttpClient.newBuilder().connectTimeout( Duration.ofSeconds( 3 ) )
 		.followRedirects( HttpClient.Redirect.NEVER ).build();
 
@@ -65,11 +54,35 @@ public final class IntegracaoService {
 
 	public JSONObject testar( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idProtocolo, String codigo, JSONObject parametros ) throws Exception {
 
-		exigirDesenvolvedor( usuario );
-		if( codigo == null || !codigo.matches( "[A-Za-z][A-Za-z0-9_.-]{0,99}" ) || parametros == null ) {
-			throw new ArgousFormsApiException( 400, "INTEGRACAO_INVALIDA", "Informe o código e os parâmetros JSON da consulta." );
+		if( !usuario.papeis().contains( "DESENVOLVEDOR" ) ) {
+			if( idProtocolo == null || !( usuario.papeis().contains( "MODELADOR" ) || usuario.papeis().contains( "CRIADOR_DE_PROTOCOLOS" ) ) ) exigirDesenvolvedor( usuario );
+			try ( Conexao conexao = PoolDeConexoes.getConexao(); PreparedStatement consulta = conexao.getConnection().prepareStatement( "select 1 from Processos.PROTOCOLOS p join Processos.PROTOCOLO_VERSOES v on v.ID_PROTOCOLO = p.ID_PROTOCOLO where p.ID_PROTOCOLO = ? and p.ID_USUARIO_CRIADOR = ? and v.NR_VERSAO = -1 and v.ID_USUARIO_RESPONSAVEL = ?" ) ) {
+				consulta.setObject( 1, idProtocolo );
+				consulta.setObject( 2, usuario.idUsuario() );
+				consulta.setObject( 3, usuario.idUsuario() );
+				try ( ResultSet linha = consulta.executeQuery() ) {
+					if( !linha.next() ) throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Este rascunho não está disponível para seu usuário." );
+				}
+			}
 		}
+		return consultar( usuario, contexto, idProtocolo, null, codigo, parametros );
+	}
 
+	public JSONObject consultarDadoErp( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idProtocolo, UUID idProcesso, String codigo, JSONObject parametros ) throws Exception {
+
+		return consultar( usuario, contexto, idProtocolo, idProcesso, codigo, parametros );
+	}
+
+	private JSONObject consultar( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idProtocolo, UUID idProcesso, String codigo, JSONObject parametros ) throws Exception {
+
+		if( codigo == null || !codigo.matches( "[A-Za-z][A-Za-z0-9_.-]{0,99}" ) || parametros == null || parametros.length() != 1 ) {
+			throw new ArgousFormsApiException( 400, "INTEGRACAO_INVALIDA", "Informe o código e uma única chave da consulta." );
+		}
+		String nomeChave = String.valueOf( parametros.keys().next() );
+		String chave = parametros.optString( nomeChave, "" ).strip();
+		if( chave.isEmpty() || chave.length() > 255 ) throw new ArgousFormsApiException( 400, "CHAVE_INVALIDA", "Informe uma chave de até 255 caracteres." );
+
+		UUID idRequisicao = UUID.randomUUID();
 		String principal;
 		String alternativo;
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
@@ -81,53 +94,49 @@ public final class IntegracaoService {
 			}
 		}
 		if( principal == null || principal.isBlank() ) throw new ArgousFormsApiException( 503, "WEBHOOK_NAO_CONFIGURADO", "Configure o webhook da instituição." );
-		if( idProtocolo == null ) return consultarWebhook( principal, alternativo, null, codigo, parametros );
-
-		String chaveCache = WebhookHmac.sha256( ( idProtocolo + "\n" + codigo + "\n" + canonico( parametros ) ).getBytes( StandardCharsets.UTF_8 ) );
-		try ( MongoArmazenamento mongo = new MongoArmazenamento( contexto ) ) {
-			MongoCollection<Document> colecao = mongo.colecaoCacheIntegracao();
-			prepararIndiceCache( colecao );
-			Document existente = colecao.find( eq( "_id", chaveCache ) ).first();
-			if( existente != null && existente.getDate( "expiresAt" ) != null && existente.getDate( "expiresAt" ).toInstant().isAfter( Instant.now() ) ) {
-				return new JSONObject( existente.getString( "resposta" ) ).put( "origem", "cache" );
+		String idCache = WebhookHmac.sha256( ( idProtocolo + "\n" + codigo + "\n" + chave ).getBytes( StandardCharsets.UTF_8 ) );
+		registrarInicio( idRequisicao, usuario, idProtocolo, idProcesso, codigo );
+		try {
+			CacheIntegracaoService cache = new CacheIntegracaoService();
+			try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+				JSONObject existente = cache.buscar( conexao, idCache );
+				if( existente != null ) {
+					registrarFim( idRequisicao, "C", idCache, null );
+					return existente.put( "origem", "cache" ).put( "idRequisicao", idRequisicao.toString() );
+				}
 			}
-
-			JSONObject resposta = consultarWebhook( principal, alternativo, idProtocolo, codigo, parametros );
+			JSONObject resposta = consultarWebhook( principal, alternativo, idProtocolo, codigo, parametros, idRequisicao.toString() );
 			Instant validade = validade( resposta );
+			String gravado = null;
 			if( resposta.optBoolean( "status" ) && validade != null && validade.isAfter( Instant.now() ) ) {
-				Document registro = new Document( "_id", chaveCache ).append( "idProtocolo", idProtocolo.toString() )
-					.append( "codigo", codigo ).append( "resposta", resposta.toString() ).append( "expiresAt", Date.from( validade ) );
-				colecao.replaceOne( eq( "_id", chaveCache ), registro, new ReplaceOptions().upsert( true ) );
+				try ( Conexao conexao = PoolDeConexoes.getConexao() ) { cache.guardar( conexao, idCache, idProtocolo, codigo, chave, resposta, validade ); }
+				gravado = idCache;
 			}
+			registrarFim( idRequisicao, resposta.optBoolean( "status" ) ? "S" : "N", gravado, null );
 			return resposta;
+		} catch ( Exception e ) {
+			try { registrarFim( idRequisicao, "E", null, e instanceof ArgousFormsApiException api ? api.getCodigoErro() : "INTEGRACAO_FALHOU" ); }
+			catch ( Exception falhaLog ) { e.addSuppressed( falhaLog ); }
+			throw e;
 		}
 	}
 
 	public JSONObject listarCache( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idProtocolo ) throws Exception {
 
 		exigirDesenvolvedor( usuario );
-		try ( Conexao conexao = PoolDeConexoes.getConexao() ) { verificarProtocolo( conexao, idProtocolo ); }
-		JSONArray itens = new JSONArray();
-		try ( MongoArmazenamento mongo = new MongoArmazenamento( contexto ) ) {
-			MongoCollection<Document> colecao = mongo.colecaoCacheIntegracao();
-			prepararIndiceCache( colecao );
-			for( Document entrada : colecao.find( and( eq( "idProtocolo", idProtocolo.toString() ), gt( "expiresAt", new Date() ) ) ).sort( ascending( "expiresAt" ) ).limit( 100 ) ) {
-				itens.put( new JSONObject().put( "idCache", entrada.getString( "_id" ) ).put( "codigo", entrada.getString( "codigo" ) )
-					.put( "validadeCacheEm", entrada.getDate( "expiresAt" ).toInstant().toString() )
-					.put( "resposta", new JSONObject( entrada.getString( "resposta" ) ) ) );
-			}
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			verificarProtocolo( conexao, idProtocolo );
+			return new CacheIntegracaoService().listar( conexao, idProtocolo );
 		}
-		return new JSONObject().put( "itens", itens ).put( "limite", 100 );
 	}
 
 	public JSONObject invalidarCache( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idProtocolo, String idCache ) throws Exception {
 
 		exigirDesenvolvedor( usuario );
 		if( idCache == null || !idCache.matches( "[0-9a-f]{64}" ) ) throw new ArgousFormsApiException( 400, "CACHE_INVALIDO", "Informe uma entrada de cache válida." );
-		try ( Conexao conexao = PoolDeConexoes.getConexao() ) { verificarProtocolo( conexao, idProtocolo ); }
-		try ( MongoArmazenamento mongo = new MongoArmazenamento( contexto ) ) {
-			long excluidos = mongo.colecaoCacheIntegracao().deleteOne( and( eq( "_id", idCache ), eq( "idProtocolo", idProtocolo.toString() ) ) ).getDeletedCount();
-			return new JSONObject().put( "invalidado", excluidos == 1 );
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			verificarProtocolo( conexao, idProtocolo );
+			return new JSONObject().put( "invalidado", new CacheIntegracaoService().invalidar( conexao, idProtocolo, idCache ) );
 		}
 	}
 
@@ -141,9 +150,51 @@ public final class IntegracaoService {
 		}
 	}
 
-	private JSONObject consultarWebhook( String principal, String alternativo, UUID idProtocolo, String codigo, JSONObject parametros ) throws Exception {
+	private void registrarInicio( UUID idRequisicao, AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idProcesso, String codigo ) throws Exception {
 
-		String id = UUID.randomUUID().toString();
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				IntegracaoConsulta registro = new IntegracaoConsulta();
+				registro.setIdRequisicao( idRequisicao );
+				registro.setDtInicio( new QtData( Instant.now().toEpochMilli() ) );
+				registro.setIdUsuarioOrigem( usuario.idUsuario() );
+				registro.setIdProtocolo( idProtocolo );
+				registro.setIdProcesso( idProcesso );
+				registro.setTpOrigem( "U" );
+				registro.setCdAcao( "GET_DATA" );
+				registro.setCdConsulta( codigo );
+				registro.setTpResultado( "P" );
+				new IntegracaoConsultaNegocio( conexao, registro ).insere();
+				conexao.commit();
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	private void registrarFim( UUID idRequisicao, String resultado, String idCache, String erro ) throws Exception {
+
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				IntegracaoConsulta registro = IntegracaoConsultaLocalizador.buscaIntegracaoConsulta( conexao, idRequisicao );
+				registro.setDtFim( new QtData( Instant.now().toEpochMilli() ) );
+				registro.setTpResultado( resultado );
+				registro.setIdCache( idCache );
+				registro.setCdErro( erro );
+				new IntegracaoConsultaNegocio( conexao, registro ).altera();
+				conexao.commit();
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	private JSONObject consultarWebhook( String principal, String alternativo, UUID idProtocolo, String codigo, JSONObject parametros, String id ) throws Exception {
+
 		try {
 			try { return chamar( principal, id, idProtocolo, codigo, parametros ).put( "origem", "webhook" ); }
 			catch ( IOException e ) {
@@ -154,17 +205,6 @@ public final class IntegracaoService {
 			throw new ArgousFormsApiException( 502, "WEBHOOK_INDISPONIVEL", "O webhook não respondeu. Referência: " + id );
 		} catch ( SecurityException e ) {
 			throw new ArgousFormsApiException( 502, "WEBHOOK_ASSINATURA_INVALIDA", "A assinatura da resposta do webhook é inválida. Referência: " + id );
-		}
-	}
-
-	private void prepararIndiceCache( MongoCollection<Document> colecao ) {
-
-		if( indiceCachePreparado ) return;
-		synchronized ( IntegracaoService.class ) {
-			if( indiceCachePreparado ) return;
-			colecao.createIndex( ascending( "expiresAt" ), new IndexOptions().expireAfter( 0L, java.util.concurrent.TimeUnit.SECONDS ) );
-			colecao.createIndex( ascending( "idProtocolo", "expiresAt" ) );
-			indiceCachePreparado = true;
 		}
 	}
 
@@ -210,25 +250,6 @@ public final class IntegracaoService {
 		if( informada.isBlank() ) return null;
 		try { return Instant.parse( informada ); }
 		catch ( Exception e ) { throw new ArgousFormsApiException( 502, "WEBHOOK_VALIDADE_INVALIDA", "A validade do cache deve ser um instante ISO-8601." ); }
-	}
-
-	private String canonico( Object valor ) throws Exception {
-
-		if( valor instanceof JSONObject objeto ) {
-			List<String> chaves = new ArrayList<>();
-			Iterator<?> iterador = objeto.keys();
-			while( iterador.hasNext() ) chaves.add( String.valueOf( iterador.next() ) );
-			chaves.sort( String::compareTo );
-			List<String> partes = new ArrayList<>();
-			for( String chave : chaves ) partes.add( JSONObject.quote( chave ) + ":" + canonico( objeto.opt( chave ) ) );
-			return "{" + String.join( ",", partes ) + "}";
-		}
-		if( valor instanceof JSONArray lista ) {
-			List<String> partes = new ArrayList<>();
-			for( int i = 0; i < lista.length(); i++ ) partes.add( canonico( lista.opt( i ) ) );
-			return "[" + String.join( ",", partes ) + "]";
-		}
-		return JSONObject.valueToString( valor );
 	}
 
 	private void exigirDesenvolvedor( AutenticacaoLocalService.Usuario usuario ) throws ArgousFormsApiException {

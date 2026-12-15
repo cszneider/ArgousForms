@@ -6,6 +6,11 @@ import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { formatarValorExemplo, normalizarValorTexto } from '../protocolos/variavel-texto.js';
 
+function textoNoCaminho(raiz, caminho) {
+  const valor = String(caminho || '').split('.').reduce((atual, parte) => atual && typeof atual === 'object' ? atual[parte] : undefined, raiz);
+  return valor == null || typeof valor === 'object' ? null : String(valor);
+}
+
 function valorInicial(campo) {
   if (campo.tipo === 'C') return Array.isArray(campo.valor) ? campo.valor : [];
   if (campo.tipo === 'V') return campo.valor == null ? { moeda: campo.moeda || '', valor: '' } : { moeda: campo.moeda || '', valor: String(campo.valor) };
@@ -23,6 +28,7 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
   const [errosCampos, setErrosCampos] = useState({});
   const [alterado, setAlterado] = useState(false);
   const [confirmarFinalizacao, setConfirmarFinalizacao] = useState(false);
+  const [erpFalhou, setErpFalhou] = useState({});
 
   async function carregar() {
     setCarregando(true);
@@ -99,16 +105,59 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
     finally { setGravando(false); }
   }
 
+  function marcarErp(itens, mensagem, falhou) {
+    setErrosCampos((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, mensagem])) }));
+    setErpFalhou((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, falhou])) }));
+  }
+
+  async function buscarErp(campoChave, chaveInformada) {
+    const chave = String(chaveInformada ?? valores[campoChave.id] ?? '').trim();
+    const dependentes = (etapa?.campos || []).filter((item) => item.definicao?.erp?.idVariavelChave === campoChave.id);
+    if (!dependentes.length || !chave) return;
+    const grupos = new Map();
+    for (const item of dependentes) {
+      const consulta = item.definicao.erp.consulta;
+      if (!grupos.has(consulta)) grupos.set(consulta, []);
+      grupos.get(consulta).push(item);
+    }
+    for (const [consulta, itens] of grupos) {
+      try {
+        const resposta = await executar('CONSULTAR_DADO_ERP', { idEtapa, codigo: consulta, parametros: { [campoChave.codigo]: chave } });
+        if (resposta?.status === false || !resposta?.dados) { marcarErp(itens, t('Não encontrado no ERP'), false); continue; }
+        const preenchidos = {};
+        const erros = {};
+        for (const item of itens) {
+          const texto = textoNoCaminho(resposta.dados, item.definicao.erp.caminho);
+          if (texto == null) erros[item.id] = t('Não encontrado no ERP');
+          else preenchidos[item.id] = texto;
+        }
+        if (Object.keys(preenchidos).length) {
+          setAlterado(true);
+          setValores((anteriores) => ({ ...anteriores, ...preenchidos }));
+        }
+        setErrosCampos((anteriores) => ({ ...anteriores, ...erros, ...Object.fromEntries(Object.keys(preenchidos).map((id) => [id, ''])) }));
+        setErpFalhou((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, false])) }));
+      } catch (falha) {
+        marcarErp(itens, t(falha.codigo === 'NAO_ENCONTRADO' ? 'Não encontrado no ERP' : 'ERP indisponível, tente de novo'), falha.codigo !== 'NAO_ENCONTRADO');
+      }
+    }
+  }
+
   function campoVisual(campo) {
-    const editavel = etapa.podeEditar && campo.acesso === 'E';
+    const peloErp = Boolean(campo.definicao?.erp?.consulta);
+    const editavel = etapa.podeEditar && campo.acesso === 'E' && !peloErp;
     const valor = valores[campo.id];
     const alterar = (novo) => {
       if (JSON.stringify(novo) !== JSON.stringify(valor)) setAlterado(true);
       setValores((anteriores) => ({ ...anteriores, [campo.id]: novo }));
       setErrosCampos((anteriores) => ({ ...anteriores, [campo.id]: '' }));
     };
-    const ajuda = errosCampos[campo.id] || campo.textoAjuda || (campo.preenchidoEm ? `${t('Já preenchido em')} ${campo.preenchidoEm}` : '')
+    const ajuda = errosCampos[campo.id] || (peloErp ? t('Preenchido pelo ERP') : '') || campo.textoAjuda || (campo.preenchidoEm ? `${t('Já preenchido em')} ${campo.preenchidoEm}` : '')
       || (campo.acesso === 'L' ? t('Somente leitura') : '');
+    const repetirErp = erpFalhou[campo.id] ? <Button size="small" onClick={() => {
+      const origem = etapa.campos?.find((item) => item.id === campo.definicao?.erp?.idVariavelChave);
+      if (origem) buscarErp(origem);
+    }}>{t('Tentar de novo')}</Button> : null;
     if (campo.tipo === 'O' || campo.tipo === 'C') {
       const opcoesDefinidas = campo.definicao?.opcoes || [];
       const codigosAnteriores = campo.tipo === 'O' ? [valor] : Array.isArray(valor) ? valor : [];
@@ -122,33 +171,35 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
           <FormControl fullWidth size="small" error={Boolean(errosCampos[campo.id])}>
             <InputLabel id={`opcao-${campo.id}`}>{t('Escolha uma opção')}</InputLabel>
             <Select labelId={`opcao-${campo.id}`} label={t('Escolha uma opção')} value={valor || ''} disabled={!editavel}
-              onChange={(evento) => alterar(evento.target.value)}>
+              onChange={(evento) => alterar(evento.target.value)} onBlur={() => buscarErp(campo, valor)}>
               {!campo.obrigatorio && <MenuItem value="">{t('Nenhuma opção')}</MenuItem>}
               {opcoes.map((opcao) => <MenuItem key={opcao.codigo} value={opcao.codigo} disabled={opcao.ativa === false}>{opcao.rotulo}</MenuItem>)}
             </Select>
           </FormControl> : campo.tipo === 'O' ? <>
-            <RadioGroup value={valor || ''} onChange={(evento) => alterar(evento.target.value)}>
+            <RadioGroup value={valor || ''} onChange={(evento) => alterar(evento.target.value)} onBlur={() => buscarErp(campo, valor)}>
               {!campo.obrigatorio && <FormControlLabel value="" control={<Radio disabled={!editavel} />} label={t('Nenhuma opção')} />}
               {opcoes.map((opcao) => <FormControlLabel key={opcao.codigo} value={opcao.codigo}
                 control={<Radio disabled={!editavel || opcao.ativa === false} />} label={opcao.rotulo} />)}
             </RadioGroup>
-          </> : <FormGroup>
+          </> : <FormGroup onBlur={() => buscarErp(campo, valor)}>
             {opcoes.map((opcao) => <FormControlLabel key={opcao.codigo}
               control={<Checkbox checked={multiplas.includes(opcao.codigo)} disabled={!editavel}
                 onChange={(evento) => alterar(evento.target.checked ? [...multiplas, opcao.codigo] : multiplas.filter((codigo) => codigo !== opcao.codigo))} />}
               label={opcao.rotulo} />)}
           </FormGroup>}
         {ajuda && <FormHelperText error={Boolean(errosCampos[campo.id])}>{ajuda}</FormHelperText>}
+        {repetirErp}
       </fieldset>;
     }
     if (campo.tipo === 'B') return <div key={campo.id}>
-      <FormControlLabel control={<Switch checked={valor === true} disabled={!editavel} onChange={(evento) => alterar(evento.target.checked)} />} label={campo.nome} />
+      <FormControlLabel control={<Switch checked={valor === true} disabled={!editavel} onChange={(evento) => alterar(evento.target.checked)} onBlur={() => buscarErp(campo, valor)} />} label={campo.nome} />
       {ajuda && <FormHelperText error={Boolean(errosCampos[campo.id])}>{ajuda}</FormHelperText>}
+      {repetirErp}
     </div>;
     if (campo.tipo === 'V') return <div key={campo.id} style={{ display: 'flex', gap: 12 }}>
       <TextField label={`${campo.nome} · ${t('Moeda')}`} value={valor?.moeda || ''} disabled={!editavel} onChange={(evento) => alterar({ ...valor, moeda: evento.target.value.toUpperCase() })} inputProps={{ maxLength: 3 }} sx={{ width: 120 }} />
       <TextField label={t('Valor')} value={valor?.valor || ''} disabled={!editavel} onChange={(evento) => alterar({ ...valor, valor: evento.target.value })}
-        helperText={ajuda} error={Boolean(errosCampos[campo.id])} fullWidth />
+        onBlur={() => buscarErp(campo, valor?.valor)} helperText={<>{ajuda}{repetirErp}</>} error={Boolean(errosCampos[campo.id])} fullWidth />
     </div>;
     const tipoHtml = { I: 'number', R: 'number', D: 'date' }[campo.tipo] || 'text';
     const mascara = campo.tipo === 'S' ? campo.definicao?.texto?.mascara || '' : '';
@@ -158,14 +209,18 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       onChange={(evento) => alterar(evento.target.value)} InputLabelProps={campo.tipo === 'D' ? { shrink: true } : undefined}
       onFocus={() => setCampoEmEdicao(campo.id)} onBlur={() => {
         setCampoEmEdicao('');
-        if (campo.tipo !== 'S' || !valor) return;
-        const resultado = normalizarValorTexto(valor, campo.definicao);
-        if (resultado.erro) setErrosCampos((anteriores) => ({ ...anteriores, [campo.id]: resultado.erro }));
-        else alterar(resultado.valor);
+        if (campo.tipo === 'S' && valor) {
+          const resultado = normalizarValorTexto(valor, campo.definicao);
+          if (resultado.erro) { setErrosCampos((anteriores) => ({ ...anteriores, [campo.id]: resultado.erro })); return; }
+          alterar(resultado.valor);
+          buscarErp(campo, resultado.valor);
+          return;
+        }
+        buscarErp(campo, valor);
       }}
       inputProps={campo.tipo === 'R' ? { step: 'any' } : undefined}
       error={Boolean(errosCampos[campo.id])}
-      helperText={ajuda || (campo.tipo === 'H' ? 'HH:mm:ss-03:00' : campo.tipo === 'T' ? 'AAAA-MM-DDTHH:mm:ss-03:00' : undefined)} />;
+      helperText={<>{ajuda || (campo.tipo === 'H' ? 'HH:mm:ss-03:00' : campo.tipo === 'T' ? 'AAAA-MM-DDTHH:mm:ss-03:00' : '')}{repetirErp}</>} />;
   }
 
   return <Dialog open={Boolean(idEtapa)} onClose={aoFechar} fullWidth maxWidth="md">
