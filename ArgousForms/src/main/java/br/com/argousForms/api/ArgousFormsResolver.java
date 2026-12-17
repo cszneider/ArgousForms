@@ -394,9 +394,19 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "SALVAR_DADOS_PROTOCOLO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarDados( usuario, uuidObrigatorio( dados, "idProtocolo" ),
-				dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), dados.optBoolean( "gestorFinaliza", true ),
+				dados.has( "titulo" ) ? dados.optString( "titulo", "" ) : null,
+				dados.has( "descricao" ) ? dados.optString( "descricao", "" ) : null,
+				dados.has( "gestorFinaliza" ) ? dados.getBoolean( "gestorFinaliza" ) : null,
 				dados.has( "prefixo" ) ? dados.optString( "prefixo", "" ) : null,
-				dados.has( "sequencia" ) ? dados.optString( "sequencia", "A" ) : null ) );
+				dados.has( "sequencia" ) ? dados.optString( "sequencia", "" ) : null,
+				dados.has( "permiteConvidados" ) ? dados.getBoolean( "permiteConvidados" ) : null ) );
+			return;
+		}
+
+		if( "DEFINIR_ATIVACAO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			if( !dados.has( "ativo" ) ) throw new ArgousFormsApiException( 400, "ATIVACAO_OBRIGATORIA", "Informe se o Protocolo ficará ativo." );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.definirAtivacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getBoolean( "ativo" ) ) );
 			return;
 		}
 
@@ -657,6 +667,13 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "SALVAR_CAMPOS_MODELO_PDF".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarCamposPdf( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ) ) );
+			return;
+		}
+
+		if( "ATUALIZAR_ESPACOS_MODELO_PDF".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.atualizarEspacosPdf( usuario,
 				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ) ) );
 			return;
 		}

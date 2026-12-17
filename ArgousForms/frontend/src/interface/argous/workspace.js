@@ -1284,7 +1284,7 @@ export default function Workspace() {
                   dispatch({ field: 'processoNotificacao', value: idProcesso }); navigate('processes');
                 }} aoAbrirTarefas={() => navigate('tasks')} />}
                 {(view === 'protocols' || view === 'protocols-new') && protocolCreator && <ProtocolosNovo key={usuario?.idUsuario || person.id} usuarioId={usuario?.idUsuario || person.id} usuarioPapeis={usuario?.papeis || []}
-                  aoEditorAlterado={aoEditorProtocoloNovoAlterado} />}
+                  aoEditorAlterado={aoEditorProtocoloNovoAlterado} aoAbrirGestaoDocumentos={() => navigate('documents')} />}
                 {view === 'templates' && designer && (
                   <>
                     <div className="page-heading">

@@ -2,6 +2,7 @@ package br.com.argousForms.processos;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -69,41 +70,89 @@ public final class PdfProcessoRenderer {
 		PDRectangle area = pagina.getCropBox();
 		JSONObject estilo = campo.apresentacao() == null ? new JSONObject() : campo.apresentacao();
 		float tamanho = (float) estilo.optDouble( "tamanho", 12 );
-		if( tamanho <= 0 || tamanho > campo.altura() || campo.x() < 0 || campo.y() < 0
+		if( !Float.isFinite( tamanho ) || tamanho <= 0 || campo.largura() <= 0 || campo.altura() <= 0 || campo.x() < 0 || campo.y() < 0
 			|| campo.x() + campo.largura() > area.getWidth() + 0.01f || campo.y() + campo.altura() > area.getHeight() + 0.01f ) {
 			throw new ArgousFormsApiException( 409, "CAMPO_MODELO_INVALIDO", "Um campo do modelo não cabe na página PDF." );
 		}
 		String valor = campo.valor() == null ? "" : campo.valor();
 		if( valor.isEmpty() ) return;
-		if( valor.indexOf( '\n' ) >= 0 || valor.indexOf( '\r' ) >= 0 ) {
-			throw new ArgousFormsApiException( 409, "VALOR_PDF_INVALIDO", "Um valor do documento contém quebra de linha." );
-		}
 		PDType1Font fonte = fonte( estilo );
-		float largura;
-		try { largura = fonte.getStringWidth( valor ) * tamanho / 1000f; }
-		catch ( IllegalArgumentException | IOException e ) {
-			throw new ArgousFormsApiException( 409, "CARACTERE_PDF_INVALIDO", "Um valor contém caracteres não suportados pela fonte do modelo." );
+		String excesso = estilo.optString( "excesso", "REDUZIR" );
+		List<String> linhas = "QUEBRAR".equals( excesso ) ? quebrar( valor, fonte, tamanho, campo.largura() ) : List.of( valor.replace( '\r', ' ' ).replace( '\n', ' ' ) );
+		if( "REDUZIR".equals( excesso ) ) {
+			float minimo = Math.min( tamanho, 6f );
+			while( tamanho > minimo && ( largura( fonte, linhas.get( 0 ), tamanho ) > campo.largura() || tamanho > campo.altura() ) ) tamanho = Math.max( minimo, tamanho - 0.25f );
 		}
-		if( largura > campo.largura() ) throw new ArgousFormsApiException( 409, "VALOR_PDF_EXTENSO", "Um valor não cabe no campo do documento PDF." );
 
 		int[] cor = cor( estilo.optString( "cor", "#000000" ) );
 		float x = area.getLowerLeftX() + campo.x();
-		float y = area.getUpperRightY() - campo.y() - tamanho;
+		float topo = area.getUpperRightY() - campo.y();
+		float entreLinhas = tamanho * 1.2f;
+		float alturaTexto = tamanho + ( linhas.size() - 1 ) * entreLinhas;
+		float deslocamento = switch( estilo.optString( "vertical", "B" ) ) {
+			case "T" -> 0;
+			case "B" -> Math.max( 0, campo.altura() - alturaTexto );
+			default -> Math.max( 0, ( campo.altura() - alturaTexto ) / 2f );
+		};
+		float descendente = Math.max( 0f, -fonte.getFontDescriptor().getDescent() * tamanho / 1000f );
 		try ( PDPageContentStream conteudo = new PDPageContentStream( documento, pagina, PDPageContentStream.AppendMode.APPEND, true, true ) ) {
+			conteudo.addRect( x, topo - campo.altura() - descendente, campo.largura(), campo.altura() + descendente );
+			conteudo.clip();
 			conteudo.setNonStrokingColor( cor[ 0 ] / 255f, cor[ 1 ] / 255f, cor[ 2 ] / 255f );
-			conteudo.beginText();
-			conteudo.setFont( fonte, tamanho );
-			conteudo.newLineAtOffset( x, y );
-			conteudo.showText( valor );
-			conteudo.endText();
-			if( estilo.optBoolean( "sublinhado" ) ) {
-				conteudo.setStrokingColor( cor[ 0 ] / 255f, cor[ 1 ] / 255f, cor[ 2 ] / 255f );
-				conteudo.setLineWidth( Math.max( 0.5f, tamanho / 18f ) );
-				conteudo.moveTo( x, y - 1.5f );
-				conteudo.lineTo( x + largura, y - 1.5f );
-				conteudo.stroke();
+			for( int indice = 0; indice < linhas.size(); indice++ ) {
+				String linha = linhas.get( indice );
+				if( linha.isEmpty() ) continue;
+				float largura = largura( fonte, linha, tamanho );
+				float alinhamento = switch( estilo.optString( "alinhamento", "E" ) ) {
+					case "C" -> ( campo.largura() - largura ) / 2f;
+					case "D" -> campo.largura() - largura;
+					default -> 0;
+				};
+				float inicio = x + Math.max( 0, alinhamento );
+				float y = topo - deslocamento - tamanho - indice * entreLinhas;
+				conteudo.beginText();
+				conteudo.setFont( fonte, tamanho );
+				conteudo.newLineAtOffset( inicio, y );
+				conteudo.showText( linha );
+				conteudo.endText();
+				if( estilo.optBoolean( "sublinhado" ) ) {
+					conteudo.setStrokingColor( cor[ 0 ] / 255f, cor[ 1 ] / 255f, cor[ 2 ] / 255f );
+					conteudo.setLineWidth( Math.max( 0.5f, tamanho / 18f ) );
+					conteudo.moveTo( inicio, y - 1.5f );
+					conteudo.lineTo( inicio + largura, y - 1.5f );
+					conteudo.stroke();
+				}
 			}
 		}
+	}
+
+	private float largura( PDType1Font fonte, String valor, float tamanho ) throws Exception {
+
+		try { return fonte.getStringWidth( valor ) * tamanho / 1000f; }
+		catch ( IllegalArgumentException | IOException e ) {
+			throw new ArgousFormsApiException( 409, "CARACTERE_PDF_INVALIDO", "Um valor contém caracteres não suportados pela fonte do modelo." );
+		}
+	}
+
+	private List<String> quebrar( String valor, PDType1Font fonte, float tamanho, float limite ) throws Exception {
+
+		List<String> linhas = new ArrayList<>();
+		for( String paragrafo : valor.replace( "\r\n", "\n" ).replace( '\r', '\n' ).split( "\n", -1 ) ) {
+			String atual = "";
+			for( String palavra : paragrafo.split( "\\s+" ) ) {
+				if( palavra.isEmpty() ) continue;
+				String tentativa = atual.isEmpty() ? palavra : atual + " " + palavra;
+				if( largura( fonte, tentativa, tamanho ) <= limite ) { atual = tentativa; continue; }
+				if( !atual.isEmpty() ) { linhas.add( atual ); atual = ""; }
+				for( int indice = 0; indice < palavra.length(); indice++ ) {
+					String proxima = atual + palavra.charAt( indice );
+					if( !atual.isEmpty() && largura( fonte, proxima, tamanho ) > limite ) { linhas.add( atual ); atual = ""; }
+					atual += palavra.charAt( indice );
+				}
+			}
+			linhas.add( atual );
+		}
+		return linhas;
 	}
 
 	private PDType1Font fonte( JSONObject estilo ) throws ArgousFormsApiException {

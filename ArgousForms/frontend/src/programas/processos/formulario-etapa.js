@@ -5,6 +5,7 @@ import { Alert, Button, Checkbox, CircularProgress, Dialog, DialogActions, Dialo
 import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { formatarValorExemplo, normalizarValorTexto } from '../protocolos/variavel-texto.js';
+import '../protocolos/formulario-container.css';
 
 function textoNoCaminho(raiz, caminho) {
   const valor = String(caminho || '').split('.').reduce((atual, parte) => atual && typeof atual === 'object' ? atual[parte] : undefined, raiz);
@@ -110,6 +111,12 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
     setErpFalhou((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, falhou])) }));
   }
 
+  function limparValoresErp(itens) {
+    if (!itens.length) return;
+    setAlterado(true);
+    setValores((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, valorInicial(item)])) }));
+  }
+
   async function buscarErp(campoChave, chaveInformada) {
     const chave = String(chaveInformada ?? valores[campoChave.id] ?? '').trim();
     const dependentes = (etapa?.campos || []).filter((item) => item.definicao?.erp?.idVariavelChave === campoChave.id);
@@ -123,22 +130,28 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
     for (const [consulta, itens] of grupos) {
       try {
         const resposta = await executar('CONSULTAR_DADO_ERP', { idEtapa, codigo: consulta, parametros: { [campoChave.codigo]: chave } });
-        if (resposta?.status === false || !resposta?.dados) { marcarErp(itens, t('Não encontrado no ERP'), false); continue; }
-        const preenchidos = {};
+        if (resposta?.status === false || !resposta?.dados) {
+          limparValoresErp(itens);
+          marcarErp(itens, t('Não encontrado no ERP'), false);
+          continue;
+        }
+        const atualizados = {};
         const erros = {};
         for (const item of itens) {
           const texto = textoNoCaminho(resposta.dados, item.definicao.erp.caminho);
-          if (texto == null) erros[item.id] = t('Não encontrado no ERP');
-          else preenchidos[item.id] = texto;
+          if (texto == null) {
+            erros[item.id] = t('Não encontrado no ERP');
+            atualizados[item.id] = valorInicial(item);
+          } else atualizados[item.id] = texto;
         }
-        if (Object.keys(preenchidos).length) {
-          setAlterado(true);
-          setValores((anteriores) => ({ ...anteriores, ...preenchidos }));
-        }
-        setErrosCampos((anteriores) => ({ ...anteriores, ...erros, ...Object.fromEntries(Object.keys(preenchidos).map((id) => [id, ''])) }));
+        setAlterado(true);
+        setValores((anteriores) => ({ ...anteriores, ...atualizados }));
+        setErrosCampos((anteriores) => ({ ...anteriores, ...erros, ...Object.fromEntries(itens.filter((item) => !erros[item.id]).map((item) => [item.id, ''])) }));
         setErpFalhou((anteriores) => ({ ...anteriores, ...Object.fromEntries(itens.map((item) => [item.id, false])) }));
       } catch (falha) {
-        marcarErp(itens, t(falha.codigo === 'NAO_ENCONTRADO' ? 'Não encontrado no ERP' : 'ERP indisponível, tente de novo'), falha.codigo !== 'NAO_ENCONTRADO');
+        const naoEncontrado = falha.codigo === 'NAO_ENCONTRADO';
+        if (naoEncontrado) limparValoresErp(itens);
+        marcarErp(itens, t(naoEncontrado ? 'Não encontrado no ERP' : 'ERP indisponível, tente de novo'), !naoEncontrado);
       }
     }
   }
@@ -236,6 +249,15 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
           if (item.tipo === 'S') return <h3 key={`item-${indice}`}>{item.titulo}</h3>;
           if (item.tipo === 'T') return <p key={`item-${indice}`} style={{ margin: 0 }}>{item.conteudo}</p>;
           if (item.tipo === 'D') return <hr key={`item-${indice}`} style={{ width: '100%', border: 0, borderTop: '1px solid #cbd5d0' }} />;
+          if (item.tipo === 'C') {
+            const colunas = item.divisao === '1' ? '1fr 2fr' : item.divisao === '3' ? '2fr 1fr' : '1fr 1fr';
+            return <div key={`item-${indice}`} className="formulario-container-grade" style={{ display: 'grid', gridTemplateColumns: colunas, gap: 16, alignItems: 'start' }}>
+              {[item.esquerda, item.direita].map((lado, posicao) => {
+                const campo = lado ? etapa.campos?.find((entrada) => entrada.id === lado.idVariavel) : null;
+                return <div key={posicao}>{campo ? campoVisual(campo) : null}</div>;
+              })}
+            </div>;
+          }
           const campo = etapa.campos?.find((entrada) => entrada.id === item.idVariavel);
           return campo ? campoVisual(campo) : null;
         })}

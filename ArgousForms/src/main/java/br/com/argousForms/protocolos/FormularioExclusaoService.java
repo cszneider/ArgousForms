@@ -29,11 +29,11 @@ final class FormularioExclusaoService {
 			consulta.setObject( 1, idFormulario );
 			try ( ResultSet linha = consulta.executeQuery() ) { if( linha.next() ) return false; }
 		}
-		for( UUID id : ids( conexao, "select ID_ELEMENTO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?", idFormulario ) ) {
-			new FormularioElementoNegocio( conexao, FormularioElementoLocalizador.buscaFormularioElemento( conexao, id ) ).exclui();
-		}
 		for( UUID id : ids( conexao, "select ID_VARIAVEL from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?", idFormulario ) ) {
 			new FormularioVariavelNegocio( conexao, FormularioVariavelLocalizador.buscaFormularioVariavel( conexao, idFormulario, id ) ).exclui();
+		}
+		for( UUID id : ids( conexao, "select ID_ELEMENTO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?", idFormulario ) ) {
+			new FormularioElementoNegocio( conexao, FormularioElementoLocalizador.buscaFormularioElemento( conexao, id ) ).exclui();
 		}
 		new FormularioNegocio( conexao, FormularioLocalizador.buscaFormulario( conexao, idFormulario ) ).exclui();
 		return true;

@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.19 · 14/12/2026**
+**Versão 1.20 · 15/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -260,13 +260,17 @@ Diretriz: poucos elementos de organização, inseridos por um botão e reordenad
 ```sql
 CREATE TABLE Processos.FORMULARIO_ELEMENTOS (           -- itens visuais do formulário da etapa
   ID_ELEMENTO UUID PRIMARY KEY, ID_FORMULARIO UUID NOT NULL REFERENCES Processos.FORMULARIOS,
-  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','D')),   -- S título de seção · T texto de orientação · D divisor
+  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','D','C')),   -- S painel · T texto · D divisor · C container
   NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),
   DS_TITULO Varchar(120) NULL,                          -- só em S
-  TX_CONTEUDO Text NULL);                               -- só em T (texto simples, sem formatação)
--- FORMULARIO_VARIAVEIS: TP_ACESSO IN ('E','L') e NR_ORDEM > 0
+  TX_CONTEUDO Text NULL,                                -- só em T (texto simples, sem formatação)
+  TP_DIVISAO Char(1) NULL);                             -- só em C: 1 = 1/3+2/3 · 2 = 1/2+1/2 · 3 = 2/3+1/3
+-- FORMULARIO_VARIAVEIS: TP_ACESSO IN ('E','L');
+--   campo solto: NR_ORDEM > 0, ID_ELEMENTO_PAI e TP_LADO nulos;
+--   campo no container: ID_ELEMENTO_PAI (container C do mesmo formulário), TP_LADO E/D, NR_ORDEM nulo; um campo por lado.
 ```
 - **Itens visuais:** título de seção, texto de orientação e divisor. A **imagem** fica para quando houver a Biblioteca › Imagens (tela 13), pois depende dos recursos do protocolo.
+- **Container (Carlos, 15/12/2026):** uma linha com dois campos lado a lado, em três divisões (1/3+2/3, 1/2+1/2, 2/3+1/3). Ex.: Matrícula/Nome, CPF/RG, Logradouro/Nº. O container ocupa uma posição na ordem; os campos dentro dele não têm ordem própria, só o lado. Uma metade pode ficar vazia. A divisão só aparece no modo de edição; no preenchimento e no celular é trabalho do front (no celular, as metades empilham). Container com campos não pode ser excluído nem mudar de tipo: a tela tira os campos antes.
 - **Ordem compartilhada:** campos e itens visuais dividem uma só sequência de `NR_ORDEM` por formulário, sem repetição. Garantida por trigger conferida ao fim da transação (`validar_ordem_formulario`), para a aplicação poder reordenar linha a linha; por isso não há índice único na ordem.
 - **Acesso do campo na etapa:** só `E` (preenche; se o campo já tinha valor de etapa anterior, a tela indica que pode ser corrigido) e `L` (só exibe). "Pode corrigir" não é código próprio.
 - **Condição de exibição ("Mostrar somente se…"):** continua no script "ao mudar" do campo no formulário (`TX_SCRIPT_ON_CHANGE`, decidido em 23/11). Montador visual só com o motor de scripts, como na decisão. `JS_CONDICAO_EXIBICAO` e `ID_SECAO` da proposta antiga não entram.
@@ -610,3 +614,4 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.17 | 12/12/2026 | M-17 proposto: documentos a partir de modelos existentes (PDF com campos, PDF chapado, Word); marcador único `{{CD_VARIAVEL}}`; verificações de publicação comuns aos três tipos. |
 | 1.18 | 12/12/2026 | M-17 decidido e no banco (PDF: `DS_CAMPO_PDF`, espaço sem campo no rascunho; Word: `PROTOCOLO_DOCUMENTO_DOCX`, `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS`; `TP_MODELO` H/P/W). M-01: lados da etapa (`PROTOCOLOS_ETAPAS.TP_LADO_ENTRADA`, `TP_LADO_SAIDA`). |
 | 1.19 | 14/12/2026 | Integração com o ERP (MVP): consulta = código + uma chave → JSON; cache em `Cadastro.INTEGRACAO_CACHE` (PostgreSQL, antes MongoDB), validade definida pelo ERP; campo preenchido pelo ERP configurado em `JS_DEFINICAO`. |
+| 1.20 | 15/12/2026 | M-04: container no formulário (`FORMULARIO_ELEMENTOS` tipo C com `TP_DIVISAO`; `FORMULARIO_VARIAVEIS.ID_ELEMENTO_PAI` e `TP_LADO`, `NR_ORDEM` nulo no container). Painel e Texto são os nomes na tela para S e T. |

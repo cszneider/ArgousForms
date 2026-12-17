@@ -1,0 +1,10 @@
+/* Container no formulário: empilhar metades em celular / tela estreita (T33 — E em cima, D embaixo). */
+.formulario-novo-papel.celular .formulario-container-grade { grid-template-columns: 1fr !important; gap: 12px; }
+.formulario-novo-papel.celular .formulario-novo-container.editando .formulario-container-grade { gap: 8px; }
+.formulario-novo-papel.celular .formulario-novo-container.editando .formulario-novo-lado-container + .formulario-novo-lado-container {
+  border-left: 1px dashed #dce3df;
+  border-top: 0;
+}
+@media (max-width: 480px) {
+  .formulario-container-grade { grid-template-columns: 1fr !important; gap: 12px; }
+}

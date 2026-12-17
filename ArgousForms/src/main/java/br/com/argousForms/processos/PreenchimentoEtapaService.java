@@ -632,7 +632,7 @@ public final class PreenchimentoEtapaService {
 
 		JSONArray campos = new JSONArray();
 		Map<String, JSONArray> opcoes = opcoesDoFormulario( conexao, idEtapa, idProcesso, idFormulario );
-		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, fv.NR_ORDEM, origemEtapa.DS_TITULO as ETAPA_ANTERIOR, atual.ID_PROCESSO_ETAPA as ID_ETAPA_ANTERIOR, "
+		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, fv.NR_ORDEM, fv.ID_ELEMENTO_PAI, fv.TP_LADO, origemEtapa.DS_TITULO as ETAPA_ANTERIOR, atual.ID_PROCESSO_ETAPA as ID_ETAPA_ANTERIOR, "
 			+ "v.VL_TEXTO, v.VL_INTEIRO, v.VL_DECIMAL, v.CD_MOEDA, v.CD_VALOR_MONETARIO, v.VL_BOOLEANO, v.CD_OPCAO, v.VL_DATA, v.VL_HORA, v.VL_DATA_HORA "
 			+ "from Processos.FORMULARIO_VARIAVEIS fv join Processos.PROTOCOLO_VARIAVEIS x on x.ID_VARIAVEL = fv.ID_VARIAVEL "
 			+ "join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = x.ID_VARIAVEL "
@@ -642,7 +642,7 @@ public final class PreenchimentoEtapaService {
 			+ "left join Processos.PROCESSO_ETAPAS origemExec on origemExec.ID_PROCESSO_ETAPA = atual.ID_PROCESSO_ETAPA "
 			+ "left join Processos.PROTOCOLOS_ETAPAS origemEtapa on origemEtapa.ID_PROTOCOLO_ETAPA = origemExec.ID_PROTOCOLO_ETAPA "
 			+ "left join Processos.PROCESSO_VARIAVEL_VALORES v on v.ID_PROCESSO_ETAPA = coalesce(localv.ID_PROCESSO_ETAPA, atual.ID_PROCESSO_ETAPA) and v.ID_VARIAVEL = x.ID_VARIAVEL "
-			+ "where fv.ID_FORMULARIO = ? order by fv.NR_ORDEM";
+			+ "where fv.ID_FORMULARIO = ? order by fv.NR_ORDEM nulls last";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idVersao );
 			consulta.setObject( 2, idEtapa );
@@ -665,8 +665,13 @@ public final class PreenchimentoEtapaService {
 						case "T" -> linha.getTimestamp( "VL_DATA_HORA" ) == null ? null : linha.getTimestamp( "VL_DATA_HORA" ).toInstant().toString();
 						default -> null;
 					};
+					int ordem = linha.getInt( "NR_ORDEM" );
+					boolean semOrdem = linha.wasNull();
+					String idElemento = linha.getString( "ID_ELEMENTO_PAI" );
 					campos.put( new JSONObject().put( "id", linha.getString( "ID_VARIAVEL" ) ).put( "codigo", linha.getString( "CD_VARIAVEL" ) )
-						.put( "ordem", linha.getInt( "NR_ORDEM" ) )
+						.put( "ordem", semOrdem ? JSONObject.NULL : ordem )
+						.put( "idElemento", idElemento == null ? "" : idElemento )
+						.put( "lado", linha.getString( "TP_LADO" ) == null ? "" : linha.getString( "TP_LADO" ) )
 						.put( "preenchidoEm", linha.getString( "ID_ETAPA_ANTERIOR" ) != null && !idEtapa.toString().equals( linha.getString( "ID_ETAPA_ANTERIOR" ) )
 							? linha.getString( "ETAPA_ANTERIOR" ) : "" )
 						.put( "nome", linha.getString( "DS_NOME_ALTERNATIVO" ) == null ? linha.getString( "DS_NOME" ) : linha.getString( "DS_NOME_ALTERNATIVO" ) )
@@ -686,14 +691,26 @@ public final class PreenchimentoEtapaService {
 		List<JSONObject> itens = new ArrayList<>();
 		for( int i = 0; i < campos.length(); i++ ) {
 			JSONObject campo = campos.getJSONObject( i );
+			if( !campo.optString( "idElemento" ).isEmpty() ) continue;
 			itens.add( new JSONObject().put( "tipo", "campo" ).put( "idVariavel", campo.getString( "id" ) ).put( "ordem", campo.getInt( "ordem" ) ) );
 		}
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO, TP_DIVISAO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ?" ) ) {
 			consulta.setObject( 1, idFormulario );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
-				while ( linhas.next() ) itens.add( new JSONObject().put( "tipo", linhas.getString( 1 ) ).put( "ordem", linhas.getInt( 2 ) )
-					.put( "titulo", linhas.getString( 3 ) == null ? "" : linhas.getString( 3 ) )
-					.put( "conteudo", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) ) );
+				while ( linhas.next() ) {
+					JSONObject item = new JSONObject().put( "tipo", linhas.getString( 2 ) ).put( "ordem", linhas.getInt( 3 ) )
+						.put( "titulo", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) )
+						.put( "conteudo", linhas.getString( 5 ) == null ? "" : linhas.getString( 5 ) );
+					if( "C".equals( linhas.getString( 2 ) ) ) {
+						item.put( "divisao", linhas.getString( 6 ) );
+						for( int i = 0; i < campos.length(); i++ ) {
+							JSONObject campo = campos.getJSONObject( i );
+							if( !linhas.getString( 1 ).equals( campo.optString( "idElemento" ) ) ) continue;
+							item.put( "E".equals( campo.optString( "lado" ) ) ? "esquerda" : "direita", new JSONObject().put( "tipo", "campo" ).put( "idVariavel", campo.getString( "id" ) ) );
+						}
+					}
+					itens.add( item );
+				}
 			}
 		}
 		itens.sort( ( a, b ) -> Integer.compare( a.optInt( "ordem" ), b.optInt( "ordem" ) ) );

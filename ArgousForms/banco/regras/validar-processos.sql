@@ -340,6 +340,10 @@ BEGIN
                    AND v.ID_VARIAVEL = NEW.ID_VARIAVEL) THEN
         RAISE EXCEPTION 'Variável do formulário não está selecionada na versão do Protocolo.';
     END IF;
+    IF NEW.ID_ELEMENTO_PAI IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Processos.FORMULARIO_ELEMENTOS e
+                   WHERE e.ID_ELEMENTO = NEW.ID_ELEMENTO_PAI AND e.ID_FORMULARIO = NEW.ID_FORMULARIO AND e.TP_ELEMENTO = 'C') THEN
+        RAISE EXCEPTION 'O campo só pode ficar num container do mesmo formulário.';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -352,7 +356,7 @@ CREATE OR REPLACE FUNCTION Processos.validar_ordem_formulario() RETURNS trigger 
 DECLARE repetida smallint;
 BEGIN
     SELECT ordem INTO repetida FROM (
-        SELECT NR_ORDEM AS ordem FROM Processos.FORMULARIO_VARIAVEIS WHERE ID_FORMULARIO = NEW.ID_FORMULARIO
+        SELECT NR_ORDEM AS ordem FROM Processos.FORMULARIO_VARIAVEIS WHERE ID_FORMULARIO = NEW.ID_FORMULARIO AND NR_ORDEM IS NOT NULL
         UNION ALL
         SELECT NR_ORDEM FROM Processos.FORMULARIO_ELEMENTOS WHERE ID_FORMULARIO = NEW.ID_FORMULARIO
     ) ordens GROUP BY ordem HAVING count(*) > 1 LIMIT 1;
@@ -369,6 +373,20 @@ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION Processos.validar_or
 DROP TRIGGER IF EXISTS trg_ordem_formulario_elementos ON Processos.FORMULARIO_ELEMENTOS;
 CREATE CONSTRAINT TRIGGER trg_ordem_formulario_elementos AFTER INSERT OR UPDATE OF ID_FORMULARIO, NR_ORDEM ON Processos.FORMULARIO_ELEMENTOS
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION Processos.validar_ordem_formulario();
+
+-- M-04 (15/12): um container com campos não pode mudar de tipo nem de formulário.
+CREATE OR REPLACE FUNCTION Processos.validar_container_formulario() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.TP_ELEMENTO = 'C' AND (NEW.TP_ELEMENTO <> 'C' OR NEW.ID_FORMULARIO <> OLD.ID_FORMULARIO)
+       AND EXISTS (SELECT 1 FROM Processos.FORMULARIO_VARIAVEIS WHERE ID_ELEMENTO_PAI = OLD.ID_ELEMENTO) THEN
+        RAISE EXCEPTION 'O container tem campos: tire os campos antes de mudar o container.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_container_formulario ON Processos.FORMULARIO_ELEMENTOS;
+CREATE TRIGGER trg_validar_container_formulario BEFORE UPDATE ON Processos.FORMULARIO_ELEMENTOS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_container_formulario();
 
 CREATE OR REPLACE FUNCTION Processos.validar_versao_documento() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

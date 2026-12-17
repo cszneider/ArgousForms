@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from '@mui/material';
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { ArrowLeft, ChevronLeft, ChevronRight, FileText, GitBranch, History, Image, LayoutTemplate, MoreHorizontal, Play, Plus, Settings2, Variable } from 'lucide-react';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { executar } from '../login/autenticacao.js';
@@ -9,6 +9,8 @@ import FluxoNovo from './fluxo-novo.js';
 import PainelBlocoNovo from './painel-bloco-novo.js';
 import { BibliotecaCamposNovo, BibliotecaFormulariosNovo, EditorFormularioNovo } from './formulario-novo.js';
 import ModelosDocumentoNovo from './modelos-documento-novo.js';
+import ConfiguracoesProtocoloNovo from './configuracoes-protocolo-novo.js';
+import { regrasGestoresParaApi } from './regras-gestores-api.js';
 
 const secoes = [
   { id: 'fluxo', nome: 'Fluxo', Icone: GitBranch },
@@ -28,6 +30,22 @@ function gravarPainelRecolhido(chave, recolhido) {
   try { localStorage.setItem(chave, recolhido ? 'recolhido' : 'aberto'); } catch { /* o navegador bloqueou o armazenamento local */ }
 }
 
+function mesclarAlteracoesProtocolo(atual, alteracoes) {
+  if (!atual || !alteracoes) return atual;
+  const proximo = { ...atual };
+  if (alteracoes.titulo != null) proximo.titulo = alteracoes.titulo;
+  if (alteracoes.descricao != null) proximo.descricao = alteracoes.descricao;
+  if (alteracoes.prefixo != null) proximo.prefixo = alteracoes.prefixo;
+  if (alteracoes.sequencia != null) proximo.sequencia = alteracoes.sequencia;
+  if (proximo.rascunho) {
+    const rascunho = { ...proximo.rascunho };
+    if (alteracoes.gestorFinaliza != null) rascunho.gestorFinaliza = alteracoes.gestorFinaliza;
+    if (alteracoes.permiteConvidados != null) rascunho.permiteConvidados = alteracoes.permiteConvidados;
+    proximo.rascunho = rascunho;
+  }
+  return proximo;
+}
+
 const biblioteca = [
   { id: 'campos', nome: 'Campos', Icone: Variable, chave: 'variaveis' },
   { id: 'formularios', nome: 'Formulários', Icone: LayoutTemplate, chave: 'formularios' },
@@ -35,7 +53,7 @@ const biblioteca = [
   { id: 'imagens', nome: 'Imagens', Icone: Image, chave: 'recursosAtuais' },
 ];
 
-export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditorAlterado }) {
+export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditorAlterado, aoAbrirGestaoDocumentos }) {
   const { t } = useI18n();
   const [lista, setLista] = useState([]);
   const [protocolo, setProtocolo] = useState(null);
@@ -63,6 +81,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
   const [listaPendencias, setListaPendencias] = useState(false);
   const [formularioAberto, setFormularioAberto] = useState(null);
   const [documentoAberto, setDocumentoAberto] = useState(null);
+  const [salvamentoConfig, setSalvamentoConfig] = useState('');
   const aoErroFluxo = useCallback((mensagem) => setErroFluxo(mensagem), []);
 
   useEffect(() => {
@@ -158,8 +177,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
     setSalvando(true);
     setErro('');
     try {
-      await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id, titulo: titulo.trim(),
-        descricao: protocolo.descricao, gestorFinaliza: protocolo.rascunho.gestorFinaliza });
+      await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id, titulo: titulo.trim() });
       setProtocolo((atual) => ({ ...atual, titulo: titulo.trim() }));
       setLista((atual) => atual.map((item) => item.id === protocolo.id ? { ...item, titulo: titulo.trim() } : item));
       setEditandoTitulo(false);
@@ -168,19 +186,6 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
     } finally {
       setSalvando(false);
     }
-  }
-
-  async function salvarNumeracao() {
-    if (prefixo && !/^[A-Z0-9]{2,6}$/.test(prefixo)) { setErro(t('Use de 2 a 6 letras maiúsculas ou dígitos no prefixo.')); return; }
-    setSalvando(true);
-    setErro('');
-    try {
-      const atualizado = await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id,
-        titulo: protocolo.titulo, descricao: protocolo.descricao, gestorFinaliza: protocolo.rascunho.gestorFinaliza,
-        prefixo, sequencia });
-      setProtocolo(atualizado);
-    } catch (falha) { setErro(falha.message); }
-    finally { setSalvando(false); }
   }
 
   const rascunho = protocolo?.rascunho;
@@ -201,18 +206,51 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
       texto: `${documento.titulo}: ${campo.campoPdf || campo.marca || t('Retângulo')}`,
     }));
   });
+  const prefixoPendente = Boolean(rascunho) && !/^[A-Z0-9]{2,6}$/.test(prefixo || '');
+  const pastaPendente = Boolean(rascunho) && !(rascunho?.pasta || rascunho?.pastaCaminho);
   const pendencias = [
     ...pendenciasFim.map((etapa) => ({ id: etapa.id, texto: etapa.titulo || t('Etapa'), aoAbrir: () => { setSecao('fluxo'); setBlocoSelecionado(etapa.id); } })),
     ...pendenciasDocumento.map((item) => ({ id: item.id, texto: item.texto, aoAbrir: () => { setItemBiblioteca('documentos'); setSecao('biblioteca'); setDocumentoAberto(item.documentoId); } })),
+    ...(prefixoPendente ? [{ id: 'config-prefixo', texto: t('Prefixo do número'), aoAbrir: () => setSecao('configuracoes') }] : []),
+    ...(pastaPendente ? [{ id: 'config-pasta', texto: t('Pasta dos documentos'), aoAbrir: () => setSecao('configuracoes') }] : []),
   ];
+
+  async function aposDescartarRascunho() {
+    setProtocolo(null);
+    setPublicado(null);
+    setFluxoRascunho(null);
+    setSalvamentoConfig('');
+    try {
+      const dadosLista = await executar('LISTAR_PROTOCOLOS');
+      setLista(dadosLista.protocolos || []);
+    } catch { /* lista atualizada na próxima visita */ }
+  }
   function receberProtocolo(proximo) {
     setProtocolo((atual) => {
       const dadosProtocolo = typeof proximo === 'function' ? proximo(atual) : proximo;
-      if (!dadosProtocolo?.rascunho) return dadosProtocolo || atual;
+      if (!dadosProtocolo) return atual;
+      if (dadosProtocolo.alteracoes && !dadosProtocolo.rascunho) {
+        return mesclarAlteracoesProtocolo(atual, dadosProtocolo.alteracoes);
+      }
+      if (!dadosProtocolo.rascunho) return atual;
       return { ...atual, ...dadosProtocolo, rascunho: { ...atual?.rascunho, ...dadosProtocolo.rascunho,
         recursosAtuais: dadosProtocolo.rascunho.recursosAtuais?.length ? dadosProtocolo.rascunho.recursosAtuais : (atual?.rascunho?.recursosAtuais || []) } };
     });
   }
+
+  const refletirAlteracoesSalvas = useCallback((alteracoes) => {
+    if (!alteracoes || !protocolo) return;
+    if (alteracoes.titulo != null) {
+      setTitulo(alteracoes.titulo);
+      setLista((atual) => atual.map((item) => item.id === protocolo.id ? {
+        ...item, titulo: alteracoes.titulo, ...(alteracoes.descricao != null ? { descricao: alteracoes.descricao } : {}),
+      } : item));
+    } else if (alteracoes.descricao != null) {
+      setLista((atual) => atual.map((item) => item.id === protocolo.id ? { ...item, descricao: alteracoes.descricao } : item));
+    }
+    if (alteracoes.prefixo != null) setPrefixo(alteracoes.prefixo);
+    if (alteracoes.sequencia != null) setSequencia(alteracoes.sequencia);
+  }, [protocolo]);
   const abasVisiveis = rascunho ? temEtapas ? secoes : secoes.filter((item) => ['fluxo', 'configuracoes'].includes(item.id))
     : secoes.filter((item) => ['fluxo', 'versoes'].includes(item.id));
   function atualizarBloco(id, alteracoes) {
@@ -233,15 +271,14 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
 
   async function atualizarConclusao(gestorFinaliza) {
     try {
-      const atualizado = await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id,
-        titulo: protocolo.titulo, descricao: protocolo.descricao, gestorFinaliza, prefixo, sequencia });
-      setProtocolo(atualizado);
+      const resposta = await executar('SALVAR_DADOS_PROTOCOLO', { idProtocolo: protocolo.id, gestorFinaliza });
+      receberProtocolo(resposta);
     } catch (falha) { setErro(falha.message); }
   }
 
   async function atualizarGestores(regras) {
     try {
-      await executar('SALVAR_GESTORES_ELEGIVEIS_PROTOCOLO', { idProtocolo: protocolo.id, regras });
+      await executar('SALVAR_GESTORES_ELEGIVEIS_PROTOCOLO', { idProtocolo: protocolo.id, regras: regrasGestoresParaApi(regras) });
       setProtocolo(await executar('CONSULTAR_PROTOCOLO', { idProtocolo: protocolo.id }));
     } catch (falha) { setErro(falha.message); }
   }
@@ -309,6 +346,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
             className={secao === id ? 'ativo' : ''} onClick={() => { setSecao(id); setFormularioAberto(null); }}>{t(nome)}</button>)}
         </nav>
         <div className="protocolos-novo-acoes">
+          {secao === 'configuracoes' && salvamentoConfig && <span className="protocolos-novo-salvamento-auto">{salvamentoConfig}</span>}
           {rascunho ? <><Button size="small" variant="outlined" startIcon={<Play size={15} />} disabled title={t('Chega no T15')}>{t('Simular')}</Button>
             {pendencias.length > 0 && <div className="protocolos-novo-pendencias">
               <button type="button" aria-expanded={listaPendencias} onClick={() => setListaPendencias((atual) => !atual)}>
@@ -320,7 +358,10 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
               <Button size="small" variant="contained" onClick={editarPublicado} disabled={carregando}>{t('Editar')}</Button></>}
           <div className="protocolos-novo-menu">
             <button type="button" aria-label={t('Mais opções')} aria-expanded={menuAberto} onClick={() => setMenuAberto((atual) => !atual)}><MoreHorizontal size={20} /></button>
-            {menuAberto && <div role="menu"><span role="menuitem" aria-disabled="true">{t('Descartar rascunho')} · {t('em construção')}</span></div>}
+            {menuAberto && <div role="menu">
+              {(protocolo?.versaoPublicada || 0) > 0 && rascunho && <button type="button" role="menuitem" onClick={() => { setMenuAberto(false); setSecao('configuracoes'); }}>
+                {t('Descartar rascunho')}</button>}
+            </div>}
           </div>
         </div>
       </header>
@@ -395,23 +436,20 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
             {itemBiblioteca === 'imagens' && (dados?.recursosAtuais || []).map((item) => <article key={item.id || item.codigo} className="protocolos-novo-linha"><strong>{item.codigo || item.nome}</strong></article>)}
             {itemBiblioteca !== 'documentos' && !dados?.[biblioteca.find((item) => item.id === itemBiblioteca)?.chave]?.length && <div className="protocolos-novo-vazio">{t('Nenhum item cadastrado nesta seção.')}</div>}
           </section>}
-          {secao === 'configuracoes' && <section><h2>{t('Configurações')}</h2>
-            <article className="protocolos-novo-linha"><strong>{t('Nome apresentado')}</strong><span>{protocolo.titulo}</span></article>
-            <article className="protocolos-novo-linha"><strong>{t('Observações')}</strong><span>{protocolo.descricao || '—'}</span></article>
-            <article className="protocolos-novo-linha"><strong>{t('Pasta associada')}</strong><span>{rascunho?.pastaCaminho || t('Ainda não definida')}</span></article>
-            <article className="protocolos-novo-linha"><strong>{t('Conclusão pelo gestor')}</strong><span>{dados?.gestorFinaliza ? t('Necessária') : t('Automática')}</span></article>
-            {rascunho && <div className="protocolos-novo-numeracao">
-              <TextField label={t('Prefixo do número')} value={prefixo} inputProps={{ maxLength: 6 }}
-                error={!!prefixo && !/^[A-Z0-9]{2,6}$/.test(prefixo)}
-                helperText={t('Use de 2 a 6 letras maiúsculas ou dígitos. Obrigatório para publicar.')}
-                onChange={(evento) => setPrefixo(evento.target.value.toUpperCase())} />
-              <TextField select label={t('Numeração')} value={sequencia} onChange={(evento) => setSequencia(evento.target.value)}>
-                <MenuItem value="A">{t('Anual')}</MenuItem><MenuItem value="C">{t('Contínua')}</MenuItem>
-              </TextField>
-              {prefixo && /^[A-Z0-9]{2,6}$/.test(prefixo) && <p>{t('Exemplo de número')}: <code>{prefixo}-{sequencia === 'A' ? `${new Date().getFullYear()}-` : ''}000001</code></p>}
-              <Button variant="contained" disabled={salvando} onClick={salvarNumeracao}>{t('Salvar numeração')}</Button>
-            </div>}
-          </section>}
+          {secao === 'configuracoes' && <ConfiguracoesProtocoloNovo protocolo={protocolo} dados={dados} fluxo={fluxo}
+            editavel={Boolean(rascunho)} prefixo={prefixo} sequencia={sequencia} aoPrefixo={setPrefixo} aoSequencia={setSequencia}
+            aoProtocoloAtualizado={(proximo) => {
+              receberProtocolo(proximo);
+              if (proximo?.alteracoes) refletirAlteracoesSalvas(proximo.alteracoes);
+              else if (proximo?.rascunho) {
+                if (proximo.titulo) setTitulo(proximo.titulo);
+                setLista((atual) => atual.map((item) => item.id === proximo.id ? { ...item, titulo: proximo.titulo, descricao: proximo.descricao } : item));
+                setPrefixo(proximo.prefixo || '');
+                setSequencia(proximo.sequencia || 'A');
+              }
+            }}
+            aoErro={setErro} aoSalvamento={setSalvamentoConfig} aoDescartarRascunho={aposDescartarRascunho}
+            aoAbrirGestaoDocumentos={aoAbrirGestaoDocumentos} />}
           {secao === 'versoes' && <section><h2>{t('Versões')}</h2><p>{t('Cada Processo segue na versão em que foi iniciado.')}</p>
             {rascunho && <article className="protocolos-novo-linha"><strong>{t('Rascunho')} · {t('versão')} {versao}</strong><small>{t('Em preparação')}</small></article>}
             {versoesPublicadas.map((numero) => <article key={numero} className="protocolos-novo-linha"><strong>{t('Versão')} {numero}</strong><small>{t('Publicada')}</small></article>)}

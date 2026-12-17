@@ -1,14 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, TextField } from '@mui/material';
-import { Bold, ChevronLeft, ChevronRight, Italic, Plus, Underline } from 'lucide-react';
-import { apresentacaoCampo } from './pdf-campos-layout.js';
+import { Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, TextField } from '@mui/material';
+import { AlignCenter, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignLeft, AlignRight, AlignStartHorizontal, AlignStartVertical,
+  AlignVerticalDistributeCenter, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Bold, ChevronLeft, ChevronRight, Italic, Lock,
+  MoveHorizontal, MoveVertical, Plus, SquareDashed, Trash2, Underline } from 'lucide-react';
+import { alinharCampos, apresentacaoCampo, distribuirCampos, estiloCombinado, igualarCampos, MM_PARA_PT, moverCamposComSetas } from './pdf-campos-layout.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { confirmar } from '../../components/confirmacao.js';
 import { executar } from '../login/autenticacao.js';
 import { enviarArquivo } from '../gestor-documentos/upload-arquivo.js';
 import { openPdf } from '../editor/import-model.js';
+import { CampoDialogNovo } from './formulario-novo.js';
 import './modelos-documento-novo.css';
 
 const TIPOS_CAMPO = [
@@ -36,6 +39,55 @@ function valorLigacao(campo) {
   if (campo.idVariavel) return `v:${campo.idVariavel}`;
   if (campo.idAtributo != null) return `a:${campo.idAtributo}`;
   return '';
+}
+
+function assinaturaCampoPdf(campo) {
+  if (!campo) return '';
+  return [campo.pagina, campo.campoPdf || '', campo.x, campo.y, campo.largura, campo.altura].join('|');
+}
+
+function apresentacaoAlterou(anterior, proximo) {
+  return JSON.stringify(anterior || {}) !== JSON.stringify(proximo || {});
+}
+
+function precisaGravacaoCompleta(antes, depois) {
+  if (depois.some((campo) => !campo.id)) return true;
+  const idsDepois = new Set(depois.map((campo) => campo.id));
+  return antes.some((campo) => campo.id && !idsDepois.has(campo.id));
+}
+
+function montarAlteracoesEspacos(antes, depois) {
+  const mapa = new Map(antes.map((campo) => [campo.id, campo]));
+  const alteracoes = [];
+  for (const campo of depois) {
+    if (!campo.id || campo.campoPdf) continue;
+    const ant = mapa.get(campo.id);
+    if (!ant) continue;
+    const alteracao = { idCampo: campo.id };
+    let mudou = false;
+    for (const chave of ['x', 'y', 'largura', 'altura']) {
+      if (arredondar(Number(ant[chave])) !== arredondar(Number(campo[chave]))) {
+        alteracao[chave] = Number(campo[chave]);
+        mudou = true;
+      }
+    }
+    if (apresentacaoAlterou(ant.apresentacao, campo.apresentacao)) {
+      alteracao.apresentacao = campo.apresentacao || {};
+      mudou = true;
+    }
+    if (mudou) alteracoes.push(alteracao);
+  }
+  return alteracoes;
+}
+
+function mesclarEspacosAtualizados(campos, retorno) {
+  const mapa = new Map((retorno || []).map((campo) => [campo.id, campo]));
+  return campos.map((campo) => {
+    const atualizado = mapa.get(campo.id);
+    if (!atualizado) return campo;
+    return { ...campo, x: atualizado.x, y: atualizado.y, largura: atualizado.largura, altura: atualizado.altura,
+      apresentacao: atualizado.apresentacao ?? campo.apresentacao };
+  });
 }
 
 function payloadPdf(campos) {
@@ -168,6 +220,12 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
   const [envioFonte, setEnvioFonte] = useState(false);
   const [modo, setModo] = useState('ligar');
   const [selecionado, setSelecionado] = useState(null);
+  const [variavelEdicao, setVariavelEdicao] = useState(null);
+
+  async function recarregarVariaveis() {
+    const protocolo = await executar('CONSULTAR_PROTOCOLO', { idProtocolo });
+    aoProtocolo(protocolo);
+  }
 
   function guardarMarcas(dados) {
     setCampos(dados?.campos || []);
@@ -326,6 +384,8 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
         <h2><span className="modelos-doc-selo">{word ? 'WORD' : 'PDF'}</span>{modelo.titulo}</h2>
       </div>
       <div className="modelos-doc-acoes">
+        {!word && campos.some(semLigacao) && <span className="mdp-pendencia">
+          {campos.filter(semLigacao).length} {campos.filter(semLigacao).length === 1 ? t('espaço sem dado') : t('espaços sem dado')}</span>}
         <fieldset className="modelos-doc-modo">
           <legend className="modelos-doc-oculto">{t('Modo do modelo')}</legend>
           <button type="button" aria-pressed={modo === 'ligar'} onClick={() => setModo('ligar')}>{t('Ligar campos')}</button>
@@ -354,8 +414,10 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
       selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} />
       : <EditorPdf modelo={modelo} campos={campos} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando} modo={modo} previa={previa}
         idProtocolo={idProtocolo} aoCampos={setCampos} aoProtocolo={aoProtocolo} aoErro={setErro} aoSalvando={setSalvando}
-        selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} />}
-    {gerar && <DialogoGerar modelo={modelo} campos={campos} word={word} variaveis={variaveis} formularios={formularios} idProtocolo={idProtocolo} etapas={etapas}
+        selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} aoEditarDado={setVariavelEdicao} />}
+    <CampoDialogNovo campo={variavelEdicao} campos={variaveis} idProtocolo={idProtocolo} editavel={editavel} aberto={Boolean(variavelEdicao)}
+      aoFechar={() => setVariavelEdicao(null)} aoSalvar={recarregarVariaveis} />
+    {gerar && <DialogoGerar modelo={modelo} campos={campos} word={word} variaveis={variaveis} atributos={atributos} formularios={formularios} idProtocolo={idProtocolo} etapas={etapas}
       aoFechar={() => setGerar(false)} aoProtocolo={aoProtocolo} aoFluxo={aoFluxo} aoAbrir={aoAbrirFormulario} />}
     {envioFonte && <DialogoFonte aoFechar={() => setEnvioFonte(false)} aoEnviada={async () => {
       setEnvioFonte(false);
@@ -481,7 +543,7 @@ function EditorWord({ campos, previa, modo, variaveis, atributos, editavel, salv
   </div>;
 }
 
-function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos }) {
+function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado: _selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos, aoEditarDado }) {
   const { t } = useI18n();
   const canvas = useRef(null);
   const pdf = useRef(null);
@@ -494,7 +556,38 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
   const [carregando, setCarregando] = useState(true);
   const camposRef = useRef(campos);
   const ocupado = useRef(false);
+  const caixaSelecao = useRef(null);
+  const teclasPendentes = useRef(null);
+  const teclasBase = useRef(null);
+  const teclasTimer = useRef(null);
+  const [selecionados, setSelecionados] = useState([]);
+  const [retanguloSelecao, setRetanguloSelecao] = useState(null);
   useEffect(() => { camposRef.current = campos; }, [campos]);
+  useEffect(() => {
+    // oxlint-disable-next-line react/react-compiler
+    setSelecionados((atual) => atual.filter((id) => campos.some((campo) => campo.id === id)));
+  }, [campos]);
+
+  const limitesPagina = tamanho ? { largura: tamanho.largura, altura: tamanho.altura } : null;
+
+  function sincronizarSelecao(ids) {
+    setSelecionados(ids);
+    const primeiro = ids[0] ? camposRef.current.find((campo) => campo.id === ids[0]) : null;
+    aoSelecionar(primeiro?.id || null);
+  }
+
+  function clicarSelecao(id, shift) {
+    if (!id) return;
+    if (shift) {
+      setSelecionados((atual) => {
+        const proximo = atual.includes(id) ? atual.filter((item) => item !== id) : [...atual, id];
+        aoSelecionar(proximo[0] || null);
+        return proximo;
+      });
+      return;
+    }
+    sincronizarSelecao([id]);
+  }
 
   useEffect(() => {
     let cancelado = false;
@@ -539,19 +632,47 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
     return () => { cancelado = true; tarefa?.cancel(); };
   }, [pagina, total, aoErro, modo]);
 
-  async function gravar(proximos) {
+  async function gravar(proximos, baseAntes = null) {
     if (ocupado.current) return;
+    const antes = baseAntes ?? camposRef.current;
+    const selecaoIds = [...selecionados];
+    const selecaoAntes = selecaoIds.map((id) => assinaturaCampoPdf(proximos.find((item) => item.id === id))).filter(Boolean);
     ocupado.current = true;
     aoSalvando(true);
     aoErro('');
     try {
+      if (!precisaGravacaoCompleta(antes, proximos)) {
+        const alteracoes = montarAlteracoesEspacos(antes, proximos);
+        if (!alteracoes.length) {
+          aoCampos(proximos);
+          return;
+        }
+        const resposta = await executar('ATUALIZAR_ESPACOS_MODELO_PDF', { idProtocolo, idModelo: modelo.id, campos: alteracoes });
+        const novos = mesclarEspacosAtualizados(proximos, resposta.campos);
+        aoCampos(novos);
+        aoProtocolo((estado) => mesclarCampos(estado, modelo.id, novos));
+        if (selecaoIds.length) sincronizarSelecao(selecaoIds.filter((id) => novos.some((item) => item.id === id)));
+        return;
+      }
+      const campoNovo = proximos.find((item) => !antes.some((ant) => ant.id && ant.id === item.id));
+      const assinaturaNovo = campoNovo ? assinaturaCampoPdf(campoNovo) : null;
       const protocolo = await executar('SALVAR_CAMPOS_MODELO_PDF', { idProtocolo, idModelo: modelo.id, campos: payloadPdf(proximos) });
-      aoProtocolo(protocolo);
       const atual = protocolo.rascunho?.documentos?.find((item) => item.id === modelo.id);
-      aoCampos(atual?.campos || []);
+      const novos = Array.isArray(atual?.campos) ? atual.campos : null;
+      if (!novos) throw new Error(t('O espaço foi gravado, mas a lista não voltou do servidor. Atualize a página.'));
+      aoCampos(novos);
+      aoProtocolo((estado) => mesclarCampos(estado, modelo.id, novos));
+      if (assinaturaNovo) {
+        const criado = novos.find((item) => assinaturaCampoPdf(item) === assinaturaNovo);
+        if (criado) sincronizarSelecao([criado.id]);
+      } else if (selecaoAntes.length) {
+        const chaves = new Set(selecaoAntes);
+        const ids = novos.filter((item) => chaves.has(assinaturaCampoPdf(item))).map((item) => item.id);
+        if (ids.length) sincronizarSelecao(ids);
+      }
     } catch (falha) {
       aoErro(falha.message);
-      aoCampos(modelo.campos || []);
+      aoCampos(camposRef.current);
     } finally {
       ocupado.current = false;
       aoSalvando(false);
@@ -565,7 +686,10 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
   }
 
   function iniciarDesenho(evento) {
-    if (!armar || !editavel || salvando || ocupado.current || !tamanho) return;
+    if (!armar || !editavel || salvando || ocupado.current || carregando) return;
+    if (!tamanho) { aoErro(t('Aguarde o PDF da página carregar para desenhar.')); return; }
+    evento.preventDefault();
+    evento.stopPropagation();
     const limite = evento.currentTarget.getBoundingClientRect();
     const inicio = ponto(evento, limite);
     desenho.current = { limite, inicio, atual: inicio };
@@ -587,39 +711,110 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
       const y = arredondar(Math.min(gesto.inicio.y, gesto.atual.y));
       const largura = arredondar(Math.abs(gesto.atual.x - gesto.inicio.x));
       const altura = arredondar(Math.abs(gesto.atual.y - gesto.inicio.y));
-      if (largura < 8 || altura < 8) return;
+      if (largura < 8 || altura < 8) {
+        aoErro(t('Arraste um retângulo um pouco maior (mínimo ~3 mm).'));
+        return;
+      }
       setArmar(false);
       await gravar([...camposRef.current, {
-        idVariavel: null, idAtributo: null, pagina, x, y, largura, altura, campoPdf: null, apresentacao: {},
+        idVariavel: null, idAtributo: null, pagina, x, y, largura, altura, campoPdf: null,
+        apresentacao: { alinhamento: 'E', vertical: 'B' },
       }]);
     };
     window.addEventListener('pointermove', mover);
     window.addEventListener('pointerup', soltar);
   }
 
+  function iniciarCaixaSelecao(evento) {
+    if (!editavel || salvando || ocupado.current || armar || !tamanho) return;
+    const limite = evento.currentTarget.getBoundingClientRect();
+  evento.preventDefault();
+    const inicio = ponto(evento, limite);
+    caixaSelecao.current = { limite, inicio, shift: evento.shiftKey };
+    const mover = (atual) => {
+      const fim = ponto(atual, caixaSelecao.current.limite);
+      const x = Math.min(caixaSelecao.current.inicio.x, fim.x);
+      const y = Math.min(caixaSelecao.current.inicio.y, fim.y);
+      const largura = Math.abs(fim.x - caixaSelecao.current.inicio.x);
+      const altura = Math.abs(fim.y - caixaSelecao.current.inicio.y);
+      setRetanguloSelecao({ x, y, largura, altura });
+    };
+    const soltar = (atual) => {
+      window.removeEventListener('pointermove', mover);
+      window.removeEventListener('pointerup', soltar);
+      setRetanguloSelecao(null);
+      const caixa = caixaSelecao.current;
+      caixaSelecao.current = null;
+      if (!caixa) return;
+      const fim = ponto(atual, caixa.limite);
+      const x1 = Math.min(caixa.inicio.x, fim.x);
+      const y1 = Math.min(caixa.inicio.y, fim.y);
+      const x2 = Math.max(caixa.inicio.x, fim.x);
+      const y2 = Math.max(caixa.inicio.y, fim.y);
+      if (x2 - x1 < 4 && y2 - y1 < 4) {
+        if (!caixa.shift) sincronizarSelecao([]);
+        return;
+      }
+      const ids = camposRef.current.filter((campo) => Number(campo.pagina) === pagina
+        && campo.x < x2 && campo.x + campo.largura > x1 && campo.y < y2 && campo.y + campo.altura > y1).map((campo) => campo.id);
+      if (!ids.length) {
+        if (!caixa.shift) sincronizarSelecao([]);
+        return;
+      }
+      if (caixa.shift) {
+        setSelecionados((atual) => {
+          const conjunto = new Set(atual);
+          ids.forEach((id) => conjunto.add(id));
+          const proximo = [...conjunto];
+          aoSelecionar(proximo[0] || null);
+          return proximo;
+        });
+      } else sincronizarSelecao(ids);
+    };
+    window.addEventListener('pointermove', mover);
+    window.addEventListener('pointerup', soltar);
+  }
+
   function iniciarAjuste(evento, campo, tipo) {
-    aoSelecionar(campo.id);
+    if (armar) return;
+    if (evento.shiftKey && tipo === 'mover') {
+      evento.stopPropagation();
+      clicarSelecao(campo.id, true);
+      return;
+    }
+    let grupo = selecionados.includes(campo.id) && selecionados.length ? [...selecionados] : [campo.id];
+    if (!selecionados.includes(campo.id)) sincronizarSelecao([campo.id]);
     if (!editavel || salvando || ocupado.current || campo.campoPdf || !tamanho) return;
+    if (tipo === 'redimensionar') grupo = [campo.id];
     evento.stopPropagation();
     evento.preventDefault();
     const limite = evento.currentTarget.closest('.modelos-doc-pagina').getBoundingClientRect();
-    const gesto = { id: campo.id, tipo, inicioX: evento.clientX, inicioY: evento.clientY, origem: campo,
+    const origens = new Map(grupo.map((id) => {
+      const item = camposRef.current.find((campoAtual) => campoAtual.id === id);
+      return [id, item];
+    }));
+    const snapshotGravar = camposRef.current;
+    const gesto = { ids: grupo, tipo, inicioX: evento.clientX, inicioY: evento.clientY, origens, alterou: false, snapshotGravar,
       fatorX: tamanho.largura / limite.width, fatorY: tamanho.altura / limite.height };
     desenho.current = gesto;
     const mover = (atual) => {
       const dx = (atual.clientX - gesto.inicioX) * gesto.fatorX;
       const dy = (atual.clientY - gesto.inicioY) * gesto.fatorY;
+      if (gesto.tipo === 'redimensionar') {
+        if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) gesto.alterou = true;
+      } else if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) gesto.alterou = true;
       aoCampos((anteriores) => {
         const proximos = anteriores.map((item) => {
-          if (item.id !== gesto.id) return item;
+          const origem = gesto.origens.get(item.id);
+          if (!origem) return item;
           if (gesto.tipo === 'redimensionar') {
             return { ...item,
-              largura: arredondar(limitar(Number(gesto.origem.largura) + dx, 8, tamanho.largura - Number(item.x))),
-              altura: arredondar(limitar(Number(gesto.origem.altura) + dy, 8, tamanho.altura - Number(item.y))) };
+              largura: arredondar(limitar(Number(origem.largura) + dx, 8, tamanho.largura - Number(item.x))),
+              altura: arredondar(limitar(Number(origem.altura) + dy, 8, tamanho.altura - Number(item.y))) };
           }
           return { ...item,
-            x: arredondar(limitar(Number(gesto.origem.x) + dx, 0, tamanho.largura - Number(item.largura))),
-            y: arredondar(limitar(Number(gesto.origem.y) + dy, 0, tamanho.altura - Number(item.altura))) };
+            x: arredondar(limitar(Number(origem.x) + dx, 0, tamanho.largura - Number(item.largura))),
+            y: arredondar(limitar(Number(origem.y) + dy, 0, tamanho.altura - Number(item.altura))) };
         });
         camposRef.current = proximos;
         return proximos;
@@ -628,72 +823,389 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
     const soltar = async () => {
       window.removeEventListener('pointermove', mover);
       window.removeEventListener('pointerup', soltar);
+      const alterou = gesto.alterou;
       desenho.current = null;
-      await gravar(camposRef.current);
+      if (alterou) await gravar(camposRef.current, gesto.snapshotGravar);
     };
     window.addEventListener('pointermove', mover);
     window.addEventListener('pointerup', soltar);
   }
 
   async function apresentar(chave, valor) {
-    if (!selecionado || selecionado.campoPdf) return;
-    await gravar(camposRef.current.map((item) => item.id === selecionado.id
+    const ids = new Set(selecionados.filter((id) => {
+      const campoAtual = camposRef.current.find((item) => item.id === id);
+      return campoAtual && !campoAtual.campoPdf;
+    }));
+    if (!ids.size) return;
+    await gravar(camposRef.current.map((item) => ids.has(item.id)
       ? { ...item, apresentacao: { ...item.apresentacao, [chave]: valor } } : item));
   }
 
+  async function organizar(acao) {
+    if (!limitesPagina || selecionados.length < 2) return;
+    let proximos = camposRef.current;
+    if (acao === 'esquerda') proximos = alinharCampos(proximos, selecionados, 'esquerda', limitesPagina);
+    else if (acao === 'direita') proximos = alinharCampos(proximos, selecionados, 'direita', limitesPagina);
+    else if (acao === 'topo') proximos = alinharCampos(proximos, selecionados, 'topo', limitesPagina);
+    else if (acao === 'baixo') proximos = alinharCampos(proximos, selecionados, 'baixo', limitesPagina);
+    else if (acao === 'largura') proximos = igualarCampos(proximos, selecionados, 'largura', limitesPagina);
+    else if (acao === 'altura') proximos = igualarCampos(proximos, selecionados, 'altura', limitesPagina);
+    else if (acao === 'distribuir-h') proximos = distribuirCampos(proximos, selecionados, 'horizontal', limitesPagina);
+    else if (acao === 'distribuir-v') proximos = distribuirCampos(proximos, selecionados, 'vertical', limitesPagina);
+    if (proximos === camposRef.current) return;
+    await gravar(proximos);
+  }
+
+  async function alterarGeometria(campoId, alteracoes) {
+    if (!limitesPagina || !campoId) return;
+    const proximos = camposRef.current.map((item) => {
+      if (item.id !== campoId) return item;
+      const x = alteracoes.x ?? item.x;
+      const y = alteracoes.y ?? item.y;
+      const largura = alteracoes.largura ?? item.largura;
+      const altura = alteracoes.altura ?? item.altura;
+      return { ...item,
+        x: arredondar(limitar(x, 0, limitesPagina.largura - largura)),
+        y: arredondar(limitar(y, 0, limitesPagina.altura - altura)),
+        largura: arredondar(limitar(largura, 8, limitesPagina.largura - x)),
+        altura: arredondar(limitar(altura, 8, limitesPagina.altura - y)) };
+    });
+    await gravar(proximos);
+  }
+
+  useEffect(() => {
+    if (modo === 'ver') return undefined;
+    function gravarTeclas() {
+      if (teclasPendentes.current) {
+        gravar(teclasPendentes.current, teclasBase.current);
+        teclasPendentes.current = null;
+        teclasBase.current = null;
+      }
+      clearTimeout(teclasTimer.current);
+    }
+    function aoTecla(evento) {
+      if (evento.target.closest('input, textarea, select, [role="combobox"]')) return;
+      if (evento.key === 'Escape') {
+        if (armar) setArmar(false);
+        else sincronizarSelecao([]);
+        return;
+      }
+      if ((evento.key === 'r' || evento.key === 'R') && editavel && !salvando && !carregando) {
+        evento.preventDefault();
+        setArmar((atual) => !atual);
+        return;
+      }
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(evento.key)) return;
+      if (!selecionados.length || !limitesPagina || !editavel || salvando || ocupado.current) return;
+      evento.preventDefault();
+      const passo = (evento.shiftKey ? 5 : 0.5) * MM_PARA_PT;
+      if (!teclasBase.current) teclasBase.current = camposRef.current;
+      const movidos = moverCamposComSetas(camposRef.current, selecionados, evento.key, limitesPagina, passo);
+      if (movidos === camposRef.current) return;
+      camposRef.current = movidos;
+      teclasPendentes.current = movidos;
+      aoCampos(movidos);
+      clearTimeout(teclasTimer.current);
+      teclasTimer.current = setTimeout(gravarTeclas, 350);
+    }
+    function aoSoltar(evento) {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(evento.key)) gravarTeclas();
+    }
+    window.addEventListener('keydown', aoTecla);
+    window.addEventListener('keyup', aoSoltar);
+    return () => {
+      window.removeEventListener('keydown', aoTecla);
+      window.removeEventListener('keyup', aoSoltar);
+      gravarTeclas();
+    };
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- teclas usam refs e gravar estável no fluxo do editor.
+  }, [modo, armar, editavel, salvando, selecionados, tamanho, pagina]);
+
   async function excluir(campo) {
     if (!campo || campo.campoPdf) return;
-    const aceitou = await confirmar({ titulo: t('Ignorar este espaço'), mensagem: t('Ignorar retira o espaço da lista; ele fica em branco no documento gerado.'), textoConfirmar: t('Ignorar'), perigo: true });
+    const aceitou = await confirmar({ titulo: t('Remover este espaço?'), mensagem: t('O espaço sai do modelo; aquele ponto do documento fica em branco.'), textoConfirmar: t('Remover'), perigo: true });
     if (aceitou) {
-      aoSelecionar(null);
+      sincronizarSelecao([]);
       await gravar(campos.filter((item) => item.id !== campo.id));
     }
   }
 
-  return <div className={`modelos-doc-grade${modo === 'ver' ? ' previa' : ''}`}>
-    {modo === 'ligar' && <ColunaEspacos campos={campos} editavel={editavel} salvando={salvando || carregando} selecionado={selecionado?.id}
-      desenhando={armar} aoDesenhar={() => setArmar((atual) => !atual)} aoCriarTodos={aoCriarTodos}
-      aoSelecionar={(id) => { aoSelecionar(id); const campo = campos.find((item) => item.id === id); if (campo) setPagina(Number(campo.pagina) || 1); }} />}
-    <div className="modelos-doc-centro">
-      {modo === 'ver' ? (previa ? <iframe className="modelos-doc-previa" src={previa} title={t('Prévia do PDF')} /> : <p>{t('Gerando a prévia em PDF…')}</p>) : <>
-        <div className="modelos-doc-legenda">
-          <span className="ligado">{t('Ligado')}</span>
-          <span className="pendente">{t('Sem campo')}</span>
-          <span className="nativo">{t('Campo do PDF')}</span>
-          <span className="desenhado">{t('Desenhado')}</span>
-        </div>
-        <div className="modelos-doc-pagina-barra">
+  const ordem = new Map(camposOrdenados(campos, false).map((campo, indice) => [campo.id, indice + 1]));
+  const estiloBarra = estiloCombinado(campos, selecionados);
+
+  if (modo === 'ver') return <div className="mdp-previa">
+    {previa ? <iframe className="modelos-doc-previa" src={previa} title={t('Prévia do PDF')} /> : <p>{t('Gerando a prévia em PDF…')}</p>}
+  </div>;
+
+  return <div className="mdp">
+    <BarraEspacos estilo={estiloBarra} editavel={editavel} salvando={salvando || carregando} desenhando={armar}
+      quantidade={selecionados.length} aoDesenhar={() => setArmar((atual) => !atual)} aoApresentacao={apresentar} aoOrganizar={organizar} />
+    <div className="mdp-corpo">
+      <ColunaEspacosPdf campos={campos} ordem={ordem} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando || carregando}
+        selecionados={selecionados} aoCriarTodos={aoCriarTodos}
+        aoSelecionar={(id, shift) => {
+          clicarSelecao(id, shift);
+          const campoAtual = campos.find((item) => item.id === id);
+          if (campoAtual) setPagina(Number(campoAtual.pagina) || 1);
+        }} />
+      <div className="mdp-centro">
+        {total > 1 && <div className="mdp-paginas">
           <button type="button" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)} aria-label={t('Página anterior')}><ChevronLeft size={16} /></button>
-          <span>{t('Página')} {pagina} {t('de')} {total || '…'}</span>
-          <button type="button" disabled={!total || pagina >= total} onClick={() => setPagina(pagina + 1)} aria-label={t('Próxima página')}><ChevronRight size={16} /></button>
-        </div>
-        <div className="modelos-doc-rolagem">
-          <div className="modelos-doc-pagina" style={{ width: tamanho ? tamanho.largura * tamanho.escala : undefined }}>
+          <span>{t('Página')} {pagina} {t('de')} {total}</span>
+          <button type="button" disabled={pagina >= total} onClick={() => setPagina(pagina + 1)} aria-label={t('Próxima página')}><ChevronRight size={16} /></button>
+        </div>}
+        <div className="mdp-rolagem">
+          <div className={`modelos-doc-pagina mdp-pagina${armar ? ' desenhando' : ''}`} style={{ width: tamanho ? tamanho.largura * tamanho.escala : undefined }}>
             <canvas ref={canvas} />
+            {editavel && !armar && <div className="modelos-doc-superficie mdp-superficie-selecao" onPointerDown={iniciarCaixaSelecao} />}
             {armar && <div className="modelos-doc-superficie" onPointerDown={iniciarDesenho} />}
-            {traco && tamanho && <div className="modelos-doc-retangulo pendente desenhado" style={{ left: traco.x * tamanho.escala, top: traco.y * tamanho.escala, width: traco.largura * tamanho.escala, height: traco.altura * tamanho.escala }} />}
+            {retanguloSelecao && tamanho && <div className="mdp-caixa-selecao" style={{
+              left: retanguloSelecao.x * tamanho.escala, top: retanguloSelecao.y * tamanho.escala,
+              width: retanguloSelecao.largura * tamanho.escala, height: retanguloSelecao.altura * tamanho.escala,
+            }} />}
+            {traco && tamanho && <div className="mdp-espaco pendente" style={{ left: traco.x * tamanho.escala, top: traco.y * tamanho.escala, width: traco.largura * tamanho.escala, height: traco.altura * tamanho.escala }} />}
             {tamanho && campos.filter((campo) => Number(campo.pagina) === pagina).map((campo) => {
               const estilo = {
                 left: Number(campo.x) * tamanho.escala, top: Number(campo.y) * tamanho.escala,
                 width: Number(campo.largura) * tamanho.escala, height: Number(campo.altura) * tamanho.escala,
               };
-              return <div key={campo.id || `${campo.x}-${campo.y}`} className={`modelos-doc-retangulo${semLigacao(campo) ? ' pendente' : ' ligado'}${selecionado?.id === campo.id ? ' selecionado' : ''}${campo.campoPdf ? ' nativo' : ' desenhado'}`}
-                style={estilo} onPointerDown={(evento) => iniciarAjuste(evento, campo, 'mover')}>
-                <span>{nomeEspaco(campo)}</span>
-                {!campo.campoPdf && editavel && <button type="button" className="modelos-doc-alca" aria-label={t('Redimensionar')}
-                  onPointerDown={(evento) => iniciarAjuste(evento, campo, 'redimensionar')} />}
+              const pendente = semLigacao(campo);
+              const marcado = selecionados.includes(campo.id);
+              const referencia = selecionados[0] === campo.id;
+              return <div key={campo.id || `${campo.x}-${campo.y}`} className={`mdp-espaco${pendente ? ' pendente' : ' pronto'}${marcado ? ' selecionado' : ''}${referencia ? ' referencia' : ''}${campo.campoPdf ? ' nativo' : ''}`}
+                style={estilo} onPointerDown={(evento) => iniciarAjuste(evento, campo, 'mover')}
+                title={pendente ? t('Escolha o dado deste espaço') : nomeDado(campo, variaveis, atributos)}>
+                <em>{ordem.get(campo.id)}</em>
+                {referencia && selecionados.length > 0 && <small className="mdp-espaco-ref">{t('1º selecionado · referência')}</small>}
+                <span>{pendente ? `⚠ ${t('Escolha o dado')}` : nomeDado(campo, variaveis, atributos)}</span>
+                {marcado && !campo.campoPdf && editavel && <>
+                  <i className="mdp-alca no" aria-hidden="true" /><i className="mdp-alca ne" aria-hidden="true" /><i className="mdp-alca so" aria-hidden="true" />
+                  <button type="button" className="mdp-alca se" aria-label={t('Redimensionar')}
+                    onPointerDown={(evento) => iniciarAjuste(evento, campo, 'redimensionar')} />
+                </>}
               </div>;
             })}
           </div>
         </div>
-      </>}
+      </div>
+      <InspetorEspacoPdf key={selecionados[0] || 'vazio'} campo={campos.find((item) => item.id === selecionados[0]) || null}
+        numero={selecionados[0] ? ordem.get(selecionados[0]) : null}
+        variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando}
+        aoEscolher={aoEscolher} aoCriar={aoCriar} aoIgnorar={excluir} aoAlterarGeometria={alterarGeometria} aoEditarDado={aoEditarDado} />
     </div>
-    {modo === 'ligar' && <InspetorEspaco key={selecionado?.id || 'vazio'} campo={selecionado} variaveis={variaveis} atributos={atributos}
-      editavel={editavel} salvando={salvando} aoEscolher={aoEscolher} aoCriar={aoCriar} aoIgnorar={excluir} aoApresentacao={apresentar} />}
   </div>;
 }
 
-function DialogoGerar({ modelo, campos, word, variaveis, formularios, idProtocolo, etapas, aoFechar, aoProtocolo, aoFluxo, aoAbrir }) {
+const PT_MM = 25.4 / 72;
+
+function nomeDado(campo, variaveis, atributos) {
+  if (campo.idVariavel) return variaveis.find((item) => item.id === campo.idVariavel)?.nome || nomeEspaco(campo);
+  if (campo.idAtributo != null) {
+    const atributo = atributos.find((item) => item.idAtributo === campo.idAtributo);
+    return atributo?.nome || atributo?.codigo || nomeEspaco(campo);
+  }
+  return '';
+}
+
+// T22 (16/12): barra no topo. Vale para os espaços selecionados; organizar exige 2 ou mais.
+function BarraEspacos({ estilo, editavel, salvando, desenhando, quantidade, aoDesenhar, aoApresentacao, aoOrganizar }) {
+  const { t } = useI18n();
+  const texto = Boolean(estilo) && editavel && !salvando;
+  const organizar = quantidade >= 2 && editavel && !salvando;
+  const distribuir = quantidade >= 3 && editavel && !salvando;
+  const botao = (rotulo, Icone, ativo, aoClicar, habilitado) => <button key={rotulo} type="button" title={t(rotulo)} aria-label={t(rotulo)}
+    aria-pressed={ativo} disabled={!habilitado} onClick={aoClicar}><Icone size={16} /></button>;
+  const valor = (chave) => (estilo && estilo[chave] !== undefined ? estilo[chave] : '');
+  const numero = (chave, padrao) => {
+    const item = valor(chave);
+    return item === '' ? '' : item ?? padrao;
+  };
+  return <div role="toolbar" aria-label={t('Ferramentas dos espaços')} className="mdp-barra">
+    {editavel && <button type="button" className={`mdp-desenhar${desenhando ? ' ativo' : ''}`} disabled={salvando} onClick={aoDesenhar}>
+      <SquareDashed size={16} />{desenhando ? t('Clique e arraste na página…') : t('Desenhar espaço')}</button>}
+    <span className="mdp-sep" />
+    <span className="mdp-grupo">{t('Texto')}</span>
+    <select aria-label={t('Fonte')} disabled={!texto} value={valor('fonte') || ''} onChange={(evento) => aoApresentacao('fonte', evento.target.value)}>
+      <option value="">{t('Vários')}</option>
+      <option value="HELVETICA">Helvetica</option><option value="TIMES">Times</option><option value="COURIER">Courier</option>
+    </select>
+    <select aria-label={t('Tamanho')} className="tamanho" disabled={!texto} value={numero('tamanho', 12) === '' ? '' : String(numero('tamanho', 12))}
+      onChange={(evento) => aoApresentacao('tamanho', Number(evento.target.value))}>
+      <option value="">{t('Vários')}</option>
+      {[6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36].map((item) => <option key={item} value={item}>{item}</option>)}
+    </select>
+    <label className={`mdp-cor${texto ? '' : ' desativado'}`} title={t('Cor do texto')}>
+      <span>A</span><i style={{ background: valor('cor', '#000000') || '#000000' }} />
+      <input type="color" aria-label={t('Cor do texto')} disabled={!texto || valor('cor') === ''}
+        value={valor('cor') || '#000000'} onChange={(evento) => aoApresentacao('cor', evento.target.value)} />
+    </label>
+    {botao('Negrito', Bold, estilo?.negrito === true, () => aoApresentacao('negrito', !estilo?.negrito), texto && estilo?.negrito !== undefined)}
+    {botao('Itálico', Italic, estilo?.italico === true, () => aoApresentacao('italico', !estilo?.italico), texto && estilo?.italico !== undefined)}
+    {botao('Sublinhado', Underline, estilo?.sublinhado === true, () => aoApresentacao('sublinhado', !estilo?.sublinhado), texto && estilo?.sublinhado !== undefined)}
+    <span className="mdp-sep" />
+    {botao('Texto à esquerda', AlignLeft, valor('alinhamento') === 'E', () => aoApresentacao('alinhamento', 'E'), texto && valor('alinhamento') !== '')}
+    {botao('Texto centralizado', AlignCenter, valor('alinhamento') === 'C', () => aoApresentacao('alinhamento', 'C'), texto && valor('alinhamento') !== '')}
+    {botao('Texto à direita', AlignRight, valor('alinhamento') === 'D', () => aoApresentacao('alinhamento', 'D'), texto && valor('alinhamento') !== '')}
+    <span className="mdp-sep" />
+    {botao('Texto no topo do espaço', AlignVerticalJustifyStart, valor('vertical') === 'T', () => aoApresentacao('vertical', 'T'), texto && valor('vertical') !== '')}
+    {botao('Texto no meio do espaço', AlignVerticalJustifyCenter, valor('vertical') === 'M', () => aoApresentacao('vertical', 'M'), texto && valor('vertical') !== '')}
+    {botao('Texto embaixo do espaço', AlignVerticalJustifyEnd, valor('vertical') === 'B', () => aoApresentacao('vertical', 'B'), texto && valor('vertical') !== '')}
+    <select aria-label={t('Se o texto não couber')} title={t('Se o texto não couber no espaço')} className="excesso" disabled={!texto || valor('excesso') === ''}
+      value={valor('excesso') || 'REDUZIR'} onChange={(evento) => aoApresentacao('excesso', evento.target.value)}>
+      <option value="">{t('Vários')}</option>
+      <option value="REDUZIR">{t('Não cabe: reduzir')}</option>
+      <option value="QUEBRAR">{t('Não cabe: quebrar linha')}</option>
+      <option value="CORTAR">{t('Não cabe: cortar')}</option>
+    </select>
+    <span className="mdp-sep" />
+    <span className="mdp-grupo">{t('Organizar')}</span>
+    {botao('Alinhar à esquerda', AlignStartVertical, false, () => aoOrganizar('esquerda'), organizar)}
+    {botao('Alinhar à direita', AlignEndVertical, false, () => aoOrganizar('direita'), organizar)}
+    {botao('Alinhar ao topo', AlignStartHorizontal, false, () => aoOrganizar('topo'), organizar)}
+    {botao('Alinhar embaixo', AlignEndHorizontal, false, () => aoOrganizar('baixo'), organizar)}
+    {botao('Mesma largura', MoveHorizontal, false, () => aoOrganizar('largura'), organizar)}
+    {botao('Mesma altura', MoveVertical, false, () => aoOrganizar('altura'), organizar)}
+    {botao('Distribuir na horizontal', AlignHorizontalDistributeCenter, false, () => aoOrganizar('distribuir-h'), distribuir)}
+    {botao('Distribuir na vertical', AlignVerticalDistributeCenter, false, () => aoOrganizar('distribuir-v'), distribuir)}
+    {quantidade >= 1 && <span className="mdp-selecao">{quantidade === 1 ? t('1 selecionado') : `${quantidade} ${t('selecionados')}`}</span>}
+  </div>;
+}
+
+function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, editavel, salvando, selecionados, aoSelecionar, aoCriarTodos }) {
+  const { t } = useI18n();
+  const ordenados = camposOrdenados(campos, false);
+  const faltam = ordenados.filter(semLigacao);
+  const prontos = ordenados.filter((campo) => !semLigacao(campo));
+  const percentual = ordenados.length ? Math.round(prontos.length / ordenados.length * 100) : 0;
+  const linha = (campo) => {
+    const pendente = semLigacao(campo);
+    const marcado = selecionados.includes(campo.id);
+    const referencia = selecionados[0] === campo.id;
+    return <button key={campo.id} type="button" className={`mdp-linha${pendente ? ' pendente' : ''}${marcado ? ' selecionado' : ''}`}
+      onClick={(evento) => aoSelecionar(campo.id, evento.shiftKey)}>
+      <em>{ordem.get(campo.id)}</em>
+      {referencia && <b className="mdp-linha-ref" aria-hidden="true">REF.</b>}
+      <span><strong>{pendente ? `⚠ ${t('Escolha o dado')}` : nomeDado(campo, variaveis, atributos)}</strong>
+        <small>{t('Página')} {campo.pagina}{campo.campoPdf ? ` · ${t('campo do arquivo')}` : ''}</small></span>
+    </button>;
+  };
+  return <aside className="mdp-lista" aria-label={t('Espaços do documento')}>
+    <div className="mdp-lista-topo">
+      <div><h3>{t('Espaços do documento')}</h3><span>{prontos.length} {t('de')} {ordenados.length} {t('prontos')}</span></div>
+      <div className="mdp-progresso"><i style={{ width: `${percentual}%` }} /></div>
+      <p>{ordenados.length
+        ? t('Cada espaço recebe um dado do processo na hora de emitir o documento.')
+        : t('Use “Desenhar espaço” na barra acima e arraste sobre a página onde o dado deve aparecer.')}</p>
+    </div>
+    <div className="mdp-lista-itens">
+      {faltam.length > 0 && <>
+        <h4 className="pendente">{t('Falta escolher o dado')} · {faltam.length}</h4>
+        {faltam.map(linha)}
+        {editavel && faltam.some((campo) => campo.campoPdf) && <button type="button" className="mdp-criar-todos" disabled={salvando} onClick={aoCriarTodos}>
+          <Plus size={14} />{t('Criar dados novos para os campos do arquivo')}</button>}
+      </>}
+      {prontos.length > 0 && <><h4>{t('Prontos')} · {prontos.length}</h4>{prontos.map(linha)}</>}
+    </div>
+    {editavel && <div className="mdp-lista-dicas">
+      <span><strong>{t('Shift + clique')}</strong> {t('seleciona vários')} · <strong>{t('arrastar')}</strong> {t('na página seleciona uma área')}</span>
+      <span><strong>{t('Setas')}</strong> {t('movem 0,5 mm')} · {t('com')} <strong>Shift</strong>, 5 mm</span>
+    </div>}
+  </aside>;
+}
+
+function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salvando, aoEscolher, aoCriar, aoIgnorar, aoAlterarGeometria, aoEditarDado }) {
+  const { t } = useI18n();
+  const [criando, setCriando] = useState(false);
+  const [trocando, setTrocando] = useState(false);
+  const [nome, setNome] = useState('');
+  const [tipo, setTipo] = useState(campo ? tipoSugerido(campo, false) : 'S');
+  if (!campo) return <aside className="mdp-inspetor vazio" aria-label={t('Espaço selecionado')}>
+    <p>{t('Clique num espaço da página ou da lista para escolher o dado que aparece nele.')}</p>
+  </aside>;
+  const pendente = semLigacao(campo);
+  const opcoes = [
+    ...variaveis.map((item) => ({ valor: `v:${item.id}`, nome: item.nome, grupo: t('Dados do processo') })),
+    ...atributos.map((item) => ({ valor: `a:${item.idAtributo}`, nome: item.nome || item.codigo, grupo: t('Dados da instituição') })),
+  ];
+  const atual = opcoes.find((item) => item.valor === valorLigacao(campo)) || null;
+  const estilo = apresentacaoCampo(campo);
+  const fontes = { HELVETICA: 'Helvetica', TIMES: 'Times', COURIER: 'Courier' };
+  return <aside className="mdp-inspetor" aria-label={t('Espaço selecionado')}>
+    <div className="mdp-inspetor-topo">
+      {!campo.campoPdf && editavel && <button type="button" className="mdp-lixeira" disabled={salvando} onClick={() => aoIgnorar(campo)}
+        title={t('Remover espaço')} aria-label={t('Remover espaço')}><Trash2 size={16} /></button>}
+      <span>{t('Espaço')} {numero} · {t('página')} {campo.pagina}</span>
+      <strong className={pendente ? 'pendente' : ''}>{pendente ? `⚠ ${t('Falta escolher o dado')}` : atual?.nome}</strong>
+    </div>
+    {campo.campoPdf && <p className="mdp-aviso"><Lock size={14} /> {t('Este espaço já veio no arquivo PDF')} ({campo.campoPdf}). {t('A posição e a fonte são as do arquivo; a barra no topo não se aplica.')}</p>}
+    {atual && !trocando && (() => {
+      const variavel = campo.idVariavel ? variaveis.find((item) => item.id === campo.idVariavel) : null;
+      const atributo = campo.idAtributo != null ? atributos.find((item) => item.idAtributo === campo.idAtributo) : null;
+      const exemplo = variavel ? variavel.definicao?.valorExemplo : (atributo?.valor ?? atributo?.valorAtual);
+      return <section>
+        <h4>{t('Dado que aparece aqui')}</h4>
+        <div className="mdp-dado">
+          <div className="mdp-dado-nome">
+            <strong>{atual.nome}</strong>
+            <small>{variavel ? <><code>{variavel.codigo}</code> · {t('dado do processo')}</> : t('dado da instituição')}</small>
+          </div>
+          <div className={`mdp-dado-exemplo${exemplo ? '' : ' vazio'}`}>
+            <span>{variavel ? t('Exemplo') : t('Valor atual')}</span>
+            <strong>{exemplo || (variavel ? t('sem valor de exemplo') : t('sem valor cadastrado'))}</strong>
+          </div>
+          <div className="mdp-dado-acoes">
+            {variavel && <button type="button" className="mdp-link" disabled={salvando} onClick={() => aoEditarDado?.(variavel)}>{t('Editar dado…')}</button>}
+            {editavel && <button type="button" className="mdp-link" disabled={salvando} onClick={() => setTrocando(true)}>{t('Trocar dado')}</button>}
+          </div>
+        </div>
+        {variavel && !exemplo && <small>{t('O valor de exemplo aparece em “Ver com valores de exemplo”. Use “Editar dado…” para defini-lo.')}</small>}
+      </section>;
+    })()}
+    {(!atual || trocando) && <section>
+      <h4>{t('Que dado aparece aqui?')}</h4>
+      <Autocomplete size="small" options={opcoes} groupBy={(item) => item.grupo} getOptionLabel={(item) => item.nome || ''}
+        isOptionEqualToValue={(a, b) => a.valor === b.valor} value={atual} disabled={!editavel || salvando}
+        onChange={(_, escolhido) => { aoEscolher(campo, escolhido?.valor || ''); setTrocando(false); }}
+        renderInput={(params) => <TextField {...params} placeholder={t('Buscar dado…')} />} />
+      {editavel && !criando && <button type="button" className="mdp-link" disabled={salvando} onClick={() => setCriando(true)}><Plus size={14} />{t('Criar um dado novo')}</button>}
+      {criando && <div className="mdp-criar">
+        <TextField size="small" label={t('Nome do dado')} value={nome} onChange={(evento) => setNome(evento.target.value)} />
+        <TextField select size="small" label={t('Tipo')} value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
+          {TIPOS_CAMPO.filter(([valor]) => valor !== 'D').map(([valor, rotulo]) => <MenuItem key={valor} value={valor}>{t(rotulo)}</MenuItem>)}
+        </TextField>
+        <div><Button size="small" onClick={() => setCriando(false)}>{t('Cancelar')}</Button>
+          <Button size="small" variant="contained" disabled={salvando || !nome.trim()} onClick={() => { aoCriar({ idCampo: campo.id, nome, tipo }); setCriando(false); }}>{t('Criar e usar')}</Button></div>
+      </div>}
+      <small>{t('Dados do processo são preenchidos em alguma etapa. Dados da instituição são fixos, como o nome e o CNPJ da empresa.')}</small>
+      {trocando && <button type="button" className="mdp-link" onClick={() => setTrocando(false)}>{t('Cancelar troca')}</button>}
+    </section>}
+    {!campo.campoPdf && <section>
+      <h4>{t('Posição e tamanho (mm)')}</h4>
+      <div className="mdp-medidas">
+        {[['Da esquerda', 'x'], ['Do topo', 'y'], ['Largura', 'largura'], ['Altura', 'altura']].map(([rotulo, chave]) =>
+          <label key={`${campo.id}-${chave}`}>{t(rotulo)}
+            <input type="number" step="0.1" min="0" disabled={!editavel || salvando}
+              defaultValue={(Number(campo[chave]) * PT_MM).toFixed(1)}
+              onBlur={(evento) => {
+                const pt = arredondar(Number(String(evento.target.value).replace(',', '.')) * MM_PARA_PT);
+                if (Number.isFinite(pt) && pt >= 0) aoAlterarGeometria?.(campo.id, { [chave]: pt });
+              }} />
+          </label>)}
+      </div>
+      <small>{t('Use vírgula ou ponto decimal. Valores em milímetros na página PDF.')}</small>
+    </section>}
+    {!campo.campoPdf && <section>
+      <h4>{t('Texto')}</h4>
+      <small>{fontes[estilo.fonte] || estilo.fonte} {estilo.tamanho}{estilo.negrito ? ` · ${t('negrito')}` : ''}{estilo.italico ? ` · ${t('itálico')}` : ''}{estilo.sublinhado ? ` · ${t('sublinhado')}` : ''}</small>
+      <small>{t('Altere pela barra no topo.')}</small>
+    </section>}
+    <div className="mdp-inspetor-rodape">
+
+    </div>
+  </aside>;
+}
+
+function DialogoGerar({ modelo, campos, word, variaveis, atributos = [], formularios, idProtocolo, etapas, aoFechar, aoProtocolo, aoFluxo, aoAbrir }) {
   const { t } = useI18n();
   const [destino, setDestino] = useState(etapas[0]?.id || 'nova');
   const [titulo, setTitulo] = useState(modelo.titulo || '');

@@ -175,25 +175,31 @@ public final class NovaVersaoProtocoloService {
 					formulario.setDtInclusao( agora );
 					new FormularioNegocio( conexao, formulario ).insere();
 					ids.put( antigo, formulario.getIdFormulario() );
-					copiarCamposFormulario( conexao, antigo, formulario.getIdFormulario() );
-					copiarElementosFormulario( conexao, antigo, formulario.getIdFormulario() );
+					copiarCamposFormulario( conexao, antigo, formulario.getIdFormulario(), copiarElementosFormulario( conexao, antigo, formulario.getIdFormulario() ) );
 				}
 			}
 		}
 		return ids;
 	}
 
-	private void copiarCamposFormulario( Conexao conexao, UUID origem, UUID destino ) throws Exception {
+	private void copiarCamposFormulario( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> elementos ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
+					UUID idElemento = linhas.getObject( 11, UUID.class );
 					FormularioVariavel campo = new FormularioVariavel();
 					campo.setIdFormulario( destino );
 					campo.setIdVariavel( linhas.getObject( 1, UUID.class ) );
 					campo.setTpAcesso( linhas.getString( 2 ) );
-					campo.setNrOrdem( linhas.getInt( 3 ) );
+					campo.setNrOrdem( idElemento == null ? linhas.getInt( 3 ) : null );
+					if( idElemento != null ) {
+						UUID novoElemento = elementos.get( idElemento );
+						if( novoElemento == null ) throw new ArgousFormsApiException( 409, "FORMULARIO_INCONSISTENTE", "O container do campo não foi encontrado na cópia." );
+						campo.setIdElementoPai( novoElemento );
+						campo.setTpLado( linhas.getString( 12 ) );
+					}
 					campo.setSnObrigatoria( linhas.getBoolean( 4 ) );
 					campo.setTpApresentacao( linhas.getString( 5 ) );
 					campo.setDsNomeAlternativo( linhas.getString( 6 ) );
@@ -207,23 +213,27 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
-	private void copiarElementosFormulario( Conexao conexao, UUID origem, UUID destino ) throws Exception {
+	private Map<UUID, UUID> copiarElementosFormulario( Conexao conexao, UUID origem, UUID destino ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ? order by NR_ORDEM" ) ) {
+		Map<UUID, UUID> ids = new HashMap<>();
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO, TP_DIVISAO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ? order by NR_ORDEM" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while ( linhas.next() ) {
 					FormularioElemento elemento = new FormularioElemento();
-					elemento.setIdElemento( UUID.randomUUID() );
 					elemento.setIdFormulario( destino );
-					elemento.setTpElemento( linhas.getString( 1 ) );
-					elemento.setNrOrdem( linhas.getInt( 2 ) );
-					elemento.setDsTitulo( linhas.getString( 3 ) );
-					elemento.setTxConteudo( linhas.getString( 4 ) );
+					elemento.setTpElemento( linhas.getString( 2 ) );
+					elemento.setNrOrdem( linhas.getInt( 3 ) );
+					elemento.setDsTitulo( linhas.getString( 4 ) );
+					elemento.setTxConteudo( linhas.getString( 5 ) );
+					elemento.setTpDivisao( linhas.getString( 6 ) );
 					new FormularioElementoNegocio( conexao, elemento ).insere();
+					if( elemento.getIdElemento() == null ) throw new ArgousFormsApiException( 500, "ELEMENTO_NAO_COPIADO", "O item visual não recebeu identificador após a cópia." );
+					ids.put( linhas.getObject( 1, UUID.class ), elemento.getIdElemento() );
 				}
 			}
 		}
+		return ids;
 	}
 
 	private Map<UUID, UUID> copiarDocumentos( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {

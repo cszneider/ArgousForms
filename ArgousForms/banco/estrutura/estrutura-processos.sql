@@ -175,7 +175,7 @@ CREATE TABLE Processos.FORMULARIO_VARIAVEIS
 	ID_FORMULARIO UUID   NOT NULL,
 	ID_VARIAVEL UUID   NOT NULL,
 	TP_ACESSO Char(1) NOT NULL,
-	NR_ORDEM Smallint NOT NULL,
+	NR_ORDEM Smallint NULL,
 	SN_OBRIGATORIA Boolean NOT NULL,
 	TP_APRESENTACAO Char(1) NOT NULL,
 	TX_SCRIPT_ON_FOCUS Text NULL ,
@@ -183,7 +183,12 @@ CREATE TABLE Processos.FORMULARIO_VARIAVEIS
 	TX_SCRIPT_ON_BLUR Text NULL ,
 	DS_NOME_ALTERNATIVO Varchar(255) NULL ,
 	DS_TEXTO_AJUDA Text NULL ,
+	ID_ELEMENTO_PAI UUID NULL ,
+	TP_LADO Char(1) NULL ,
  primary key (ID_FORMULARIO,ID_VARIAVEL),
+	-- M-04 (15/12): campo solto tem ordem; campo num container (ID_ELEMENTO_PAI, FORMULARIO_ELEMENTOS tipo C) não tem ordem própria e diz o lado (E/D).
+	CONSTRAINT ck_formulario_posicao CHECK ((ID_ELEMENTO_PAI IS NULL AND TP_LADO IS NULL AND NR_ORDEM IS NOT NULL)
+	  OR (ID_ELEMENTO_PAI IS NOT NULL AND TP_LADO IS NOT NULL AND TP_LADO IN ('E', 'D') AND NR_ORDEM IS NULL)),
 	-- M-04: E preenche (ou corrige) nesta etapa; L só exibe. Ordem compartilhada com FORMULARIO_ELEMENTOS.
 	CONSTRAINT ck_formulario_acesso CHECK (TP_ACESSO IN ('E', 'L')),
 	CONSTRAINT ck_formulario_ordem CHECK (NR_ORDEM > 0)
@@ -196,21 +201,27 @@ CREATE TABLE Processos.FORMULARIO_ELEMENTOS
 (
 	ID_ELEMENTO UUID NOT NULL,
 	ID_FORMULARIO UUID NOT NULL,
-	TP_ELEMENTO Char(1) NOT NULL CONSTRAINT ck_elemento_tipo CHECK (TP_ELEMENTO IN ('S', 'T', 'D')),
+	TP_ELEMENTO Char(1) NOT NULL CONSTRAINT ck_elemento_tipo CHECK (TP_ELEMENTO IN ('S', 'T', 'D', 'C')),
 	NR_ORDEM Smallint NOT NULL CONSTRAINT ck_elemento_ordem CHECK (NR_ORDEM > 0),
 	DS_TITULO Varchar(120) NULL ,
 	TX_CONTEUDO Text NULL ,
+	TP_DIVISAO Char(1) NULL ,
  primary key (ID_ELEMENTO),
-	-- M-04: S título de seção (só título); T texto de orientação (só texto, sem formatação); D divisor (nada).
-	CONSTRAINT ck_elemento_conteudo CHECK ((TP_ELEMENTO = 'S' AND BTRIM(COALESCE(DS_TITULO, '')) <> '' AND TX_CONTEUDO IS NULL)
-	  OR (TP_ELEMENTO = 'T' AND BTRIM(COALESCE(TX_CONTEUDO, '')) <> '' AND DS_TITULO IS NULL)
-	  OR (TP_ELEMENTO = 'D' AND DS_TITULO IS NULL AND TX_CONTEUDO IS NULL))
+	-- M-04: S painel (só título); T texto (só texto, sem formatação); D divisor (nada); C container (só a divisão: 1 = 1/3+2/3, 2 = 1/2+1/2, 3 = 2/3+1/3).
+	CONSTRAINT ck_elemento_conteudo CHECK ((TP_ELEMENTO = 'S' AND BTRIM(COALESCE(DS_TITULO, '')) <> '' AND TX_CONTEUDO IS NULL AND TP_DIVISAO IS NULL)
+	  OR (TP_ELEMENTO = 'T' AND BTRIM(COALESCE(TX_CONTEUDO, '')) <> '' AND DS_TITULO IS NULL AND TP_DIVISAO IS NULL)
+	  OR (TP_ELEMENTO = 'D' AND DS_TITULO IS NULL AND TX_CONTEUDO IS NULL AND TP_DIVISAO IS NULL)
+	  OR (TP_ELEMENTO = 'C' AND DS_TITULO IS NULL AND TX_CONTEUDO IS NULL AND TP_DIVISAO IS NOT NULL AND TP_DIVISAO IN ('1', '2', '3')))
 );
 
 CREATE INDEX ElementoPorOrdem ON Processos.FORMULARIO_ELEMENTOS (ID_FORMULARIO, NR_ORDEM);
+CREATE UNIQUE INDEX CampoPorLadoContainer ON Processos.FORMULARIO_VARIAVEIS (ID_ELEMENTO_PAI, TP_LADO);
 
 COMMENT ON TABLE Processos.FORMULARIO_ELEMENTOS IS 'M-04: itens visuais do formulário da etapa (título de seção, texto de orientação, divisor), intercalados com os campos pela ordem compartilhada com FORMULARIO_VARIAVEIS.';
-COMMENT ON COLUMN Processos.FORMULARIO_ELEMENTOS.TP_ELEMENTO IS 'S título de seção; T texto de orientação; D divisor.';
+COMMENT ON COLUMN Processos.FORMULARIO_ELEMENTOS.TP_ELEMENTO IS 'S painel (título de seção); T texto; D divisor; C container (uma linha com dois campos lado a lado).';
+COMMENT ON COLUMN Processos.FORMULARIO_ELEMENTOS.TP_DIVISAO IS 'Só no container: 1 = 1/3 + 2/3; 2 = 1/2 + 1/2; 3 = 2/3 + 1/3.';
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.ID_ELEMENTO_PAI IS 'Container (FORMULARIO_ELEMENTOS tipo C) em que o campo está; nulo = campo solto, com NR_ORDEM.';
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.TP_LADO IS 'Lado do campo no container: E esquerda, D direita. Um campo por lado.';
 
 COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.TX_SCRIPT_ON_CHANGE IS 'Script do campo neste formulário ao mudar o valor; pode controlar visibilidade e obrigatoriedade de outros campos. O backend reproduz o estado efetivo antes de aceitar os dados.';
 COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.DS_NOME_ALTERNATIVO IS 'Rótulo do campo neste formulário, quando diferente do nome da variável.';
@@ -772,6 +783,7 @@ ALTER TABLE Cadastro.INTEGRACAO_CACHE add  foreign key (ID_PROTOCOLO) REFERENCES
 
 ALTER TABLE Processos.FORMULARIO_VARIAVEIS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
 ALTER TABLE Processos.FORMULARIO_ELEMENTOS add  foreign key (ID_FORMULARIO) REFERENCES Processos.FORMULARIOS (ID_FORMULARIO)  on update restrict  on delete restrict ;
+ALTER TABLE Processos.FORMULARIO_VARIAVEIS add  foreign key (ID_ELEMENTO_PAI) REFERENCES Processos.FORMULARIO_ELEMENTOS (ID_ELEMENTO)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.ENCAMINHAMENTOS add  foreign key (ID_PROXIMA_ETAPA) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA)  on update restrict  on delete restrict ;
 

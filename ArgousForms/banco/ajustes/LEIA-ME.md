@@ -60,6 +60,7 @@ Conferência de 20/11/2026 (contra os scripts oficiais): cada coluna, tabela, í
 | 2026-12-12 | `2026-12-12-adequar-lados-etapa-e-modelos-existentes.sql` | M-01: lados da etapa. M-17: `DS_CAMPO_PDF` e espaço sem campo no rascunho; `TP_MODELO` H/P/W; tabelas do Word; publicação recusa espaço ou marca sem campo. Não altera dados | aplicado na base atual (12/12) |
 | 2026-12-12 | `2026-12-12-proteger-modelo-word.sql` | M-17, T23: modelo Word referenciado não vai para a lixeira, não é excluído nem muda de MIME ou de pasta (como o PDF). Não altera dados | aplicado na base atual (12/12) |
 | 2026-12-14 | `2026-12-14-adequar-cache-integracao.sql` | T29: `Cadastro.INTEGRACAO_CACHE` (cache das consultas ao ERP no PostgreSQL; validade do ERP). Não migra o cache do MongoDB | aplicado na base atual (14/12) |
+| 2026-12-15 | `2026-12-15-adequar-container-formulario.sql` | M-04: container no formulário (dois campos lado a lado). `FORMULARIO_ELEMENTOS.TP_DIVISAO` e tipo C; `FORMULARIO_VARIAVEIS.ID_ELEMENTO_PAI`, `TP_LADO`, `NR_ORDEM` passa a aceitar nulo. Não altera dados | aplicado na base atual (15/12) |
 
 `2026-12-14-adequar-cache-integracao.sql`, testado: duas execuções sem erro, catálogo igual ao de um banco novo; `testes/testar-cache-integracao.sql` 6/6.
 
@@ -86,3 +87,5 @@ Não há ambiente de produção. Quando um ajuste encontrar dados que a nova reg
 ## Próximos ajustes
 
 Enquanto não houver banco de produção, o banco de desenvolvimento é recriado a partir de `estrutura/`, e as mudanças entram direto nos scripts oficiais. Quando existir um banco com dados a preservar, cada mudança passará a ter também um script nesta pasta, idempotente, entre `BEGIN` e `COMMIT`, e esta lista ganhará uma linha.
+
+`2026-12-15-adequar-container-formulario.sql`, testado: duas execuções sem erro, catálogo igual ao de um banco novo; `testes/testar-container-formulario.sql` 18/18; `testar-formulario-elementos.sql` continua 20/20.

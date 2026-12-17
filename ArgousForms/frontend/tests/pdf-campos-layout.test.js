@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alinharCampos, apresentacaoCampo, moverCamposComSetas } from '../src/programas/protocolos/pdf-campos-layout.js';
+import { alinharCampos, apresentacaoCampo, distribuirCampos, igualarCampos, moverCamposComSetas } from '../src/programas/protocolos/pdf-campos-layout.js';
 
 const campos = [
   { id: 'a', pagina: 1, x: 10, y: 20, largura: 100, altura: 20 },
@@ -40,7 +40,26 @@ test('apresentação antiga conserva os padrões quando não há estilo gravado'
   assert.deepEqual(apresentacaoCampo(campos[0]), {
     fonte: 'HELVETICA', cor: '#000000', tamanho: 12,
     negrito: false, italico: false, sublinhado: false,
+    alinhamento: 'E', vertical: 'B', excesso: 'REDUZIR',
   });
+});
+
+test('igualar dimensões usa o primeiro selecionado como referência', () => {
+  const resultado = igualarCampos(campos, ['b', 'a'], 'largura', { largura: 200, altura: 200 });
+  assert.deepEqual(resultado.filter((campo) => campo.id !== 'c').map((campo) => campo.largura), [80, 80]);
+});
+
+test('distribuir mantém o primeiro e o último da ordem de seleção', () => {
+  const base = [
+    { id: 'a', pagina: 1, x: 10, y: 10, largura: 20, altura: 10 },
+    { id: 'b', pagina: 1, x: 40, y: 10, largura: 20, altura: 10 },
+    { id: 'c', pagina: 1, x: 100, y: 10, largura: 20, altura: 10 },
+  ];
+  const resultado = distribuirCampos(base, ['a', 'b', 'c'], 'horizontal', { largura: 200, altura: 200 });
+  assert.equal(resultado.find((campo) => campo.id === 'a').x, 10);
+  assert.equal(resultado.find((campo) => campo.id === 'c').x, 100);
+  assert.ok(resultado.find((campo) => campo.id === 'b').x > 30);
+  assert.ok(resultado.find((campo) => campo.id === 'b').x < 90);
 });
 
 test('alinhamento e setas preservam a formatação de cada campo', () => {

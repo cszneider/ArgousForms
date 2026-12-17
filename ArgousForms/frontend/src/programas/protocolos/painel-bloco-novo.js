@@ -75,7 +75,7 @@ function CampoSelect({ label, value, onChange, options, empty = 'Selecione', dis
   </TextField>;
 }
 
-function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, editavel, aoAlterar }) {
+export function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, editavel, aoAlterar, semTitulo = false }) {
   const [nova, setNova] = useState(vazio);
   const [aberto, setAberto] = useState(false);
   const presentes = regras.map((regra, indice) => ({ regra, indice })).filter(({ regra }) => (regra.tpPapel || 'R') === papel);
@@ -111,7 +111,7 @@ function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, ed
   }
 
   return <section className="painel-bloco-secao">
-    <h3>{papel === 'R' ? 'RESPONSÁVEIS' : 'SUBSTITUTOS · opcional'}</h3>
+    {!semTitulo && <h3>{papel === 'R' ? 'RESPONSÁVEIS' : 'SUBSTITUTOS · opcional'}</h3>}
     <div className="painel-bloco-lista">
       {presentes.map(({ regra, indice }) => <div className="painel-bloco-regra" key={indice}>
         <span className="painel-bloco-regra-icone">{iconeRegra(regra)}</span>

@@ -188,7 +188,7 @@ public final class DocumentoPdfProcessoService {
 		return opcoes;
 	}
 
-	private String formatarMascara( String valor, JSONObject texto ) {
+	public static String formatarMascara( String valor, JSONObject texto ) {
 
 		String mascara = texto == null ? "" : texto.optString( "mascara", "" );
 		if( mascara.isEmpty() ) return valor;
