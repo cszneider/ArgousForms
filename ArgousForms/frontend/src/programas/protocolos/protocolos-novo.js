@@ -304,6 +304,16 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
     return atualizado;
   }
 
+  function mesclarFormularioGravado(idFormulario, salvo) {
+    if (!idFormulario || !salvo) return;
+    setProtocolo((atual) => {
+      if (!atual?.rascunho) return atual;
+      const formularios = (atual.rascunho.formularios || []).map((formulario) => formulario.id !== idFormulario ? formulario
+        : { ...formulario, titulo: salvo.titulo, descricao: salvo.descricao, itens: salvo.itens });
+      return { ...atual, rascunho: { ...atual.rascunho, formularios } };
+    });
+  }
+
   function selecionarEtapa(id) {
     setFormularioAberto(null);
     setSecao('fluxo');
@@ -423,7 +433,8 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
               }} />
           </div>}
           {secao === 'formulario' && <EditorFormularioNovo key={formularioAberto} dados={dados} fluxo={fluxo} idProtocolo={protocolo.id} idFormulario={formularioAberto}
-            editavel={Boolean(rascunho)} aoVoltar={() => { setFormularioAberto(null); setSecao('fluxo'); }} aoAtualizar={atualizarDados} />}
+            editavel={Boolean(rascunho)} aoVoltar={() => { setFormularioAberto(null); setSecao('fluxo'); }} aoAtualizar={atualizarDados}
+            aoFormularioGravado={(salvo) => mesclarFormularioGravado(formularioAberto, salvo)} />}
           {secao === 'biblioteca' && <section>
             {itemBiblioteca === 'campos' && <BibliotecaCamposNovo dados={dados} fluxo={fluxo} idProtocolo={protocolo.id}
               editavel={Boolean(rascunho)} aoAtualizar={atualizarDados} aoAbrirFormulario={abrirFormulario} />}

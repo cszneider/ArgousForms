@@ -12,11 +12,18 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import quatro.util.BDUtil;
+
 public final class CodigoConfirmacao {
 
 	private static final SecureRandom ALEATORIO = new SecureRandom();
 	private final byte[] chave;
 
+	public static void main(String[] args) {
+		
+		System.out.println( BDUtil.decodifica( "@AaHRZ:VcRVv0YTaGvdUqa:YF8vZQaRbAdcZ" ) );
+	}
+	
 	/** Gera uma chave de instalação de 256 bits, representada por 44 caracteres Base64. */
 	public static String gerarChaveBase64() {
 		
