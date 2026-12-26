@@ -12,11 +12,22 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import quatro.util.BDUtil;
+
 public final class CodigoConfirmacao {
 
 	private static final SecureRandom ALEATORIO = new SecureRandom();
 	private final byte[] chave;
 
+	public static void main(String[] args) {
+		
+		System.out.println( BDUtil.decodifica( "@a:avIYTk8RsZGznrVqbIU:FUUQ5U3VRFWU" ) );
+		System.out.println( BDUtil.decodifica( "@UZUIBhrVPUdUKbc2bZWaWUiacbZzmZULYdlaAVzaYxaTVYDDZaV.6DUO#IUQZ8UEHsaV.VYIHwsVCAYEHVoAZQOYFwZA2ZvsaU3zvFVCFVpVsJYFvrwVv8bUOcchVIJwdVParUY.vKVVIaPF7&VrFYWTctsZDaFaiEZUiaxa35YSa:JV!VvDSPdZTzFUGYYqhZqa:DEUQV1#7ZRax7YEaDzZUFIYWEVU" ) );
+		
+		System.out.println( BDUtil.codifica( "qurghtelvokq" ) );
+		System.out.println( BDUtil.codifica( "cXga?ypq0mVN}Qi_59FW%Jqjx:Gp?4G" ) );
+	}
+	
 	/** Gera uma chave de instalação de 256 bits, representada por 44 caracteres Base64. */
 	public static String gerarChaveBase64() {
 		
@@ -58,3 +69,15 @@ public final class CodigoConfirmacao {
 		return MessageDigest.isEqual( hash( solicitacao, usuario, email, codigo ).getBytes( StandardCharsets.US_ASCII ), esperado.getBytes( StandardCharsets.US_ASCII ) );
 	}
 }
+
+/*
+ * 
+
+
+
+
+
+
+
+ * 
+*/

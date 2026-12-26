@@ -1,0 +1,48 @@
+/* Seletor de pasta — variante do protocolo com a expressão visual da tela 19a (T34). Só aparência: marcação e lógica inalteradas. */
+.seletor-pasta-dialogo-protocolo .MuiDialog-paper { border-radius: 14px; box-shadow: 0 20px 50px rgba(0, 0, 0, .25); color: #16211d; overflow: hidden; }
+.seletor-pasta-dialogo-protocolo .MuiDialogTitle-root { padding: 16px 20px; border-bottom: 1px solid #e7ece9; font-size: 17px; font-weight: 600; line-height: 1.35; }
+.seletor-pasta-dialogo-protocolo .MuiDialogContent-root { gap: 12px !important; padding: 12px 20px 16px !important; }
+.seletor-pasta-dialogo-protocolo .MuiDialogActions-root { gap: 8px; padding: 12px 20px; border-top: 1px solid #e7ece9; }
+.seletor-pasta-dialogo-protocolo .MuiButton-root { border-radius: 8px; text-transform: none; font-weight: 600; box-shadow: none; }
+.seletor-pasta-dialogo-protocolo .MuiButton-contained { background: var(--theme-primary, #1f5c4a); }
+.seletor-pasta-dialogo-protocolo .MuiButton-outlined { border-color: #c9d4ce; color: var(--theme-primary, #1f5c4a); justify-self: start; }
+.seletor-pasta-dialogo-protocolo .MuiOutlinedInput-root { border-radius: 8px; font-size: 13px; }
+.seletor-pasta-dialogo-protocolo .MuiOutlinedInput-notchedOutline { border-color: #c9d4ce; }
+.seletor-pasta-dialogo-protocolo .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: var(--theme-primary, #1f5c4a); }
+
+/* Caminho */
+.seletor-pasta-caminho { margin-bottom: 0 !important; padding: 8px 12px; border-radius: 8px; background: #f7f8f7; font-size: 13px; }
+.seletor-pasta-caminho .MuiTypography-root { font-size: 13px; font-weight: 600; }
+.seletor-pasta-caminho .MuiLink-root { font-size: 13px; color: #56655f; }
+
+/* Árvore à esquerda, conteúdo à direita */
+.seletor-pasta-grade { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0; min-height: 300px; border: 1px solid #dce3df; border-radius: 10px; overflow: hidden; background: #fff; }
+.seletor-pasta-arvore { display: flex; flex-direction: column; gap: 1px; max-height: 340px; overflow: auto; padding: 10px 8px; border-right: 1px solid #e7ece9; background: #fafbfa; }
+.seletor-pasta-no { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; text-align: left; font-size: 13px; color: #16211d; cursor: pointer; }
+.seletor-pasta-no svg { flex-shrink: 0; color: #56655f; }
+.seletor-pasta-no:hover { background: #eef2f0; }
+.seletor-pasta-no.atual { font-weight: 600; }
+.seletor-pasta-no.selecionado { background: #e6f0ec; color: var(--theme-primary, #1f5c4a); font-weight: 600; }
+.seletor-pasta-no.selecionado svg { color: var(--theme-primary, #1f5c4a); }
+.seletor-pasta-no.bloqueado, .seletor-pasta-no.bloqueado svg { color: #9aa8a2; cursor: default; }
+
+.seletor-pasta-tabela { width: 100%; align-self: start; border-collapse: separate; border-spacing: 0 2px; padding: 4px 10px; font-size: 14px; }
+.seletor-pasta-tabela th { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eef2f0; background: transparent; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #56655f; }
+.seletor-pasta-tabela td { padding: 9px 10px; border: 0; }
+.seletor-pasta-tabela td:first-child { border-radius: 8px 0 0 8px; }
+.seletor-pasta-tabela td:last-child { border-radius: 0 8px 8px 0; width: 190px; font-size: 12px; color: var(--theme-primary, #1f5c4a); }
+.seletor-pasta-tabela tbody tr { cursor: pointer; }
+.seletor-pasta-tabela tbody tr:hover td { background: #f7f8f7; }
+.seletor-pasta-tabela tbody tr.selecionado td { background: #e6f0ec; box-shadow: inset 0 2px 0 var(--theme-primary, #1f5c4a), inset 0 -2px 0 var(--theme-primary, #1f5c4a); font-weight: 600; }
+.seletor-pasta-tabela tbody tr.selecionado td:first-child { box-shadow: inset 2px 2px 0 var(--theme-primary, #1f5c4a), inset 0 -2px 0 var(--theme-primary, #1f5c4a); }
+.seletor-pasta-tabela tbody tr.selecionado td:last-child { box-shadow: inset -2px 2px 0 var(--theme-primary, #1f5c4a), inset 0 -2px 0 var(--theme-primary, #1f5c4a); }
+.seletor-pasta-tabela tbody tr.bloqueado, .seletor-pasta-tabela tbody tr.bloqueado td:last-child { color: #9aa8a2; cursor: default; }
+.seletor-pasta-tabela tbody tr.bloqueado:hover td { background: transparent; }
+
+.seletor-pasta-carregando { display: flex; justify-content: center; padding: 24px; }
+
+@media (max-width: 640px) {
+  .seletor-pasta-grade { grid-template-columns: 1fr; }
+  .seletor-pasta-arvore { max-height: 160px; border-right: 0; border-bottom: 1px solid #e7ece9; }
+  .seletor-pasta-tabela td:last-child { width: auto; }
+}

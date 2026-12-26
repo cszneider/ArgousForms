@@ -22,9 +22,18 @@ Este arquivo concentra as diferenças a preservar nos DDLs do CASE e as pendênc
 
 - **Fluxo e resultado (20/11/2026, `modelo-de-dados.md` 4.1 e M-01).** O CASE contém `TP_BLOCO`, `TP_RESULTADO_PADRAO`, `PROCESSOS.TP_RESULTADO`/`DS_RESULTADO` e os checks de coluna. Preservar do script executável: o `DEFAULT 'E'` de `PROTOCOLOS_ETAPAS.TP_BLOCO` (a aplicação atual insere etapas sem informá-lo); as restrições de tabela `ck_etapa_formulario`, `ck_concentrador`, `ck_processo_resultado`, `ck_processo_motivo`, `ck_processo_encerramento` e `ck_encaminhamento_teste`; e `ck_encaminhamento_tipo` com `'C'`. As regras de cadeia, de concentrador e de resultado padrão nas etapas finais estão na função `validar_versao_protocolo` de `regras/validar-processos.sql`.
 
-- **`PROCESSO_VARIAVEL_VALORES.CD_OPCAO` (20/11/2026).** Coluna atual da opção escolhida. `VL_OPCAO` permanece só por compatibilidade, marcado como obsoleto no comentário da coluna; removê-lo em ajuste posterior, depois que a aplicação não o referenciar.
+- **`PROCESSO_VARIAVEL_VALORES.CD_OPCAO` (20/11/2026).** Coluna da opção escolhida. `VL_OPCAO` foi removido em 23/11/2026 (`ajustes/2026-11-23-remover-vl-opcao.sql`).
 
 - **Número e prazo (20/11/2026, M-03, M-01 b, M-13).** O CASE contém as colunas, os checks de coluna, `PROTOCOLO_SEQUENCIAS` e os índices únicos `ProtocoloPrefixo` e `NumeroDeProcesso`. Preservar do script executável: `ck_etapa_prazo` (prazo e unidade juntos; concentrador sem prazo), os checks de `DT_LIMITE` posterior à disponibilização/solicitação e os checks de `PROTOCOLO_SEQUENCIAS`. Em `regras/validar-processos.sql`: `numerar_processo` (gera e protege `CD_NUMERO`), `calcular_limite`, `definir_limite_etapa` e a exigência de prefixo na publicação. A aplicação **não envia** `CD_NUMERO` nem `DT_LIMITE` da etapa: o banco preenche.
+
+- **Formulários e múltipla escolha (23/11/2026).** O CASE tem as colunas e `PROCESSO_VARIAVEL_OPCOES`. Preservar do script executável: `ck_protocolo_variavel_dado` com `'C'`, o check de `CD_OPCAO` não vazio em `PROCESSO_VARIAVEL_OPCOES` e as triggers `validar_valor_opcao` (CD_OPCAO só em tipo O) e `validar_opcao_multipla` (OPCOES só em tipo C).
+
+- **Organização e usuários (23/11/2026, M-06 e M-16).** O CASE contém as colunas novas de `GRUPOS`, `TAGS`, `PROCESSOS`, `USUARIOS_SISTEMA`, `CONFIRMACOES_EMAIL` e `PESSOAS`. Preservar do script executável: os nomes `ck_grupo_superior`, `uk_usuarios_celular` e `ck_confirmacoes_canal`; o índice parcial `LotacaoUnicaPorUsuario` em `VINCULO_TAGS` (no máximo uma lotação ativa por usuário), que o CASE não gera; e **um único** índice único de `DS_EMAIL` (o `UNIQUE` da coluna; o antigo `porEmail` saiu). `PESSOAS.ID_FOTO` **não tem FK**: é o `_id` da foto no GridFS. Regras: `regras/validar-organizacao.sql` (hierarquia só de departamentos, sem ciclos, superior ativo, lotação só em departamento; verificadas no COMMIT), `regras/validar-alteracao-tags.sql` (tags de sistema) e `definir_grupo_origem` em `regras/validar-processos.sql`. Carga: `cargas/carga-tags-sistema.sql`.
+- **`ENCAMINHAMENTOS.DS_ROTULO Varchar(40) NULL`** (24/11/2026), com o check `DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> ''`: conferido no DDL do CASE, igual aos scripts oficiais e ao ajuste `2026-11-24-adequar-rotulo-ramo.sql`.
+- **Posição livre e tamanho (M-01 a3, 04/12/2026):** `PROTOCOLO_VERSOES.VL_TAMANHO_DECISAO`, `PROTOCOLOS_ETAPAS.VL_LARGURA/VL_ALTURA/NR_POSICAO_FIM_X/NR_POSICAO_FIM_Y`, `ENCAMINHAMENTOS.NR_POSICAO_X/Y`: conferidos no DDL do CASE de 04/12 (versão final): nomes, tipos e checks iguais aos scripts oficiais e ao ajuste `2026-12-04-adequar-posicao-livre.sql`.
+- **Itens visuais do formulário (M-04, 05/12/2026):** `FORMULARIO_ELEMENTOS` e os checks `TP_ACESSO IN ('E','L')` e `NR_ORDEM > 0` em `FORMULARIO_VARIAVEIS` conferidos no DDL do CASE de 05/12. **Uma diferença a levar ao CASE:** o índice `ElementoPorOrdem` deve ser comum, não único (a unicidade da ordem, que envolve também os campos, é garantida por trigger ao fim da transação; um índice único impediria a aplicação de trocar posições linha a linha).
+- **`PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO` e `PROCESSO_ETAPA_ACOES_GESTOR.DT_INCLUSAO`** (M-05, 24/11/2026) já vieram com `GERADO_NO_BANCO`: o banco calcula e ignora o que a aplicação enviar.
+- **`PROCESSOS.ID_GRUPO_ORIGEM` deve ter o marcador `GERADO_NO_BANCO` no CASE**, como `CD_NUMERO` e `DT_LIMITE`: o banco preenche no INSERT e ignora o que a aplicação enviar.
 
 ## Questões de modelagem ainda abertas
 
@@ -146,3 +155,15 @@ O desenho específico de cada trigger, seus eventos e a ordem de execução ser�
 `PROCESSO_VARIAVEL_VALORES.ID_USUARIO_ULTIMA_GRAVACAO` permanece `NOT NULL` no export. Foi **recomendado**, mas ainda não aprovado pelo gestor, torná-lo opcional para gravações automáticas por scripts, sem atribuir a um usuário uma escrita feita pelo sistema. A FK para `Cadastro.USUARIOS_SISTEMA` permanece válida em qualquer das opções; não alterar a nulidade antes da decisão.
 
 Também permanece pendente o desenho exato das referências, em `Docs.ARQUIVO_VERSOES`, ao Processo e à etapa que produzirem uma versão de arquivo. A identificação de ambos foi aprovada, mas as colunas e FKs não devem ser inventadas antes de fechar essa parte da modelagem; arquivos enviados diretamente não terão origem em Processo.
+
+## M-18 (23/12/2026): o que fica só nos scripts
+
+Conferido com o DDL do CASE de 23/12/2026. O CASE não guarda estes itens; eles estão em `estrutura/` e `regras/` e não devem ser perdidos num novo export:
+
+- `FORMULARIO_VARIAVEIS`: `ck_formulario_condicao` (`JS_CONDICAO` nulo ou objeto) e a validação da regra (`Processos.erro_condicao_campo`, usada no campo e na publicação).
+- `PROTOCOLO_DOCUMENTO_PDF_CAMPOS`: `ck_pdf_campo_origem` = `num_nonnulls(ID_VARIAVEL, ID_ATRIBUTO, ID_ASSINATURA) <= 1` (no CASE o check saiu da coluna `ID_ATRIBUTO`).
+- `PROCESSO_ASSINATURAS`: `ck_assinatura_carimbo`; índice único parcial `AssinaturaValidaPorProcesso (ID_PROCESSO, ID_ASSINATURA) WHERE DT_INVALIDACAO IS NULL` (retirado do CASE); FK composta `fk_processo_assinatura_etapa_processo (ID_PROCESSO_ETAPA, ID_PROCESSO)` para `PROCESSO_ETAPAS`, como em `PROCESSO_DOCUMENTO`.
+- `PROTOCOLOS_ETAPAS.CD_ETAPA`: trigger `trg_definir_codigo_etapa` gera o código pelo título quando a aplicação não envia.
+- Índice único `DocumentoPorVerificacao` em `PROCESSO_DOCUMENTO (CD_VERIFICACAO)` (no CASE, `UNIQUE` na coluna).
+- Nomes das restrições e FKs novas (`ck_*`, `fk_*`), para os ajustes poderem recriá-las. Ex.: `PROTOCOLO_DOCUMENTO_ASSINATURAS.NR_ORDEM > 0` está no CASE (decisão de 25/12) sem nome; nos scripts chama-se `ck_documento_assinatura_ordem`.
+

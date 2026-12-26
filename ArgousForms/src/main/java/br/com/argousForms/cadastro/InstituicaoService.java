@@ -51,6 +51,8 @@ public final class InstituicaoService {
 			throw new ArgousFormsApiException( 400, "POLITICA_INVALIDA", "Informe a política de destinatários únicos." );
 		}
 		String fuso = textoObrigatorio( dados, "fusoHorario", 64 );
+		String formatoData = dados.has( "formatoData" ) ? dados.optString( "formatoData", "" ) : null;
+		if( formatoData != null && !java.util.Set.of( "B", "U", "I" ).contains( formatoData ) ) throw new ArgousFormsApiException( 400, "FORMATO_DATA_INVALIDO", "Escolha um formato de data válido." );
 		try { ZoneId.of( fuso ); }
 		catch ( ZoneRulesException | IllegalArgumentException e ) {
 			throw new ArgousFormsApiException( 400, "FUSO_INVALIDO", "Informe um fuso horário válido, como America/Sao_Paulo." );
@@ -75,6 +77,7 @@ public final class InstituicaoService {
 				instituicao.setNrTamanhoMaximoArquivoBytes( tamanhoMaximo );
 				instituicao.setSnPermitirDestinatariosUnicos( permitirDestinatarios );
 				instituicao.setCdFusoHorario( fuso );
+				if( formatoData != null ) instituicao.setTpFormatoData( formatoData );
 				instituicao.setDsUrlWebhook( urlPrincipal );
 				instituicao.setDsUrlWebhookAlternativo( urlAlternativa );
 				instituicao.setDsDominiosCssImportacao( dominiosCss );
@@ -82,39 +85,6 @@ public final class InstituicaoService {
 				new InstituicaoNegocio( conexao, instituicao ).altera();
 				conexao.commit();
 				return representar( instituicao );
-			} catch ( Exception e ) {
-				if( conexao.inTransaction() ) conexao.rollback();
-				throw e;
-			}
-		}
-	}
-
-	public JSONObject autorizarDominioCss( AutenticacaoLocalService.Usuario usuario, String dominioInformado ) throws Exception {
-
-		exigirAdministrador( usuario );
-		String dominio = dominiosCss( dominioInformado );
-		if( dominio == null || dominio.contains( "\n" ) || dominio.contains( "\r" ) ) {
-			throw new ArgousFormsApiException( 400, "DOMINIO_CSS_INVALIDO", "Informe um único domínio CSS válido." );
-		}
-
-		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
-			conexao.beginTransaction();
-			try {
-				try ( PreparedStatement bloqueio = conexao.getConnection().prepareStatement( "select ID_INSTITUICAO from Cadastro.INSTITUICAO where ID_INSTITUICAO = 1 for update" );
-					ResultSet resultado = bloqueio.executeQuery() ) {
-					if( !resultado.next() ) throw new ArgousFormsApiException( 503, "INSTITUICAO_NAO_CONFIGURADA", "A instituição ainda não está configurada." );
-				}
-				Instituicao instituicao = InstituicaoLocalizador.buscaInstituicao( conexao, 1 );
-				String atuais = instituicao.getDsDominiosCssImportacao();
-				boolean presente = atuais != null && atuais.lines().map( String::strip ).anyMatch( dominio::equalsIgnoreCase );
-				if( !presente ) {
-					String novos = atuais == null || atuais.isBlank() ? dominio : atuais.strip() + "\n" + dominio;
-					instituicao.setDsDominiosCssImportacao( dominiosCss( novos ) );
-					instituicao.setDtAlteracao( new QtData( Instant.now().toEpochMilli() ) );
-					new InstituicaoNegocio( conexao, instituicao ).altera();
-				}
-				conexao.commit();
-				return new JSONObject().put( "dominio", dominio );
 			} catch ( Exception e ) {
 				if( conexao.inTransaction() ) conexao.rollback();
 				throw e;
@@ -132,6 +102,7 @@ public final class InstituicaoService {
 			.put( "tamanhoMaximoArquivoBytes", instituicao.getNrTamanhoMaximoArquivoBytes() )
 			.put( "permitirDestinatariosUnicos", instituicao.isSnPermitirDestinatariosUnicos() )
 			.put( "fusoHorario", instituicao.getCdFusoHorario() )
+			.put( "formatoData", instituicao.getTpFormatoData() )
 			.put( "urlWebhook", instituicao.getDsUrlWebhook() == null ? "" : instituicao.getDsUrlWebhook() )
 			.put( "urlWebhookAlternativo", instituicao.getDsUrlWebhookAlternativo() == null ? "" : instituicao.getDsUrlWebhookAlternativo() )
 			.put( "dominiosCssImportacao", instituicao.getDsDominiosCssImportacao() == null ? "" : instituicao.getDsDominiosCssImportacao() );

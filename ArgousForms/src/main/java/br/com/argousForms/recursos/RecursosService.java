@@ -63,6 +63,7 @@ public final class RecursosService {
 					JSONObject recurso = new JSONObject().put( "idArquivoVersao", linhas.getString( "ID_ARQUIVO_VERSAO" ) )
 						.put( "idArquivo", linhas.getString( "ID_ARQUIVO" ) ).put( "codigo", linhas.getString( "CD_RECURSO" ) )
 						.put( "nome", linhas.getString( "DS_NOME_ARQUIVO" ) ).put( "contentType", linhas.getString( "CD_CONTENT_TYPE" ) );
+					if( id == null ) recurso.put( "tipoRecurso", linhas.getString( "CD_CONTENT_TYPE" ).startsWith( "font/" ) ? "FONTE" : "IMAGEM" );
 					if( id != null ) recurso.put( "idProtocoloRecurso", linhas.getString( "ID_PROTOCOLO_RECURSO" ) );
 					recursos.put( recurso );
 				}

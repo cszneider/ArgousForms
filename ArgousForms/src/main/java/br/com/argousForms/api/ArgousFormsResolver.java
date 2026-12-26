@@ -24,6 +24,8 @@ import org.json.JSONException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 
 import br.com.argousForms.cadastro.CadastroService;
 import br.com.argousForms.cadastro.InstituicaoService;
@@ -41,6 +43,7 @@ import br.com.argousForms.protocolos.ProtocolosService;
 import br.com.argousForms.protocolos.NovaVersaoProtocoloService;
 import br.com.argousForms.protocolos.GestoresProtocoloService;
 import br.com.argousForms.processos.ForumProcessoService;
+import br.com.argousForms.processos.AnexosProcessoService;
 import br.com.argousForms.processos.ProcessosService;
 import br.com.argousForms.processos.PreenchimentoEtapaService;
 import br.com.argousForms.processos.NotificacoesService;
@@ -113,9 +116,44 @@ public final class ArgousFormsResolver extends HttpServlet {
 		} catch ( ArgousFormsApiException e ) {
 			ArgousFormsJson.enviarErro( response, e.getStatusHttp(), e.getCodigoErro(), e.getMessage() );
 		} catch ( Exception e ) {
+			String recusa = mensagemRegraOrganizacao( operacao, e );
+			if( recusa != null ) {
+				ArgousFormsJson.enviarErro( response, 409, "REGRA_ORGANIZACAO", recusa );
+				return;
+			}
+
 			LOG.log( Level.SEVERE, "Falha inesperada na operação " + operacao, e );
 			ArgousFormsJson.enviarErro( response, 500, "ERRO_INTERNO", "Não foi possível processar a requisição." );
 		}
+	}
+
+	private static String mensagemRegraOrganizacao( String operacao, Exception falha ) {
+
+		switch( operacao ) {
+			case "SALVAR_GRUPO", "REMOVER_GRUPO", "CRIAR_TAG", "ALTERAR_TAG", "REMOVER_TAG",
+				"SALVAR_VINCULO_GRUPO", "SALVAR_TAG_USUARIO", "SALVAR_TAG_VINCULO", "ATRIBUIR_TAG_NO_GRUPO" -> { }
+			default -> { return null; }
+		}
+
+		for( Throwable causa = falha; causa != null; causa = causa.getCause() ) {
+			if( !( causa instanceof PSQLException erro ) || !"P0001".equals( erro.getSQLState() ) ) continue;
+			ServerErrorMessage servidor = erro.getServerErrorMessage();
+			if( servidor == null || servidor.getWhere() == null ) continue;
+
+			// O primeiro contexto do PostgreSQL identifica a função que emitiu o RAISE.
+			String origem = servidor.getWhere().lines().findFirst().orElse( "" );
+			if( origem.contains( " cadastro.validar_organizacao_grupo(integer) " )
+				|| origem.contains( " cadastro.validar_alteracao_tag() " )
+				|| origem.contains( " cadastro.impedir_exclusao_tag_sistema() " )
+				|| origem.contains( " cadastro.validar_vinculo_grupo_tag() " )
+				|| origem.contains( " cadastro.validar_usuario_grupo() " )
+				|| origem.contains( " cadastro.validar_usuario_tag() " )
+				|| origem.contains( " cadastro.validar_vinculo_tag() " ) ) {
+				return servidor.getMessage();
+			}
+		}
+
+		return null;
 	}
 
 	private void executarOperacao( String operacao, JSONObject dados, HttpServletRequest request, HttpServletResponse response ) throws Exception {
@@ -253,6 +291,20 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "CONFIGURAR_ANEXOS_DOCUMENTO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new AnexosProcessoService().configurar( usuario,
+				uuidObrigatorio( dados, "idProcesso" ), uuidObrigatorio( dados, "idDocumento" ), dados.getJSONArray( "anexos" ) ) );
+			return;
+		}
+
+		if( "LISTAR_ANEXOS_DOCUMENTO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "anexos",
+				new AnexosProcessoService().listarVinculos( usuario, uuidObrigatorio( dados, "idProcesso" ) ) ) );
+			return;
+		}
+
 		if( "CONCLUIR_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, processos.concluir( usuario, uuidObrigatorio( dados, "idProcesso" ), dados.optString( "resultado", "" ), dados.optString( "motivo", "" ) ) );
@@ -287,6 +339,12 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "CONSULTAR_ETAPA_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().consultar( usuario, uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "CONSULTAR_DADO_ERP".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().consultarDadoErp( usuario, getServletContext(), uuidObrigatorio( dados, "idEtapa" ), dados.optString( "codigo", "" ), dados.optJSONObject( "parametros" ) ) );
 			return;
 		}
 
@@ -351,9 +409,19 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "SALVAR_DADOS_PROTOCOLO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarDados( usuario, uuidObrigatorio( dados, "idProtocolo" ),
-				dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), dados.optBoolean( "gestorFinaliza", true ),
+				dados.has( "titulo" ) ? dados.optString( "titulo", "" ) : null,
+				dados.has( "descricao" ) ? dados.optString( "descricao", "" ) : null,
+				dados.has( "gestorFinaliza" ) ? dados.getBoolean( "gestorFinaliza" ) : null,
 				dados.has( "prefixo" ) ? dados.optString( "prefixo", "" ) : null,
-				dados.has( "sequencia" ) ? dados.optString( "sequencia", "A" ) : null ) );
+				dados.has( "sequencia" ) ? dados.optString( "sequencia", "" ) : null,
+				dados.has( "permiteConvidados" ) ? dados.getBoolean( "permiteConvidados" ) : null ) );
+			return;
+		}
+
+		if( "DEFINIR_ATIVACAO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			if( !dados.has( "ativo" ) ) throw new ArgousFormsApiException( 400, "ATIVACAO_OBRIGATORIA", "Informe se o Protocolo ficará ativo." );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.definirAtivacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getBoolean( "ativo" ) ) );
 			return;
 		}
 
@@ -369,7 +437,13 @@ public final class ArgousFormsResolver extends HttpServlet {
 				throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "Informe a lista de campos do formulário." );
 			}
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarFormulario( usuario, uuidObrigatorio( dados, "idProtocolo" ),
-				uuidOpcional( dados, "idFormulario" ), dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), campos ) );
+				uuidOpcional( dados, "idFormulario" ), dados.optString( "titulo", "" ), dados.optString( "descricao", "" ), campos, dados.optJSONArray( "itens" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_FORMULARIOS_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirFormularios( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidOpcional( dados, "idFormulario" ) ) );
 			return;
 		}
 
@@ -492,41 +566,116 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "INCLUIR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.incluirEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados ) );
+			return;
+		}
+
+		if( "INCLUIR_DECISAO_SOLTA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.incluirDecisaoSolta( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados ) );
+			return;
+		}
+
+		if( "EXCLUIR_DECISAO_SOLTA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirDecisaoSolta( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idDecisao" ) ) );
+			return;
+		}
+
+		if( "LIGAR_ENTRADA_DECISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.ligarEntradaDecisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getString( "tipoOrigem" ), uuidObrigatorio( dados, "idOrigem" ), uuidObrigatorio( dados, "idDecisao" ) ) );
+			return;
+		}
+
+		if( "SALVAR_LADOS_DECISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarLadosDecisao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idDecisao" ), dados ) );
+			return;
+		}
+
+		if( "SALVAR_LADOS_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarLadosEtapa( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idEtapa" ), dados ) );
+			return;
+		}
+
+		if( "SALVAR_VISAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarVisao( hashSessao, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idVersao" ), dados ) );
+			return;
+		}
+
+		if( "SALVAR_TIPO_LIGACAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarTipoLigacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.getString( "tipoLigacao" ) ) );
+			return;
+		}
+
+		if( "ALTERAR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.alterarEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idEtapa" ), dados ) );
+			return;
+		}
+
+		if( "EXCLUIR_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirEtapa( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_LIGACAO_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.excluirLigacao( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idLigacao" ) ) );
+			return;
+		}
+
+		if( "DEFINIR_ETAPA_INICIAL_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.definirInicio( usuario, uuidObrigatorio( dados, "idProtocolo" ), dados.isNull( "idEtapa" ) ? null : uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "DEFINIR_SAIDAS_ETAPA_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.definirSaidas( usuario, uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idOrigem" ), dados.optJSONArray( "saidas" ) ) );
+			return;
+		}
+
+		if( "VERIFICAR_RASCUNHO_PROTOCOLO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.verificarRascunho( usuario, uuidObrigatorio( dados, "idProtocolo" ) ) );
+			return;
+		}
+
+		if( "SALVAR_POSICOES_FLUXO_PROTOCOLO".equals( operacao ) ) {
+			long inicioOperacao = System.nanoTime();
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			long hashCalculado = System.nanoTime();
+			JSONObject resultado = fluxoProtocolos.salvarPosicoes( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), dados.optJSONArray( "posicoes" ) );
+			long servicoConcluido = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "SALVAR_POSICOES_FLUXO_PROTOCOLO resolver: hash=" + ( hashCalculado - inicioOperacao ) / 1_000_000
+				+ " ms, servico=" + ( servicoConcluido - hashCalculado ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - servicoConcluido ) / 1_000_000 + " ms" );
+			return;
+		}
+		if( "SALVAR_DESTINATARIOS_ETAPA".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, fluxoProtocolos.salvarDestinatarios( usuario, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idEtapa" ), dados.optJSONArray( "destinatarios" ) ) );
+			return;
+		}
+
 		if( "SALVAR_VARIAVEL_PROTOCOLO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarVariavel( usuario, uuidObrigatorio( dados, "idProtocolo" ),
 				uuidOpcional( dados, "idVariavel" ), dados.optString( "codigo", "" ), dados.optString( "nome", "" ),
 				dados.optString( "tipo", "" ), dados.optString( "descricao", "" ), dados.optJSONObject( "definicao" ) ) );
-			return;
-		}
-
-		if( "ALTERAR_MODELO_PDF".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.alterarModeloPdf( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
-				dados.optString( "titulo", "" ), dados.optString( "observacoes", "" ), diasVencimento( dados ) ) );
-			return;
-		}
-
-		if( "SALVAR_MODELO_HTML".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarModeloHtml( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidOpcional( dados, "idModelo" ),
-				dados.optString( "codigo", "" ), dados.optString( "titulo", "" ), dados.optString( "observacoes", "" ),
-				dados.optJSONArray( "estilos" ), dados.optJSONArray( "partes" ), diasVencimento( dados ) ) );
-			return;
-		}
-
-		if( "IMPORTAR_CSS_MODELO_HTML".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.importarCssRemoto( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), dados.optString( "url", "" ) ) );
-			return;
-		}
-
-		if( "AUTORIZAR_DOMINIO_CSS".equals( operacao ) ) {
-			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, instituicao.autorizarDominioCss( usuario, dados.optString( "dominio", "" ) ) );
 			return;
 		}
 
@@ -537,17 +686,72 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
-		if( "EXCLUIR_MODELO_PDF".equals( operacao ) ) {
+		if( "SALVAR_GEOMETRIA_ESPACOS_PDF".equals( operacao ) ) {
+			long inicio = System.nanoTime();
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			long hashCalculado = System.nanoTime();
+			JSONObject resultado = protocolos.atualizarGeometriaEspacosPdf( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), dados.optJSONArray( "campos" ) );
+			long servicoConcluido = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "SALVAR_GEOMETRIA_ESPACOS_PDF resolver: hash=" + ( hashCalculado - inicio ) / 1_000_000
+				+ " ms, servico=" + ( servicoConcluido - hashCalculado ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - servicoConcluido ) / 1_000_000 + " ms" );
+			return;
+		}
+
+		if( "INCLUIR_ESPACO_PDF".equals( operacao ) ) {
+			ArgousFormsJson.enviarSucesso( response, 201, protocolos.incluirEspacoPdf(
+				autenticacao.hashSessaoParaGravacao( tokenSessao( request ) ), uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), dados.optJSONObject( "campo" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_ESPACO_PDF".equals( operacao ) ) {
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirEspacoPdf(
+				autenticacao.hashSessaoParaGravacao( tokenSessao( request ) ), uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), uuidObrigatorio( dados, "idCampo" ) ) );
+			return;
+		}
+
+		if( "ATUALIZAR_ESPACOS_MODELO_PDF".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirModeloPdf( usuario,
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.atualizarEspacosPdf( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ) ) );
+			return;
+		}
+
+		if( "MAPEAR_CAMPOS_MODELO_PDF".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.mapearCamposPdf( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
+				dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) ) );
+			return;
+		}
+
+		if( "MAPEAR_MARCAS_MODELO_WORD".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.mapearMarcasWord( usuario, getServletContext(),
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) ) );
+			return;
+		}
+
+		if( "CONSULTAR_MARCAS_MODELO_WORD".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.consultarMarcasWord( usuario, getServletContext(),
 				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ) ) );
 			return;
 		}
 
-		if( "EXCLUIR_MODELO_HTML".equals( operacao ) ) {
+		if( "GERAR_FORMULARIO_DO_MODELO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirModeloHtml( usuario,
-				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ) ) );
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.gerarFormularioDoModelo( usuario, getServletContext(),
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
+				dados.has( "idEtapa" ) && !dados.isNull( "idEtapa" ) ? uuidObrigatorio( dados, "idEtapa" ) : null,
+				dados.optJSONObject( "novaEtapa" ) ) );
 			return;
 		}
 
@@ -640,6 +844,12 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "ENCERRAR_OUTRAS_CONEXOES".equals( operacao ) ) {
+			int quantidade = autenticacao.encerrarOutrasConexoes( tokenSessao( request ) );
+			ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "conexoesEncerradas", quantidade ) );
+			return;
+		}
+
 		if( "SAIR".equals( operacao ) ) {
 			autenticacao.sair( tokenSessao( request ) );
 			definirCookieSessao( request, response, "", 0 );
@@ -673,19 +883,27 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
-		if( "CATALOGO_CADASTRAL".equals( operacao ) || "CONSULTAR_CADASTRO".equals( operacao )
+		if( "CATALOGO_CADASTRAL".equals( operacao ) || "CONSULTAR_CADASTRO".equals( operacao ) || "MEU_CONTEXTO_ORGANIZACAO".equals( operacao )
 			|| "LOCALIZAR_PESSOA".equals( operacao ) || "SALVAR_PESSOA".equals( operacao ) || "SALVAR_USUARIO".equals( operacao )
 			|| "SALVAR_MEUS_DADOS".equals( operacao ) || "CONFIRMAR_TROCA_EMAIL".equals( operacao )
-			|| "REMOVER_USUARIO".equals( operacao ) || "REMOVER_PESSOA".equals( operacao ) ) {
+			|| "ATUALIZAR_MEUS_DADOS_PESSOAIS".equals( operacao ) || "ATUALIZAR_MEUS_DOCUMENTOS".equals( operacao ) || "SOLICITAR_TROCA_MEU_EMAIL".equals( operacao )
+			|| "SOLICITAR_TROCA_MEU_CELULAR".equals( operacao ) || "CONFIRMAR_TROCA_MEU_CELULAR".equals( operacao )
+			|| "REMOVER_USUARIO".equals( operacao ) || "REMOVER_PESSOA".equals( operacao ) || "REENVIAR_CONVITE_USUARIO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario autenticado = consultarUsuario( request, response );
 			boolean administrador = autenticado.papeis().contains( "ADMINISTRADOR_USUARIOS" );
 			boolean autogestao = autenticado.papeis().contains( "AUTOGESTAO" );
-			if( !administrador && !( autogestao && ( "CATALOGO_CADASTRAL".equals( operacao ) || "CONSULTAR_CADASTRO".equals( operacao )
-				|| "SALVAR_MEUS_DADOS".equals( operacao ) || "CONFIRMAR_TROCA_EMAIL".equals( operacao ) ) ) ) {
+			if( !administrador && !( autogestao && ( "CATALOGO_CADASTRAL".equals( operacao ) || "CONSULTAR_CADASTRO".equals( operacao ) || "MEU_CONTEXTO_ORGANIZACAO".equals( operacao )
+				|| "SALVAR_MEUS_DADOS".equals( operacao ) || "CONFIRMAR_TROCA_EMAIL".equals( operacao )
+				|| "ATUALIZAR_MEUS_DADOS_PESSOAIS".equals( operacao ) || "ATUALIZAR_MEUS_DOCUMENTOS".equals( operacao ) || "SOLICITAR_TROCA_MEU_EMAIL".equals( operacao )
+				|| "SOLICITAR_TROCA_MEU_CELULAR".equals( operacao ) || "CONFIRMAR_TROCA_MEU_CELULAR".equals( operacao ) ) ) ) {
 				throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não pode executar esta operação." );
 			}
 			if( "CATALOGO_CADASTRAL".equals( operacao ) ) {
 				ArgousFormsJson.enviarSucesso( response, 200, pessoasUsuarios.catalogo() );
+				return;
+			}
+			if( "MEU_CONTEXTO_ORGANIZACAO".equals( operacao ) ) {
+				ArgousFormsJson.enviarSucesso( response, 200, pessoasUsuarios.contextoOrganizacao( autenticado.idUsuario() ) );
 				return;
 			}
 			if( "CONSULTAR_CADASTRO".equals( operacao ) ) {
@@ -705,9 +923,32 @@ public final class ArgousFormsResolver extends HttpServlet {
 				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "idPessoa", manutencaoUsuarios.salvarPessoa( dados ).toString() ) );
 				return;
 			}
+			if( "ATUALIZAR_MEUS_DADOS_PESSOAIS".equals( operacao ) || "ATUALIZAR_MEUS_DOCUMENTOS".equals( operacao ) ) {
+				if( "ATUALIZAR_MEUS_DADOS_PESSOAIS".equals( operacao ) ) manutencaoUsuarios.atualizarDadosPessoais( autenticado.idUsuario(), dados );
+				else manutencaoUsuarios.atualizarDocumentos( autenticado.idUsuario(), dados );
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "salvo", true ) );
+				return;
+			}
+			if( "SOLICITAR_TROCA_MEU_EMAIL".equals( operacao ) ) {
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "emailEnviado", manutencaoUsuarios.solicitarTrocaEmail( autenticado.idUsuario(), ArgousFormsJson.getStringObrigatoria( dados, "email", true ), getServletContext() ) ) );
+				return;
+			}
+			if( "SOLICITAR_TROCA_MEU_CELULAR".equals( operacao ) ) {
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "emailEnviado", manutencaoUsuarios.solicitarTrocaCelular( autenticado.idUsuario(), ArgousFormsJson.getStringObrigatoria( dados, "celular", true ), getServletContext() ) ) );
+				return;
+			}
+			if( "CONFIRMAR_TROCA_MEU_CELULAR".equals( operacao ) ) {
+				manutencaoUsuarios.confirmarTrocaCelular( autenticado.idUsuario(), ArgousFormsJson.getStringObrigatoria( dados, "celular", true ), ArgousFormsJson.getStringObrigatoria( dados, "codigo", true ), getServletContext() );
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "celularConfirmado", true ) );
+				return;
+			}
 			if( "REMOVER_USUARIO".equals( operacao ) ) {
 				manutencaoUsuarios.excluirUsuario( uuidObrigatorio( dados, "idUsuario" ), autenticado.idUsuario() );
 				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "removido", true ) );
+				return;
+			}
+			if( "REENVIAR_CONVITE_USUARIO".equals( operacao ) ) {
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "emailEnviado", manutencaoUsuarios.reenviarConvite( uuidObrigatorio( dados, "idUsuario" ), getServletContext() ) ) );
 				return;
 			}
 			if( "REMOVER_PESSOA".equals( operacao ) ) {
@@ -765,11 +1006,15 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
-		if( "LISTAR_ORGANIZACAO".equals( operacao ) || "SALVAR_GRUPO".equals( operacao ) || "CRIAR_TAG".equals( operacao ) || "ALTERAR_TAG".equals( operacao )
+		if( "LISTAR_ORGANIZACAO".equals( operacao ) || "LISTAR_PENDENCIAS_ORGANIZACAO".equals( operacao ) || "SALVAR_GRUPO".equals( operacao ) || "CRIAR_TAG".equals( operacao ) || "ALTERAR_TAG".equals( operacao )
 			|| "REMOVER_GRUPO".equals( operacao ) || "REMOVER_TAG".equals( operacao )
 			|| "LISTAR_VINCULOS_ORGANIZACAO".equals( operacao ) || "SALVAR_VINCULO_GRUPO".equals( operacao )
-			|| "SALVAR_TAG_USUARIO".equals( operacao ) || "SALVAR_TAG_VINCULO".equals( operacao ) ) {
+			|| "SALVAR_TAG_USUARIO".equals( operacao ) || "SALVAR_TAG_VINCULO".equals( operacao ) || "ATRIBUIR_TAG_NO_GRUPO".equals( operacao ) ) {
 			exigirGestorGruposTags( request );
+			if( "LISTAR_PENDENCIAS_ORGANIZACAO".equals( operacao ) ) {
+				ArgousFormsJson.enviarSucesso( response, 200, organizacao.pendencias() );
+				return;
+			}
 			if( "LISTAR_VINCULOS_ORGANIZACAO".equals( operacao ) ) {
 				ArgousFormsJson.enviarSucesso( response, 200, vinculosOrganizacao.listar() );
 				return;
@@ -782,6 +1027,13 @@ public final class ArgousFormsResolver extends HttpServlet {
 			}
 			if( "REMOVER_TAG".equals( operacao ) ) {
 				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "acao", organizacao.removerTag( ArgousFormsJson.getStringObrigatoria( dados, "codigo", true ) ) ) );
+				return;
+			}
+			if( "ATRIBUIR_TAG_NO_GRUPO".equals( operacao ) ) {
+				int idGrupo = dados.optInt( "idGrupo", -1 );
+				if( idGrupo <= 0 ) throw new ArgousFormsApiException( 400, "GRUPO_INVALIDO", "Informe um grupo válido." );
+				vinculosOrganizacao.atribuirTagNoGrupo( uuidObrigatorio( dados, "idUsuario" ), idGrupo, ArgousFormsJson.getStringObrigatoria( dados, "codigo", true ) );
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "salvo", true ) );
 				return;
 			}
 			if( "SALVAR_VINCULO_GRUPO".equals( operacao ) || "SALVAR_TAG_USUARIO".equals( operacao ) || "SALVAR_TAG_VINCULO".equals( operacao ) ) {
@@ -818,7 +1070,13 @@ public final class ArgousFormsResolver extends HttpServlet {
 					if( !( tags.get( indice ) instanceof String codigoTag ) ) throw new ArgousFormsApiException( 400, "TAGS_GRUPO_INVALIDAS", "Informe códigos válidos para as tags do grupo." );
 					codigosTags.add( codigoTag );
 				}
-				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject( Map.of( "idGrupo", organizacao.salvarGrupo( idGrupo, nome, (Boolean) ativo, codigosTags ) ) ) );
+				Integer idGrupoSuperior = null;
+				if( dados.has( "idGrupoSuperior" ) && !dados.isNull( "idGrupoSuperior" ) ) {
+					Object valorSuperior = dados.get( "idGrupoSuperior" );
+					if( !( valorSuperior instanceof Integer superior ) || superior <= 0 ) throw new ArgousFormsApiException( 400, "GRUPO_SUPERIOR_INVALIDO", "Informe um departamento superior válido." );
+					idGrupoSuperior = superior;
+				}
+				ArgousFormsJson.enviarSucesso( response, 200, new JSONObject( Map.of( "idGrupo", organizacao.salvarGrupo( idGrupo, nome, (Boolean) ativo, codigosTags, idGrupoSuperior ) ) ) );
 				return;
 			}
 			String codigo = ArgousFormsJson.getStringObrigatoria( dados, "codigo", true );
@@ -829,13 +1087,16 @@ public final class ArgousFormsResolver extends HttpServlet {
 				throw new ArgousFormsApiException( 400, "TIPO_TAG_INVALIDO", "Informe as três aplicações da tag como verdadeiro ou falso." );
 			}
 			String descricao = dados.optString( "descricao", "" );
+			String nomeExibicao = dados.optString( "nomeExibicao", "" );
+			Object valorRestrita = dados.opt( "restrita" );
+			boolean restrita = valorRestrita instanceof Boolean valor && valor;
 			String codigoSalvo;
 			if( "ALTERAR_TAG".equals( operacao ) ) {
 				Object ativa = dados.opt( "ativa" );
 				if( !( ativa instanceof Boolean ) ) throw new ArgousFormsApiException( 400, "TAG_INVALIDA", "Informe se a tag está ativa." );
-				codigoSalvo = organizacao.alterarTag( codigo, descricao, (Boolean) grupo, (Boolean) usuario, (Boolean) vinculo, (Boolean) ativa );
+				codigoSalvo = organizacao.alterarTag( codigo, descricao, (Boolean) grupo, (Boolean) usuario, (Boolean) vinculo, (Boolean) ativa, nomeExibicao, restrita );
 			} else {
-				codigoSalvo = organizacao.criarTag( codigo, descricao, (Boolean) grupo, (Boolean) usuario, (Boolean) vinculo );
+				codigoSalvo = organizacao.criarTag( codigo, descricao, (Boolean) grupo, (Boolean) usuario, (Boolean) vinculo, nomeExibicao, restrita );
 			}
 			ArgousFormsJson.enviarSucesso( response, 200, new JSONObject( Map.of( "codigo", codigoSalvo ) ) );
 			return;

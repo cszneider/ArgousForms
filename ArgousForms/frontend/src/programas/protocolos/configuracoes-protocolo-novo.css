@@ -1,0 +1,103 @@
+/* Configurações do protocolo — expressão visual da tela 19 (T34). Só aparência: classes e marcação do componente inalteradas. */
+.config-protocolo {
+  --cp-primaria: var(--theme-primary, #1f5c4a);
+  --cp-texto: #16211d;
+  --cp-suave: #56655f;
+  --cp-borda: #dce3df;
+  --cp-borda-campo: #c9d4ce;
+  --cp-selecao: #f4f9f7;
+  display: grid; grid-template-columns: 220px minmax(0, 780px); justify-content: center; gap: 28px;
+  align-items: start; max-width: 1040px; margin: 0 auto; padding: 4px 0 48px; color: var(--cp-texto);
+}
+
+/* Índice "Nesta página" */
+.config-protocolo-indice { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 2px; padding: 0; }
+.config-protocolo-indice h2 { margin: 0; padding: 0 10px 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--cp-suave); }
+.config-protocolo-indice button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--cp-texto); text-align: left; font-size: 14px; cursor: pointer; }
+.config-protocolo-indice button:hover { background: #e9eeeb; }
+.config-protocolo-indice button.ativo { color: var(--cp-primaria); font-weight: 600; background: #e6f0ec; }
+.config-protocolo-indice button:last-of-type { color: #b42318; }
+.config-protocolo-ponto { order: 2; margin-left: auto; flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: #d97706; }
+
+/* Cartões */
+.config-protocolo-cartoes { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.config-protocolo-cartao { padding: 20px 22px; border: 1px solid var(--cp-borda); border-radius: 14px; background: #fff; scroll-margin-top: 12px; }
+.config-protocolo-cartao h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.config-protocolo-cartao > p { margin: 2px 0 16px; color: var(--cp-suave); font-size: 13px; line-height: 1.5; }
+.config-protocolo-cartao > h3 ~ h3 { margin-top: 18px; padding-top: 14px; border-top: 1px solid #eef2f0; font-size: 14px; }
+.config-protocolo-cartao > h3 ~ h3 + p { margin-bottom: 10px; font-size: 12px; }
+
+/* Campos (MUI TextField no padrão da tela) */
+.config-protocolo-campo { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.config-protocolo-campo:last-child { margin-bottom: 0; }
+.config-protocolo-campo small { color: var(--cp-suave); font-size: 12px; line-height: 1.45; }
+.config-protocolo-campo > p { margin: 0; }
+.config-protocolo .MuiOutlinedInput-root { border-radius: 8px; background: #fff; font-size: 14px; }
+.config-protocolo .MuiOutlinedInput-notchedOutline { border-color: var(--cp-borda-campo); }
+.config-protocolo .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: #9db0a8; }
+.config-protocolo .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: var(--cp-primaria); border-width: 2px; }
+.config-protocolo .MuiInputLabel-root.Mui-focused { color: var(--cp-primaria); }
+
+/* Opções em cartão (contagem e conclusão), com marcador de rádio */
+.config-protocolo-opcoes { display: grid; gap: 8px; margin-bottom: 14px; }
+.config-protocolo-opcao { position: relative; display: grid; gap: 3px; padding: 12px 14px 12px 42px; border: 1px solid var(--cp-borda); border-radius: 10px; background: #fff; text-align: left; color: inherit; font: inherit; cursor: pointer; transition: border-color .12s, background .12s; }
+.config-protocolo-opcao::before { content: ''; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid #9db0a8; border-radius: 50%; background: #fff; }
+.config-protocolo-opcao:hover:not(:disabled) { border-color: #9db0a8; }
+.config-protocolo-opcao.ativo { border: 2px solid var(--cp-primaria); padding: 11px 13px 11px 41px; background: var(--cp-selecao); }
+.config-protocolo-opcao.ativo::before { left: 13px; top: 13px; border-color: var(--cp-primaria); box-shadow: inset 0 0 0 3px #fff; background: var(--cp-primaria); }
+.config-protocolo-opcao:disabled { cursor: default; opacity: .7; }
+.config-protocolo-opcao strong { font-size: 14px; font-weight: 600; }
+.config-protocolo-opcao small { color: var(--cp-suave); font-size: 12px; line-height: 1.45; }
+.config-protocolo-opcao code, .config-protocolo-exemplo code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; font-weight: 600; color: var(--cp-primaria); background: transparent; padding: 0; }
+
+/* Numeração: prefixo à esquerda, contagem à direita */
+#config-numeracao { display: grid; grid-template-columns: 170px minmax(0, 1fr); column-gap: 18px; align-items: start; }
+#config-numeracao > h3, #config-numeracao > p { grid-column: 1 / -1; }
+#config-numeracao .config-protocolo-campo { margin-bottom: 0; }
+#config-numeracao .config-protocolo-campo strong { font-size: 18px; letter-spacing: .06em; }
+#config-numeracao .MuiInputBase-input { font-size: 15px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+#config-numeracao .config-protocolo-opcoes { margin-bottom: 0; }
+#config-numeracao .config-protocolo-opcao { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+#config-numeracao .config-protocolo-opcao small { grid-column: 2; grid-row: 1; white-space: nowrap; }
+#config-numeracao .config-protocolo-exemplo { grid-column: 2; }
+
+/* Conclusão: duas opções lado a lado */
+#config-conclusao .config-protocolo-opcoes { grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Avisos */
+.config-protocolo-travado { display: flex; gap: 8px; align-items: center; margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: #f3f5f4; color: var(--cp-suave); font-size: 13px; }
+.config-protocolo-travado::before { content: '🔒'; font-size: 13px; }
+.config-protocolo-exemplo { margin: 10px 0 0; font-size: 12px; color: var(--cp-suave); }
+
+/* Pasta */
+.config-protocolo-alerta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px 12px 48px; border: 1.5px dashed #e8c391; border-radius: 10px; background: #fffbf5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='%23B45309' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E") no-repeat 14px center; color: #8a4a0b; font-size: 14px; font-weight: 600; }
+.config-protocolo-alerta > span { flex: 1 1 auto; }
+.config-protocolo-pasta-caminho { margin: 0 0 12px; padding: 12px 14px 12px 46px; border: 1px solid var(--cp-borda); border-radius: 10px; background: #f7f8f7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%231F5C4A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E") no-repeat 14px center; font-family: ui-monospace, Menlo, monospace; font-size: 13px; font-weight: 600; word-break: break-word; }
+.config-protocolo-acoes { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Botões MUI no padrão da tela */
+.config-protocolo .MuiButton-root { border-radius: 8px; text-transform: none; font-weight: 600; box-shadow: none; }
+.config-protocolo .MuiButton-contained { background: var(--cp-primaria); }
+
+/* Zona de cuidado */
+.config-protocolo-cartao.perigo { border-color: #f1d1cc; background: #fff; }
+.config-protocolo-cartao.perigo h3 { color: #b42318; }
+.config-protocolo-perigo-acao { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; border-top: 1px solid #f6e3e0; }
+.config-protocolo-perigo-acao + .config-protocolo-perigo-acao { margin-top: 12px; }
+.config-protocolo-perigo-acao p { margin: 0; max-width: 520px; color: var(--cp-suave); font-size: 13px; line-height: 1.45; }
+.config-protocolo-perigo-acao .MuiButton-root { flex-shrink: 0; }
+
+.config-protocolo-lembrete { margin: 12px 0 0; padding: 12px; border-radius: 8px; background: #f3f5f4; color: var(--cp-suave); font-size: 13px; }
+
+@media (max-width: 900px) {
+  .config-protocolo { grid-template-columns: 1fr; }
+  .config-protocolo-indice { position: static; flex-direction: row; flex-wrap: wrap; }
+  .config-protocolo-indice h2 { display: none; }
+  .config-protocolo-indice button { width: auto; }
+  .config-protocolo-ponto { order: 0; margin-left: 0; }
+}
+@media (max-width: 640px) {
+  #config-numeracao, #config-conclusao .config-protocolo-opcoes { grid-template-columns: 1fr; }
+  #config-numeracao .config-protocolo-exemplo { grid-column: 1; }
+  .config-protocolo-perigo-acao { flex-direction: column; align-items: flex-start; }
+}

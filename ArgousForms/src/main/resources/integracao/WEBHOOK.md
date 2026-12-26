@@ -44,7 +44,7 @@ X-Argous-Signature: <assinatura Base64>
 | `idRequisicao` | Identificador único da consulta, no formato UUID. Repita-o na resposta; ele ajuda a localizar a mesma consulta nos registros dos dois sistemas. |
 | `idProtocolo` | UUID do Protocolo, **quando houver**. Pode estar ausente na chamada direta da tela de teste. |
 | `codigo` | Código da consulta. Começa com letra ASCII e tem no máximo 100 caracteres: letras, dígitos, `_`, `.` ou `-`. |
-| `parametros` | Objeto JSON com os argumentos da consulta; pode ser `{}`. |
+| `parametros` | Objeto JSON com uma única chave de consulta, por exemplo `{"email":"ana@example.com"}`. |
 
 O cabeçalho `X-Argous-Request-Id` repete o `idRequisicao` do corpo. `X-Argous-Timestamp` informa o horário da chamada em UTC, no formato ISO-8601. A ordem das propriedades do JSON pode variar. Antes de converter o JSON em campos, guarde o **conteúdo original recebido**: seus bytes são necessários para conferir a assinatura.
 
@@ -234,7 +234,7 @@ Os dados de `Ana Exemplo` são fictícios. Na implementação real, o código `D
 
 ## Reutilização das respostas e teste na interface
 
-Se o webhook informa `validadeCacheEm`, o ArgousForms pode guardar a resposta até esse horário. Nesse período, uma nova consulta com o **mesmo Protocolo, código e parâmetros** pode receber a resposta guardada, sem chamar o webhook. Processos do mesmo Protocolo compartilham esse resultado. Na tela de teste, deixar o Protocolo vazio faz uma chamada direta, sem consultar esse cache.
+Se o webhook informa `validadeCacheEm`, o ArgousForms pode guardar o JSON completo até esse horário no cache da instalação. Nesse período, uma nova consulta com o **mesmo Protocolo, código e valor da chave** recebe a resposta guardada, sem chamar o webhook. Processos do mesmo Protocolo compartilham esse resultado. Na tela de teste, deixar o Protocolo vazio usa uma área de cache separada das consultas de cada Protocolo.
 
 `validadeCacheEm` controla somente a reutilização da resposta. Uma data como `dtValidade` dentro de `dados` é dado de negócio e não altera a validade do cache. Valores já incorporados a um processo permanecem nos registros desse processo mesmo que o webhook passe a devolver outros dados.
 

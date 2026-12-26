@@ -1,7 +1,7 @@
 'use client';
 import { pageReducer } from '../../utils/page-state.js';
 import { useEffect, createContext, useMemo, useReducer, useRef, useState } from 'react';
-import CadastroPessoaForm from '../argous/cadastro-pessoa-form.js';
+import MeuPerfil from '../../programas/plataforma/meu-perfil.js';
 import { accountId } from '../../programas/plataforma/users.js';
 import {
   readProfile,
@@ -20,8 +20,9 @@ import {
 } from '@mui/material';
 import { LanguageSelect, useI18n } from '../../components/i18n/i18n.js';
 export const UserSettingsContext = createContext({});
-export default function UserSettings() {
+export default function UserSettings({ aoSeguranca }) {
   const [contaReal, setContaReal] = useState(false);
+  const [usuarioReal, setUsuarioReal] = useState(null);
   const initialState = useMemo(
     () => ({
       telaAtual: 'UserSettings',
@@ -55,6 +56,7 @@ export default function UserSettings() {
         if (usuario && usuario.idUsuario !== id) throw Error('Sessão inválida.');
         if (usuario) {
           setContaReal(true);
+          setUsuarioReal(usuario);
           return;
         }
         const person =
@@ -93,13 +95,13 @@ export default function UserSettings() {
 
   return (
     <UserSettingsContext.Provider value={contextValues}>
-      <section className="panel">
+      <section className={contaReal ? 'configuracoes-conta-real' : 'panel'}>
         {message && (
           <Alert severity={message.error ? 'error' : 'success'}>
             {t(message.text)}
           </Alert>
         )}
-        {contaReal && <Box sx={{ p: 3 }}><CadastroPessoaForm modo="proprio" /></Box>}
+        {contaReal && <MeuPerfil usuario={usuarioReal} aoSeguranca={aoSeguranca} />}
         {!contaReal && profile && (
           <Box
             component="form"
@@ -190,7 +192,7 @@ export default function UserSettings() {
           </Box>
         )}
 
-        <div className="panel-heading">
+        {!contaReal && <><div className="panel-heading">
           <h2>{t('Preferências do usuário')}</h2>
         </div>
         <Box
@@ -210,7 +212,7 @@ export default function UserSettings() {
             </Typography>
           </div>
           <LanguageSelect />
-        </Box>
+        </Box></>}
       </section>
     </UserSettingsContext.Provider>
   );

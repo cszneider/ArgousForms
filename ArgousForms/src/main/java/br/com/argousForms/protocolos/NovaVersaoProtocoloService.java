@@ -14,11 +14,14 @@ import br.com.argousForms.api.ArgousFormsApiException;
 import br.com.argousForms.auth.AutenticacaoLocalService;
 import br.com.argousForms.model.negocio.processos.EncaminhamentoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioNegocio;
+import br.com.argousForms.model.negocio.processos.FormularioElementoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioVariavelNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHTMLNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHtmlCssNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHtmlParteNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPDFNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxCampoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPdfCampoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoVersaoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloEtapaDestinatarioNegocio;
@@ -30,11 +33,14 @@ import br.com.argousForms.model.negocio.processos.ProtocoloVersaoVariavelNegocio
 import br.com.argousForms.model.persistencia.processos.Encaminhamento;
 import br.com.argousForms.model.persistencia.processos.EncaminhamentoLocalizador;
 import br.com.argousForms.model.persistencia.processos.Formulario;
+import br.com.argousForms.model.persistencia.processos.FormularioElemento;
 import br.com.argousForms.model.persistencia.processos.FormularioVariavel;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHTML;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHtmlCss;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHtmlParte;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPDF;
+import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocx;
+import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocxCampo;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPdfCampo;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoVersao;
 import br.com.argousForms.model.persistencia.processos.ProtocoloEtapa;
@@ -85,12 +91,17 @@ public final class NovaVersaoProtocoloService {
 				nova.setDtAlteracao( agora );
 				nova.setDsTitulo( titulo );
 				nova.setDsDescricao( descricao );
-				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select SN_PERMITE_CONVIDADOS, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, SN_GESTOR_FINALIZA from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select SN_PERMITE_CONVIDADOS, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, SN_GESTOR_FINALIZA, VL_TAMANHO_DECISAO, VL_ZOOM, NR_VISAO_X, NR_VISAO_Y, TP_LIGACAO from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
 					consulta.setObject( 1, origem );
 					try ( ResultSet linha = consulta.executeQuery() ) {
 						linha.next();
 						nova.setSnPermiteConvidados( linha.getBoolean( 1 ) );
 						nova.setSnGestorFinaliza( linha.getBoolean( 4 ) );
+						nova.setVlTamanhoDecisao( linha.getObject( 5 ) == null ? null : linha.getInt( 5 ) );
+						nova.setVlZoom( linha.getBigDecimal( 6 ) );
+						nova.setNrVisaoX( linha.getObject( 7 ) == null ? null : linha.getInt( 7 ) );
+						nova.setNrVisaoY( linha.getObject( 8 ) == null ? null : linha.getInt( 8 ) );
+						nova.setTpLigacao( linha.getString( 9 ) == null ? "O" : linha.getString( 9 ) );
 						nova.setTxScriptInicializacao( linha.getString( 2 ) );
 						nova.setTxScriptFinalizacao( linha.getString( 3 ) );
 					}
@@ -100,7 +111,19 @@ public final class NovaVersaoProtocoloService {
 				copiarVariaveis( conexao, origem, nova.getIdProtocoloVersao() );
 				Map<UUID, UUID> formularios = copiarFormularios( conexao, origem, nova.getIdProtocoloVersao(), agora );
 				Map<UUID, UUID> documentos = copiarDocumentos( conexao, origem, nova.getIdProtocoloVersao(), agora );
-				copiarFluxo( conexao, origem, nova.getIdProtocoloVersao(), formularios, documentos );
+				Map<UUID, UUID> etapasCopiadas = copiarFluxo( conexao, origem, nova.getIdProtocoloVersao(), formularios, documentos );
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ETAPA_INICIAL, NR_POSICAO_INICIO_X, NR_POSICAO_INICIO_Y from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
+					consulta.setObject( 1, origem );
+					try ( ResultSet linha = consulta.executeQuery() ) {
+						if( linha.next() ) {
+							UUID inicioAntigo = linha.getObject( 1, UUID.class );
+							nova.setIdEtapaInicial( inicioAntigo == null ? null : etapasCopiadas.get( inicioAntigo ) );
+							nova.setNrPosicaoInicioX( linha.getObject( 2 ) == null ? null : linha.getInt( 2 ) );
+							nova.setNrPosicaoInicioY( linha.getObject( 3 ) == null ? null : linha.getInt( 3 ) );
+							new ProtocoloVersaoNegocio( conexao, nova ).altera();
+						}
+					}
+				}
 				copiarGestores( conexao, origem, nova.getIdProtocoloVersao() );
 				conexao.commit();
 				return new JSONObject().put( "idProtocolo", idProtocolo.toString() ).put( "idVersao", nova.getIdProtocoloVersao().toString() );
@@ -152,30 +175,66 @@ public final class NovaVersaoProtocoloService {
 					formulario.setDtInclusao( agora );
 					new FormularioNegocio( conexao, formulario ).insere();
 					ids.put( antigo, formulario.getIdFormulario() );
-					copiarCamposFormulario( conexao, antigo, formulario.getIdFormulario() );
+					copiarCamposFormulario( conexao, antigo, formulario.getIdFormulario(), copiarElementosFormulario( conexao, antigo, formulario.getIdFormulario() ) );
 				}
 			}
 		}
 		return ids;
 	}
 
-	private void copiarCamposFormulario( Conexao conexao, UUID origem, UUID destino ) throws Exception {
+	private void copiarCamposFormulario( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> elementos ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO, JS_CONDICAO from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
+					UUID idElemento = linhas.getObject( 11, UUID.class );
 					FormularioVariavel campo = new FormularioVariavel();
 					campo.setIdFormulario( destino );
 					campo.setIdVariavel( linhas.getObject( 1, UUID.class ) );
 					campo.setTpAcesso( linhas.getString( 2 ) );
-					campo.setNrOrdem( linhas.getInt( 3 ) );
+					campo.setNrOrdem( idElemento == null ? linhas.getInt( 3 ) : null );
+					if( idElemento != null ) {
+						UUID novoElemento = elementos.get( idElemento );
+						if( novoElemento == null ) throw new ArgousFormsApiException( 409, "FORMULARIO_INCONSISTENTE", "O container do campo não foi encontrado na cópia." );
+						campo.setIdElementoPai( novoElemento );
+						campo.setTpLado( linhas.getString( 12 ) );
+					}
 					campo.setSnObrigatoria( linhas.getBoolean( 4 ) );
 					campo.setTpApresentacao( linhas.getString( 5 ) );
+					campo.setDsNomeAlternativo( linhas.getString( 6 ) );
+					campo.setDsTextoAjuda( linhas.getString( 7 ) );
+					campo.setTxScriptOnFocus( linhas.getString( 8 ) );
+					campo.setTxScriptOnChange( linhas.getString( 9 ) );
+					campo.setTxScriptOnBlur( linhas.getString( 10 ) );
+					campo.setJsCondicao( linhas.getString( 13 ) );
 					new FormularioVariavelNegocio( conexao, campo ).insere();
 				}
 			}
 		}
+	}
+
+	private Map<UUID, UUID> copiarElementosFormulario( Conexao conexao, UUID origem, UUID destino ) throws Exception {
+
+		Map<UUID, UUID> ids = new HashMap<>();
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ELEMENTO, TP_ELEMENTO, NR_ORDEM, DS_TITULO, TX_CONTEUDO, TP_DIVISAO from Processos.FORMULARIO_ELEMENTOS where ID_FORMULARIO = ? order by NR_ORDEM" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while ( linhas.next() ) {
+					FormularioElemento elemento = new FormularioElemento();
+					elemento.setIdFormulario( destino );
+					elemento.setTpElemento( linhas.getString( 2 ) );
+					elemento.setNrOrdem( linhas.getInt( 3 ) );
+					elemento.setDsTitulo( linhas.getString( 4 ) );
+					elemento.setTxConteudo( linhas.getString( 5 ) );
+					elemento.setTpDivisao( linhas.getString( 6 ) );
+					new FormularioElementoNegocio( conexao, elemento ).insere();
+					if( elemento.getIdElemento() == null ) throw new ArgousFormsApiException( 500, "ELEMENTO_NAO_COPIADO", "O item visual não recebeu identificador após a cópia." );
+					ids.put( linhas.getObject( 1, UUID.class ), elemento.getIdElemento() );
+				}
+			}
+		}
+		return ids;
 	}
 
 	private Map<UUID, UUID> copiarDocumentos( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
@@ -199,6 +258,7 @@ public final class NovaVersaoProtocoloService {
 					new ProtocoloDocumentoVersaoNegocio( conexao, versao ).insere();
 					UUID idNovo = versao.getIdProtocoloDocumentoVersao();
 					if( "P".equals( versao.getTpModelo() ) ) copiarPdf( conexao, idAnterior, idNovo, agora );
+					else if( "W".equals( versao.getTpModelo() ) ) copiarWord( conexao, idAnterior, idNovo, agora );
 					else if( "H".equals( versao.getTpModelo() ) ) copiarHtml( conexao, idAnterior, idNovo, agora );
 					else throw new ArgousFormsApiException( 409, "MODELO_DESCONHECIDO", "Há um tipo de modelo de documento desconhecido." );
 					ProtocoloVersaoDocumento vinculo = new ProtocoloVersaoDocumento();
@@ -221,6 +281,36 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
+	private void copiarWord( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ARQUIVO_MODELO_DOCX from Processos.PROTOCOLO_DOCUMENTO_DOCX where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw new ArgousFormsApiException( 409, "WORD_AUSENTE", "Modelo Word publicado sem arquivo de origem." );
+				ProtocoloDocumentoDocx word = new ProtocoloDocumentoDocx();
+				word.setIdProtocoloDocumentoVersao( destino );
+				word.setIdArquivoModeloDocx( linha.getObject( 1, UUID.class ) );
+				word.setDtInclusao( agora );
+				new ProtocoloDocumentoDocxNegocio( conexao, word ).insere();
+			}
+		}
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select DS_MARCA, TP_MARCA, ID_VARIAVEL, ID_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) {
+					ProtocoloDocumentoDocxCampo campo = new ProtocoloDocumentoDocxCampo();
+					campo.setIdDocxCampo( UUID.randomUUID() );
+					campo.setIdProtocoloDocumentoVersao( destino );
+					campo.setDsMarca( linhas.getString( 1 ) );
+					campo.setTpMarca( linhas.getString( 2 ) );
+					campo.setIdVariavel( linhas.getObject( 3, UUID.class ) );
+					campo.setIdAtributo( (Integer) linhas.getObject( 4 ) );
+					new ProtocoloDocumentoDocxCampoNegocio( conexao, campo ).insere();
+				}
+			}
+		}
+	}
+
 	private void copiarPdf( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
 
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ARQUIVO_MODELO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
@@ -234,7 +324,7 @@ public final class NovaVersaoProtocoloService {
 				new ProtocoloDocumentoPDFNegocio( conexao, pdf ).insere();
 			}
 		}
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -249,6 +339,7 @@ public final class NovaVersaoProtocoloService {
 					campo.setVlLargura( linhas.getBigDecimal( 6 ) );
 					campo.setVlAltura( linhas.getBigDecimal( 7 ) );
 					campo.setJsApresentacao( linhas.getString( 8 ) );
+					campo.setDsCampoPdf( linhas.getString( 9 ) );
 					new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).insere();
 				}
 			}
@@ -297,29 +388,37 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
-	private void copiarFluxo( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> formularios, Map<UUID, UUID> documentos ) throws Exception {
+	private Map<UUID, UUID> copiarFluxo( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> formularios, Map<UUID, UUID> documentos ) throws Exception {
 
 		Map<UUID, UUID> etapas = new HashMap<>();
 		Map<UUID, UUID> saidas = new HashMap<>();
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA, CD_ETAPA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
 					UUID antigo = linhas.getObject( 1, UUID.class );
+					String bloco = linhas.getString( 11 );
 					UUID formulario = formularios.get( linhas.getObject( 2, UUID.class ) );
-					if( formulario == null ) throw new ArgousFormsApiException( 409, "FLUXO_INCONSISTENTE", "Uma etapa do fluxo não possui formulário nesta versão." );
+					if( "E".equals( bloco ) && formulario == null ) throw new ArgousFormsApiException( 409, "FLUXO_INCONSISTENTE", "Uma etapa do fluxo não possui formulário nesta versão." );
 					ProtocoloEtapa etapa = new ProtocoloEtapa();
 					etapa.setIdProtocoloEtapa( UUID.randomUUID() );
 					etapa.setIdProtocoloVersao( destino );
-					etapa.setTpBloco( linhas.getString( 11 ) );
+					etapa.setTpBloco( bloco );
 					etapa.setIdFormulario( formulario );
 					etapa.setTpResultadoPadrao( linhas.getString( 12 ) );
 					etapa.setNrPrazo( linhas.getObject( 13 ) == null ? null : linhas.getInt( 13 ) );
 					etapa.setTpUnidadePrazo( linhas.getString( 14 ) );
 					etapa.setDsTitulo( linhas.getString( 3 ) );
+					etapa.setCdEtapa( linhas.getString( 21 ) );
 					etapa.setDsObservacoes( linhas.getString( 4 ) );
-					etapa.setNrPosicaoX( linhas.getInt( 5 ) );
-					etapa.setNrPosicaoY( linhas.getInt( 6 ) );
+					etapa.setNrPosicaoX( linhas.getObject( 5 ) == null ? null : linhas.getInt( 5 ) );
+					etapa.setNrPosicaoY( linhas.getObject( 6 ) == null ? null : linhas.getInt( 6 ) );
+					etapa.setVlLargura( linhas.getObject( 15 ) == null ? null : linhas.getInt( 15 ) );
+					etapa.setVlAltura( linhas.getObject( 16 ) == null ? null : linhas.getInt( 16 ) );
+					etapa.setNrPosicaoFimX( linhas.getObject( 17 ) == null ? null : linhas.getInt( 17 ) );
+					etapa.setNrPosicaoFimY( linhas.getObject( 18 ) == null ? null : linhas.getInt( 18 ) );
+					etapa.setTpLadoEntrada( linhas.getString( 19 ) );
+					etapa.setTpLadoSaida( linhas.getString( 20 ) );
 					etapa.setTxScriptInicializacao( linhas.getString( 7 ) );
 					etapa.setTxScriptFinalizacao( linhas.getString( 8 ) );
 					UUID saida = linhas.getObject( 9, UUID.class );
@@ -338,6 +437,7 @@ public final class NovaVersaoProtocoloService {
 			etapa.setIdEncaminhamento( encaminhamentos.get( item.getValue() ) );
 			new ProtocoloEtapaNegocio( conexao, etapa ).altera();
 		}
+		return etapas;
 	}
 
 	private String remapearDocumentos( String definicao, Map<UUID, UUID> documentos ) throws Exception {
@@ -380,7 +480,7 @@ public final class NovaVersaoProtocoloService {
 
 		Map<UUID, UUID> ids = new HashMap<>();
 		Map<UUID, UUID> proximos = new HashMap<>();
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO from Processos.ENCAMINHAMENTOS where ID_PROTOCOLO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ENCAMINHAMENTO, TP_ENCAMINHAMENTO, TX_TESTE, ID_PROXIMA_ETAPA, ID_PROXIMO_ENCAMINHAMENTO, DS_ROTULO, NR_POSICAO_X, NR_POSICAO_Y, TP_LADO_ENTRADA, TP_LADO_SIM, TP_LADO_NAO from Processos.ENCAMINHAMENTOS where ID_PROTOCOLO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -392,6 +492,12 @@ public final class NovaVersaoProtocoloService {
 					caminho.setIdProtocoloVersao( destino );
 					caminho.setTpEncaminhamento( linhas.getString( 2 ) );
 					caminho.setTxTeste( linhas.getString( 3 ) );
+					caminho.setDsRotulo( linhas.getString( 6 ) );
+					caminho.setNrPosicaoX( linhas.getObject( 7 ) == null ? null : linhas.getInt( 7 ) );
+					caminho.setNrPosicaoY( linhas.getObject( 8 ) == null ? null : linhas.getInt( 8 ) );
+					caminho.setTpLadoEntrada( linhas.getString( 9 ) );
+					caminho.setTpLadoSim( linhas.getString( 10 ) );
+					caminho.setTpLadoNao( linhas.getString( 11 ) );
 					caminho.setIdProximaEtapa( etapa );
 					new EncaminhamentoNegocio( conexao, caminho ).insere();
 					ids.put( antigo, caminho.getIdEncaminhamento() );

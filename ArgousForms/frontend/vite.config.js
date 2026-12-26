@@ -39,12 +39,25 @@ export default defineConfig(({ mode }) => {
       changeOrigin: true,
       rewrite: () => `${backend.pathname.replace(/\/$/, '')}/upload-arquivo`,
     },
+    '/ArgousForms/modelo-previa': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: () => `${backend.pathname.replace(/\/$/, '')}/modelo-previa`,
+    },
     '/ArgousForms/arquivo-conteudo': {
       target: backend.origin,
       changeOrigin: true,
       rewrite: (path) => path.replace(
         /^\/ArgousForms\/arquivo-conteudo/,
         `${backend.pathname.replace(/\/$/, '')}/arquivo-conteudo`,
+      ),
+    },
+    '/ArgousForms/foto-pessoa': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/foto-pessoa/,
+        `${backend.pathname.replace(/\/$/, '')}/foto-pessoa`,
       ),
     },
   };
@@ -57,7 +70,8 @@ export default defineConfig(({ mode }) => {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
     optimizeDeps: {
-      entries: ['index.html'],
+      entries: ['index.html', 'src/**/*.js'],
+      include: ['@xyflow/react'],
       rolldownOptions: { plugins: [jsxInJs] },
     },
     css: { postcss: { plugins: [tailwindcss()] } },

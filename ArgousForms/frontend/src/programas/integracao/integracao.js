@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
+import { confirmar } from '../../components/confirmacao.js';
 import ChavesWebhook from './chaves-webhook.js';
 import HistoricoIntegracao from './historico-integracao.js';
 
@@ -71,7 +72,7 @@ export default function Integracao({ desenvolvedor = false }) {
   };
 
   const invalidar = async (idCache) => {
-    if (!window.confirm(tr('Invalidar esta entrada do cache? A próxima consulta buscará o webhook novamente.'))) return;
+    if (!await confirmar({ titulo: tr('Invalidar cache?'), mensagem: tr('Invalidar esta entrada do cache? A próxima consulta buscará o webhook novamente.'), textoConfirmar: tr('Invalidar'), perigo: true })) return;
     setErro('');
     try {
       await executar('INVALIDAR_CACHE_INTEGRACAO', { idProtocolo, idCache });

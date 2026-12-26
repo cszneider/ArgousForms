@@ -15,7 +15,9 @@ export function enviarArquivo(dados, progresso) {
       if (requisicao.status >= 200 && requisicao.status < 300 && resposta?.status === 'ok') {
         resolve(resposta.dados);
       } else {
-        reject(new Error(resposta?.mensagem || 'O serviço de envio não respondeu como esperado.'));
+        const falha = new Error(resposta?.mensagem || 'O serviço de envio não respondeu como esperado.');
+        falha.codigo = resposta?.codigoErro;
+        reject(falha);
       }
     };
     requisicao.send(dados);

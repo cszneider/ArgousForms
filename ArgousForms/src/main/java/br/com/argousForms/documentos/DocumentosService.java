@@ -87,7 +87,8 @@ public final class DocumentosService {
 					.put( "inclusao", filha.inclusao().toString() ).put( "alteracao", filha.alteracao().toString() )
 					.put( "gestor", permissaoFilha.gestao() )
 					.put( "podeLer", permissaoFilha.leitura() || permissaoFilha.gestao() )
-					.put( "podeIncluir", permissaoFilha.inclusao() || permissaoFilha.gestao() ) );
+					.put( "podeIncluir", permissaoFilha.inclusao() || permissaoFilha.gestao() )
+					.put( "podeAssociarProtocolo", ( permissaoFilha.leitura() || permissaoFilha.gestao() ) && ( permissaoFilha.inclusao() || permissaoFilha.gestao() ) ) );
 			}
 
 			JSONArray arquivos = carregarArquivos( conexao, idPasta, usuario.idUsuario(), permissaoAtual );
@@ -96,6 +97,7 @@ public final class DocumentosService {
 				.put( "inclusao", pasta.inclusao().toString() ).put( "alteracao", pasta.alteracao().toString() )
 				.put( "podeLer", permissaoAtual.leitura() || permissaoAtual.gestao() )
 				.put( "podeIncluir", permissaoAtual.inclusao() || permissaoAtual.gestao() )
+				.put( "podeAssociarProtocolo", ( permissaoAtual.leitura() || permissaoAtual.gestao() ) && ( permissaoAtual.inclusao() || permissaoAtual.gestao() ) )
 				.put( "gestor", permissaoAtual.gestao() );
 			return new JSONObject().put( "pasta", pastaJson ).put( "caminho", caminho ).put( "pastas", subpastas ).put( "arquivos", arquivos );
 		} catch ( SQLException e ) {
@@ -265,6 +267,7 @@ public final class DocumentosService {
 
 		String sql = "select 1 from Docs.ARQUIVO_VERSOES v where v.ID_ARQUIVO = ? and ("
 			+ "exists (select 1 from Processos.PROTOCOLO_DOCUMENTO_PDF p where p.ID_ARQUIVO_MODELO_PDF = v.ID_ARQUIVO_VERSAO) "
+			+ "or exists (select 1 from Processos.PROTOCOLO_DOCUMENTO_DOCX w where w.ID_ARQUIVO_MODELO_DOCX = v.ID_ARQUIVO_VERSAO) "
 			+ "or exists (select 1 from Processos.PROTOCOLO_RECURSOS r where r.ID_ARQUIVO_VERSAO = v.ID_ARQUIVO_VERSAO) "
 			+ "or exists (select 1 from Cadastro.RECURSOS_INSTITUICAO r where r.ID_ARQUIVO_VERSAO = v.ID_ARQUIVO_VERSAO)) limit 1";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {

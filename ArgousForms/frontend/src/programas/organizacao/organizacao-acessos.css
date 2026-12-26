@@ -1,0 +1,100 @@
+.organograma-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  background-image: radial-gradient(#dce3df 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.organograma-arvore {
+  width: max-content;
+  min-width: 100%;
+  margin: 0 auto;
+}
+
+.organograma-arvore ul {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 24px 0 0;
+}
+
+.organograma-arvore > ul {
+  padding-top: 0;
+}
+
+.organograma-arvore li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: max-content;
+  padding: 24px 10px 0;
+  list-style: none;
+}
+
+.organograma-arvore > ul > li {
+  padding-top: 0;
+}
+
+.organograma-arvore li::before,
+.organograma-arvore li::after {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 24px;
+  content: '';
+  border-top: 2px solid #b8c5be;
+}
+
+.organograma-arvore li::before {
+  right: 50%;
+  border-right: 2px solid #b8c5be;
+}
+
+.organograma-arvore li::after {
+  left: 50%;
+  border-left: 2px solid #b8c5be;
+}
+
+.organograma-arvore li:first-child::before,
+.organograma-arvore li:last-child::after,
+.organograma-arvore > ul > li::before,
+.organograma-arvore > ul > li::after,
+.organograma-arvore li:only-child::before,
+.organograma-arvore li:only-child::after {
+  display: none;
+}
+
+.organograma-arvore li:first-child::after {
+  border-top-left-radius: 8px;
+}
+
+.organograma-arvore li:last-child::before {
+  border-top-right-radius: 8px;
+}
+
+.organograma-arvore ul ul::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 24px;
+  content: '';
+  border-left: 2px solid #b8c5be;
+}
+
+.organograma-arvore li:only-child:not(.organograma-raiz)::after {
+  display: block;
+  left: 50%;
+  width: 0;
+  border: 0;
+  border-left: 2px solid #b8c5be;
+}
+
+.organograma-arvore li:only-child:not(.organograma-raiz) {
+  padding-top: 24px;
+}

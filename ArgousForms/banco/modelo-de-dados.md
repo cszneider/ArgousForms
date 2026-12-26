@@ -1,10 +1,12 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.3.2 · 20/11/2026**
+**Versão 1.22 · 23/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
 Documento vivo: cada nova decisão de produto atualiza a seção 5 e o registro de mudanças (seção 8). Os tickets citam os itens pelo código (ex.: **M-07**).
+
+> **Diretriz de desenvolvimento — KISS (Carlos, 23/11/2026):** manter simples. Entre duas soluções que atendem, escolher a mais simples de entender, usar e manter. Não criar opção, tabela, configuração ou automatismo para um caso que ainda não existe; quando houver dúvida, começar pela regra única e acrescentar depois, se a necessidade aparecer.
 
 ---
 
@@ -143,6 +145,42 @@ Ajustes na trigger de publicação:
 - Cadeias validadas pelos três tipos permitidos (seção 4.1), incluindo o "caso contrário" obrigatório na decisão.
 - Avisos (não bloqueiam): ramos paralelos que terminam sem passar por um concentrador; concentrador alcançável por um único caminho.
 
+**a2) Decisão sem nome e rótulo do ramo — DECIDIDO (Carlos, 24/11/2026).** A decisão não é um registro: é a cadeia ordenada de saídas de uma etapa (`ENCAMINHAMENTOS` T/C/E), por isso **não tem nome**. Cada ramo pode ter um **rótulo curto**, que pertence a um único encaminhamento:
+
+```sql
+-- ENCAMINHAMENTOS
+DS_ROTULO Varchar(40) NULL  CHECK (DS_ROTULO IS NULL OR BTRIM(DS_ROTULO) <> '')
+  -- ex.: "Sim", "Não", "Acima de R$ 10 mil", "caso contrário"; sem rótulo, a tela mostra a condição encurtada
+```
+No fluxo (revisto em 04/12/2026, ver a3): **cada teste `T` da cadeia é um losango**, sem título, com uma entrada e duas saídas, **Sim** e **Não**. O Sim leva à etapa do teste. O Não leva ao losango do teste seguinte; no último losango, leva ao destino do "caso contrário" (o `E` que fecha a cadeia). Mais condições = losangos encadeados; a regra de execução da cadeia não muda. Rótulos: o Sim usa o `DS_ROTULO` do seu `T`; o Não do último losango usa o `DS_ROTULO` do `E`; o Não que leva a outro losango não tem rótulo. Padrões "Sim" e "Não", editáveis. Clicar no losango mostra no painel a sua condição e os rótulos. Saídas só `E` (ou `E` e `C`) aparecem como um símbolo "Em paralelo" até o concentrador. "Decisão" e "Em paralelo" na coluna de blocos são atalhos que criam o padrão de saídas.
+
+**a3) Posição e tamanho no fluxo — DECIDIDO (Carlos, 24/11/2026; revisto em 04/12/2026).** **Nada se move sozinho:** cada elemento fica onde o modelador o deixou. A posição só muda quando ele arrasta o elemento ou usa o botão "Organizar", que reposiciona todo o fluxo uma vez; depois ele volta a mover livremente. Os elementos do fluxo são: **Etapa** (e concentrador), **Decisão** (losango), **Em paralelo** e **Fim**. Losango e Fim não são registros próprios, mas têm posição própria; mover uma etapa não move nenhum deles. **Em paralelo** é a moldura tracejada que envolve os ramos: é calculada a partir das etapas que contém e não tem posição própria. O antigo cartão "Conclusão" ("Gestor confirma", quando `SN_GESTOR_FINALIZA`) deixa de ser um elemento: o Fim passa a mostrar "Gestor confirma" quando for o caso. (A versão anterior dizia que losango, Conclusão e Fim acompanhavam a etapa, o que causava movimentos automáticos indesejados.)
+
+```sql
+-- PROTOCOLO_VERSOES: tamanho de todos os losangos do fluxo (nulo = padrão do editor, 72)
+VL_TAMANHO_DECISAO Integer NULL  CHECK (VL_TAMANHO_DECISAO IS NULL OR VL_TAMANHO_DECISAO >= 48)
+
+-- PROTOCOLOS_ETAPAS: tamanho da etapa (nulo = padrão do editor); o concentrador tem tamanho fixo
+VL_LARGURA Integer NULL  CHECK (VL_LARGURA IS NULL OR VL_LARGURA >= 120)
+VL_ALTURA  Integer NULL  CHECK (VL_ALTURA IS NULL OR VL_ALTURA >= 48)
+  CHECK ((VL_LARGURA IS NULL) = (VL_ALTURA IS NULL))
+-- PROTOCOLOS_ETAPAS: posição do Fim (só em etapa final)
+NR_POSICAO_FIM_X Integer NULL
+NR_POSICAO_FIM_Y Integer NULL
+  CHECK ((NR_POSICAO_FIM_X IS NULL) = (NR_POSICAO_FIM_Y IS NULL))
+
+-- ENCAMINHAMENTOS: posição do losango (só testes T)
+NR_POSICAO_X Integer NULL
+NR_POSICAO_Y Integer NULL
+  CHECK ((NR_POSICAO_X IS NULL) = (NR_POSICAO_Y IS NULL))
+  CHECK (TP_ENCAMINHAMENTO = 'T' OR NR_POSICAO_X IS NULL)
+```
+
+- **Tamanho:** o modelador redimensiona cada etapa. O losango tem um tamanho único por fluxo: redimensionar qualquer losango muda todos. O Fim tem tamanho fixo; a moldura Em paralelo segue as etapas que contém.
+- **Posição nula** (fluxo antigo, elemento recém-criado): o editor sugere uma posição uma vez e grava; a partir daí vale a regra acima.
+- **"Organizar"** respeita o tamanho de cada etapa.
+- Situação: nos scripts oficiais e em `ajustes/2026-12-04-adequar-posicao-livre.sql` (pendente de aplicação), conferido com o DDL do CASE de 04/12; testes em `testes/testar-posicao-livre.sql`.
+
 **b) Prazo da etapa — DECIDIDO (20/11/2026).** Unidades: `U` dias úteis (segunda a sexta, por enquanto sem feriados), `C` dias corridos, `H` horas. `U` e `C` vencem no fim do dia (23:59:59) no fuso da instituição; `H` é exato. O banco grava `PROCESSO_ETAPAS.DT_LIMITE` ao disponibilizar a etapa, para mudanças no protocolo não alterarem processos em andamento. Feriados ficam para um cadastro próprio. `SN_AVISAR_GESTOR_VENCIDA` não entrou (avisos serão tratados com as notificações).
 
 ```sql
@@ -187,7 +225,9 @@ Quem preenche:
 
 > Verificar: qual valor de `PROCESSOS.TP_SITUACAO` representa "aguardando finalização do gestor"? O domínio de `TP_SITUACAO` não tem `CHECK` (ver P-12).
 
-### M-02 · Geração de documento: atividade da etapa — PROPOSTA (a discutir)
+### M-02 · Geração de documento: atividade da etapa — formato PROPOSTO (a discutir); sem bloco no fluxo DECIDIDO
+
+**Confirmado pelo Carlos (24/11/2026):** o fluxo **não tem** blocos "Gerar documento" nem "Notificar". Gerar documento é atividade da etapa; enviar notificação será uma função JavaScript disponível nos scripts da etapa (a oferecer no futuro). As telas do canvas que ainda mostram esses blocos (01, 08, 09, 22) serão corrigidas.
 
 A geração continua sendo **uma atividade da etapa** (não é bloco do fluxo). O ponto em aberto é só o formato: hoje é um JSON (`JS_GERACAO_DOCUMENTOS`), sem integridade com o modelo de documento. Proposta: trocar por uma tabela filha, uma linha por documento gerado na etapa.
 
@@ -213,46 +253,101 @@ CREATE TABLE Processos.PROTOCOLO_ETAPA_DOCUMENTOS (
 - `PROCESSOS.CD_NUMERO` gerado pelo banco no início do processo; imutável; nunca reutilizado, nem em cancelamento.
 - Fora por enquanto: `ID_GRUPO_ORIGEM` (depende da discussão de organização, M-06).
 
-### M-04 · Formulário: elementos visuais, ajuda e condição — T08
+### M-04 · Formulário: itens visuais, acesso e condição — DECIDIDO (Carlos, 05/12/2026)
+
+Diretriz: poucos elementos de organização, inseridos por um botão e reordenados na lista; nada de editor gráfico.
 
 ```sql
-ALTER TABLE Processos.FORMULARIO_VARIAVEIS
-  ADD CONSTRAINT ck_formulario_acesso CHECK (TP_ACESSO IN ('P','E','C')),  -- preenche | só exibe | pode corrigir
-  ADD COLUMN DS_NOME_ALTERNATIVO Varchar(255) NULL,
-  ADD COLUMN DS_AJUDA Varchar(500) NULL,
-  ADD COLUMN JS_CONDICAO_EXIBICAO JSONB NULL,
-  ADD COLUMN ID_SECAO UUID NULL;
-CREATE TABLE Processos.FORMULARIO_ELEMENTOS (          -- seções, textos de orientação, imagens, divisores
-  ID_ELEMENTO UUID PRIMARY KEY, ID_FORMULARIO UUID NOT NULL,
-  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','I','D')),
-  NR_ORDEM Smallint NOT NULL, DS_TITULO Varchar(255) NULL, TX_CONTEUDO Text NULL,
-  ID_PROTOCOLO_RECURSO UUID NULL);
+CREATE TABLE Processos.FORMULARIO_ELEMENTOS (           -- itens visuais do formulário da etapa
+  ID_ELEMENTO UUID PRIMARY KEY, ID_FORMULARIO UUID NOT NULL REFERENCES Processos.FORMULARIOS,
+  TP_ELEMENTO Char(1) NOT NULL CHECK (TP_ELEMENTO IN ('S','T','D','C')),   -- S painel · T texto · D divisor · C container
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),
+  DS_TITULO Varchar(120) NULL,                          -- só em S
+  TX_CONTEUDO Text NULL,                                -- só em T (texto simples, sem formatação)
+  TP_DIVISAO Char(1) NULL);                             -- só em C: 1 = 1/3+2/3 · 2 = 1/2+1/2 · 3 = 2/3+1/3
+-- FORMULARIO_VARIAVEIS: TP_ACESSO IN ('E','L');
+--   campo solto: NR_ORDEM > 0, ID_ELEMENTO_PAI e TP_LADO nulos;
+--   campo no container: ID_ELEMENTO_PAI (container C do mesmo formulário), TP_LADO E/D, NR_ORDEM nulo; um campo por lado.
 ```
-- A ordem final do formulário intercala elementos e campos. Sugestão: `NR_ORDEM` numa sequência única por formulário, cobrindo as duas tabelas, ou um índice de ordem só em `FORMULARIO_ELEMENTOS`, com os campos referenciados como elemento tipo `'V'`.
+- **Itens visuais:** título de seção, texto de orientação e divisor. A **imagem** fica para quando houver a Biblioteca › Imagens (tela 13), pois depende dos recursos do protocolo.
+- **Container (Carlos, 15/12/2026):** uma linha com dois campos lado a lado, em três divisões (1/3+2/3, 1/2+1/2, 2/3+1/3). Ex.: Matrícula/Nome, CPF/RG, Logradouro/Nº. O container ocupa uma posição na ordem; os campos dentro dele não têm ordem própria, só o lado. Uma metade pode ficar vazia. A divisão só aparece no modo de edição; no preenchimento e no celular é trabalho do front (no celular, as metades empilham). Container com campos não pode ser excluído nem mudar de tipo: a tela tira os campos antes.
+- **Ordem compartilhada:** campos e itens visuais dividem uma só sequência de `NR_ORDEM` por formulário, sem repetição. Garantida por trigger conferida ao fim da transação (`validar_ordem_formulario`), para a aplicação poder reordenar linha a linha; por isso não há índice único na ordem.
+- **Acesso do campo na etapa:** só `E` (preenche; se o campo já tinha valor de etapa anterior, a tela indica que pode ser corrigido) e `L` (só exibe). "Pode corrigir" não é código próprio.
+- **Condição de exibição ("Mostrar somente se…"):** continua no script "ao mudar" do campo no formulário (`TX_SCRIPT_ON_CHANGE`, decidido em 23/11). Montador visual só com o motor de scripts, como na decisão. `JS_CONDICAO_EXIBICAO` e `ID_SECAO` da proposta antiga não entram.
+- **Scripts do campo** (ao entrar, ao mudar, ao sair) são **por formulário** (`FORMULARIO_VARIAVEIS`), não da definição do campo.
+- **Origem do valor** (calculado, do usuário, integração): fora do editor por ora; todo campo é preenchido em formulário. A integração será priorizada (Carlos, 05/12/2026), em item próprio.
+- Itens visuais de versões publicadas são imutáveis (mesma trava das demais definições). A cópia para uma nova versão é da aplicação.
+- Situação: nos scripts oficiais e em `ajustes/2026-12-05-adequar-formulario-elementos.sql` (pendente de aplicação); testes em `testes/testar-formulario-elementos.sql`.
 
 ### M-05 · Regra de pessoas: "quem executa" — T03, T04 e visão de equipe
 
-Substitui as colunas soltas de `PROTOCOLO_ETAPA_DESTINATARIOS` e de `PROTOCOLO_GESTORES_ELEGIVEIS`, e serve também às permissões de pasta e arquivo (P-09).
+**DECIDIDO (24/11/2026).** Acrescenta a `PROTOCOLO_ETAPA_DESTINATARIOS` a **referência** (a quem a regra se aplica) e o **papel** (responsável ou substituto). As colunas atuais (`ID_USUARIO_SISTEMA`, `ID_GRUPO`, `CD_TAG_GRUPO`, `CD_TAG_USUARIO`, `CD_TAG_VINCULO`) continuam e passam a ser lidas junto com a referência. `PROTOCOLO_GESTORES_ELEGIVEIS` fica como está.
 
 ```sql
--- Em PROTOCOLO_ETAPA_DESTINATARIOS (e equivalentes):
-ADD COLUMN TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F'
-  CHECK (TP_REFERENCIA IN ('F','O','S','U')),
-  -- F grupo fixo (ID_GRUPO) · O grupo de origem do processo · S grupo superior ao de origem
-  -- U subir a partir da origem até um grupo com a tag CD_TAG_GRUPO_ALVO
-ADD COLUMN NR_NIVEIS Smallint NULL,                    -- para 'S': quantos níveis acima
-ADD COLUMN CD_TAG_GRUPO_ALVO Varchar(30) NULL;         -- para 'U'
+-- PROTOCOLO_ETAPA_DESTINATARIOS
+TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F'
+  CHECK (TP_REFERENCIA IN ('F','O','I','E')),
+  -- F fixo: como hoje (pessoa, grupo e/ou tags)
+  -- O grupo de origem do processo (PROCESSOS.ID_GRUPO_ORIGEM); sem tag = todas as pessoas do grupo, ou filtrado por tag de pessoa/vínculo (ex.: CD_TAG_VINCULO 'gestor')
+  -- I quem iniciou o processo
+  -- E quem executou a etapa ID_ETAPA_REFERENCIA (última passagem concluída)
+ID_ETAPA_REFERENCIA UUID NULL,   -- FK PROTOCOLOS_ETAPAS; só para 'E', etapa da mesma versão
+TP_PAPEL Char(1) NOT NULL DEFAULT 'R'
+  CHECK (TP_PAPEL IN ('R','S'))  -- R responsável · S substituto (escada por tempo)
 
--- Políticas da etapa (PROTOCOLOS_ETAPAS):
-ADD COLUMN TP_MULTIPLOS Char(1) NOT NULL DEFAULT 'F' CHECK (TP_MULTIPLOS IN ('F','T','U')),
-  -- F fila (qualquer um assume) · T todos concluem · U basta um aprovar
-ADD COLUMN TP_SEM_DESTINATARIO Char(1) NOT NULL DEFAULT 'G' CHECK (TP_SEM_DESTINATARIO IN ('G','S','B')),
-  -- G gestores elegíveis do protocolo · S sobe um nível · B bloqueia com aviso
-ADD COLUMN TP_AUTOAPROVACAO Char(1) NOT NULL DEFAULT 'P' CHECK (TP_AUTOAPROVACAO IN ('P','S','O','G'));
-  -- P permite · S substituto · O outro gestor do grupo · G gestores elegíveis
+-- PROCESSO_ETAPAS
+DT_LIMITE_SUBSTITUTO Timestamp with time zone NULL  -- GERADO_NO_BANCO: DT_LIMITE + o mesmo prazo
 ```
+- **Combinações válidas (regra no banco):** `F` exige ao menos uma das colunas atuais; `O` aceita só tag de pessoa ou de vínculo, opcional (sem tag = todas as pessoas do grupo de origem), e não aceita `ID_USUARIO_SISTEMA`, `ID_GRUPO` nem `CD_TAG_GRUPO`; `I` não aceita nenhuma outra coluna; `E` exige `ID_ETAPA_REFERENCIA` (da mesma versão do protocolo) e não aceita as outras. `ID_ETAPA_REFERENCIA` só com `E`.
+- **Publicação:** cada etapa precisa de ao menos uma regra de **responsável** (substituto não basta). A política `SN_PERMITIR_DESTINATARIOS_UNICOS = false` aceita como não nominais as regras `O`, `I` e `E` (não apontam uma pessoa fixa). `DT_LIMITE_SUBSTITUTO` é nulo quando a etapa não tem prazo ou não tem regra de substituto.
+- **Escrito nos scripts oficiais (24/11/2026)** a partir do DDL do CASE: `estrutura-processos.sql`, `regras/validar-processos.sql` (`validar_referencia_destinatario`, `definir_limite_substituto`, `registrar_acao_gestor`), `ajustes/2026-11-24-adequar-quem-executa.sql`, `testes/testar-quem-executa.sql` (40 casos).
+- **Etapa inicial (03/12/2026):** define quem pode abrir o processo; aceita só regras fixas (`F`) de responsável (`R`). "Grupo de quem iniciou", "quem iniciou", "quem executou" e substitutos não fazem sentido antes de o processo existir. Verificado na publicação.
+- **Processo sem grupo de origem** (quem iniciou não tem lotação): a regra `O` não encontra ninguém e segue a política de etapa sem ninguém (abaixo). Etapa de referência ainda não executada (`E`): idem.
+- **Uma pessoa por vez, sempre fila:** quando a regra encontra várias pessoas, todas veem a etapa em "Para assumir" e **a primeira que assume vira a responsável**. Não há "todos concluem" nem "basta um": a política `TP_MULTIPLOS` sai (KISS). Trabalho que precisa de várias pessoas é modelado em etapas.
+- **Devolver à fila — DECIDIDO:** o próprio responsável pode devolver a etapa (ex.: começou o orçamento e o turno acabou). O que ele preencheu fica salvo, a etapa volta para "Para assumir" das mesmas pessoas e quem assumir continua de onde parou. Registro: `PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM = 'D'`.
+- **`PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM`** passa a ter domínio: `C` concluiu · `D` devolveu à fila · `A` outra pessoa assumiu (substituto ou gestor) · `T` o gestor transferiu.
+- **Ações do gestor do processo — DECIDIDO (24/11/2026):** por ser o último recurso, o gestor **não fica preso às regras da etapa**. A qualquer momento ele pode:
+  1. **devolver à fila** (as pessoas das regras da etapa);
+  2. **transferir para uma pessoa** qualquer (ela passa a ser a responsável);
+  3. **transferir para um grupo** qualquer (a etapa vai para "Para assumir" das pessoas vinculadas ao grupo, no lugar das regras da etapa);
+  4. **assumir ele mesmo**.
+  Motivo obrigatório. Cada ação fica numa tabela própria, que também diz para onde a etapa foi:
+
+```sql
+-- Nova: PROCESSO_ETAPA_ACOES_GESTOR
+ID_ACAO_GESTOR UUID NOT NULL,           -- PK
+ID_PROCESSO_ETAPA UUID NOT NULL,        -- FK PROCESSO_ETAPAS
+ID_USUARIO_GESTOR UUID NOT NULL,        -- FK USUARIOS_SISTEMA; precisa ser o gestor do processo
+TP_ACAO Char(1) NOT NULL CHECK (TP_ACAO IN ('D','P','G','A')),
+  -- D devolveu à fila · P transferiu para pessoa · G transferiu para grupo · A assumiu
+ID_USUARIO_DESTINO UUID NULL,           -- FK USUARIOS_SISTEMA; só para 'P'
+ID_GRUPO Integer NULL,                  -- FK GRUPOS; só para 'G' (nome do DDL do CASE)
+DS_MOTIVO Text NOT NULL,
+DT_INCLUSAO Timestamp with time zone NOT NULL   -- GERADO_NO_BANCO
+```
+  - Quem pode assumir a etapa agora sai da **última ação** do gestor: `G` → pessoas do grupo; `D` → regras da etapa; `P` e `A` → a pessoa já é a responsável.
+  - Grupo ou pessoa de destino precisa estar ativo. Ação do gestor fecha a linha do responsável atual (`TP_FIM 'T'`, ou `'A'` quando ele assume).
+- **Gestores elegíveis com "grupo de origem":** fora, por ora. Como o gestor do processo pode mandar a etapa para qualquer pessoa ou grupo, a lista fixa de gestores resolve o começo. Se fizer falta, as mesmas colunas `TP_REFERENCIA` entram em `PROTOCOLO_GESTORES_ELEGIVEIS`.
+
 - **Política da instituição já existente:** `INSTITUICAO.SN_PERMITIR_DESTINATARIOS_UNICOS = false` obriga cada etapa a ter ao menos uma regra **não nominal** (grupo ou tag). Manter a política e refleti-la na UX: ao escolher uma pessoa específica em "Quem executa", o painel avisa e a validação da publicação (T06) aponta a pendência.
 - **Fotografia da resolução:** `PROCESSO_ETAPA_CANDIDATOS (ID_PROCESSO_ETAPA, ID_USUARIO_SISTEMA, DT_RESOLUCAO, CD_REGRA)`. Grava quem era elegível no momento em que a etapa ficou disponível. Mudanças futuras nos vínculos não reescrevem a história.
+
+- **Escada por tempo: responsável → substituto → gestor — DECIDIDO (23/11/2026).** Substitui o cadastro de ausências (M-07, descartado): o sistema não depende de alguém avisar que vai faltar, e cobre também quem está presente mas não faz.
+  1. O modelador pode definir, em cada etapa, **substitutos** além dos responsáveis, com as mesmas formas de regra (pessoa, grupo ou tag). As regras de destinatário ganham um **papel**: responsável ou substituto. A tag de sistema `substituto` permite dizer "o substituto do grupo X" sem nomear ninguém.
+  2. **Quando o prazo da etapa vence, o substituto é acionado e recebe o mesmo prazo de novo**, contado a partir do vencimento. Se também vencer, a etapa sobe para o **gestor do processo**. Ex.: 2 dias úteis → substituto no fim do 2º dia útil, gestor no fim do 4º. Não há coluna de prazo nova no protocolo.
+  3. Sem prazo na etapa: sem escalada automática. Sem substituto definido: no vencimento a etapa vai direto para o gestor.
+  4. **Acionar acrescenta, não move:** o substituto (ou o gestor) passa a ver a etapa em "Para assumir"; o responsável continua podendo concluí-la. Quem assumir fica com a etapa, e o anterior é avisado.
+  5. O **gestor pode agir a qualquer momento**, sem esperar a escada: **devolver à fila**, **transferir** para outro elegível ou **assumir ele mesmo**, mesmo sem ser elegível. Motivo obrigatório; tudo no histórico do processo.
+  6. **Notificações** em cada degrau: substituto acionado, etapa chegou ao gestor, tarefa assumida por outro.
+  - Escolha do modelador: **vários responsáveis** (todos veem desde o início, sem atraso) servem a trabalho que qualquer um faz; **responsável + substituto** serve a etapa com dono. O painel da etapa mostra o custo ("com substituto, o gestor é acionado em até 2× o prazo") e avisa quando só uma pessoa é nomeada.
+  - Impacto: `PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO` (calculado pelo banco com `calcular_limite` a partir de `DT_LIMITE`, mesmo prazo; nulo sem prazo). O degrau atual **não é gravado**: sai da comparação de agora com `DT_LIMITE` e `DT_LIMITE_SUBSTITUTO` (sem substituto na etapa, o gestor entra em `DT_LIMITE`). Na aplicação, uma **rotina agendada** que verifica vencimentos e envia as notificações (peça nova).
+  - **Autoaprovação — DECIDIDO (24/11/2026):** o sistema não fiscaliza o gestor nem o modelador. Se a regra (ou a transferência do gestor) cai em quem iniciou o processo, essa pessoa executa a etapa normalmente. Quem quiser outra coisa modela outra regra. A política `TP_AUTOAPROVACAO` sai; o histórico mostra quem executou cada etapa.
+- **Etapa sem ninguém para executar — DECIDIDO (23/11/2026).** Quando a resolução das regras de uma etapa não encontra nenhum usuário (grupo desfalcado, sem gestor, sem lotados etc.):
+  1. a etapa vai **direto para o gestor do processo**, que fica com ela em "Para fazer";
+  2. o sistema gera **alerta para o gestor do processo e para os administradores do sistema**, dizendo qual etapa, qual regra e qual grupo ficou sem ninguém.
+  - Regra única da instituição: substitui a política por etapa `TP_SEM_DESTINATARIO` proposta acima (as opções "sobe um nível" e "bloqueia" saem).
+  - Não há subida automática na hierarquia de grupos para achar alguém.
+  - **Indicador preventivo — DECIDIDO (23/11/2026):** as telas de cadastro mostram antes do problema: selo "Sem gestor" no departamento sem gestor (no organograma) e um painel de **pendências de cadastro** que lista, entre outras, os grupos usados por protocolos publicados que não têm ninguém para a regra que os usa. Indicador calculado em consulta; não é restrição do banco (a empresa cria o grupo antes de vincular as pessoas).
 
 ### M-06 · Organização: hierarquia de grupos e tags de sistema
 
@@ -266,6 +361,7 @@ ALTER TABLE Cadastro.GRUPOS
   ADD CONSTRAINT ck_grupo_superior CHECK (ID_GRUPO_SUPERIOR IS NULL OR ID_GRUPO_SUPERIOR <> ID_GRUPO);
 ```
 - **Regra do ArgousForms:** cada grupo responde a **no máximo um** grupo. O superior é **opcional** (topo da organização, comissões, grupos de projeto).
+- **Só departamentos têm superior — DECIDIDO (23/11/2026):** `ID_GRUPO_SUPERIOR` só em grupo com a tag `departamento`, e o superior também precisa ser `departamento`. Comitês, projetos, brigadas e afins ficam no mesmo cadastro, sem superior (na tela, numa faixa "fora da hierarquia" abaixo do organograma); sua coordenação é o vínculo `gestor` no próprio grupo. Tirar a tag `departamento` de um grupo com superior ou subordinados é bloqueado.
 - Por trigger: **sem ciclos**; o superior precisa estar ativo; **não se desativa um grupo com subordinados ativos** — a tela lista os subordinados para serem movidos ou desligados da hierarquia.
 - É a hierarquia usada para "subir níveis", "gestor do grupo acima" e alçada.
 - **Sem tabela de relações entre grupos** (`GRUPO_RELACOES` descartada): as demais características de um grupo são **tags de grupo** (`GRUPO_TAGS`, já existente). Consequência aceita na v1: não há relação dirigida entre dois grupos ("X apoia Y"); se surgir a necessidade, a tabela entra depois sem afetar a hierarquia.
@@ -286,7 +382,7 @@ ALTER TABLE Cadastro.TAGS
   | `departamento` | grupo | marca os grupos que são setores da estrutura |
   | `lotacao` | vínculo | setor **oficial** da pessoa; só em grupo `departamento`; **no máximo uma lotação ativa por pessoa** (índice único); define o grupo de origem do processo |
   | `gestor` | vínculo | gestor do grupo ("gestor do setor de origem", subida na hierarquia) |
-  | `substituto` | vínculo | responde pelo gestor nas ausências (M-07) |
+  | `substituto` | vínculo | substituto designado no grupo; usado na escada por tempo (M-05) para "o substituto do grupo X" |
   | `supervisor` | vínculo | nível intermediário entre gestor e equipe |
 
 - **Grupo de origem do processo:** `PROCESSOS.ID_GRUPO_ORIGEM Integer NULL` = lotação de quem inicia, gravada no início e imutável. Sem lotação → nulo; regras que dependem da origem seguem a política de etapa sem destinatário (M-05). Pessoa cedida a outro setor abre processos em nome da lotação (escolha de setor fica para depois, se necessária).
@@ -294,16 +390,9 @@ ALTER TABLE Cadastro.TAGS
 - **Tag sensível — DECIDIDO (20/11/2026):** `TAGS.SN_RESTRITA` existe **apenas como aviso de cuidado**. Quando marcada, as telas que aplicam ou mostram a tag exibem um alerta de dado sensível (LGPD). **Não há controle de visibilidade na v1.** O cadastro de tags orienta a não criar tags que revelem dados pessoais sensíveis (saúde, deficiência, religião, filiação sindical etc.). Controle de visibilidade e auditoria de quem aplica fica para versão futura, se necessário.
 - Proteção: as tags de sistema não podem ser excluídas nem desativadas, e o código e as aplicações não mudam; só `DS_NOME_EXIBICAO` é editável. Mesmo padrão de `validar_papel`.
 
-### M-07 · Ausências e delegação — visão de equipe
+### M-07 · Ausências e delegação — DESCARTADO (23/11/2026)
 
-```sql
-CREATE TABLE Cadastro.AUSENCIAS (
-  ID_AUSENCIA UUID PRIMARY KEY, ID_USUARIO_SISTEMA UUID NOT NULL,
-  DT_INICIO timestamptz NOT NULL, DT_FIM timestamptz NOT NULL CHECK (DT_FIM > DT_INICIO),
-  ID_USUARIO_DELEGADO UUID NULL,                       -- se nulo: substituto do grupo
-  ID_USUARIO_REGISTROU UUID NOT NULL, DT_INCLUSAO timestamptz NOT NULL, DT_CANCELAMENTO timestamptz NULL);
--- Não registra o motivo da ausência (LGPD: pode revelar saúde).
-```
+Sem tabela `AUSENCIAS` e sem cadastro de ausências. A cobertura de quem falta é feita pela **escada por tempo** do M-05 (responsável → substituto → gestor).
 
 ### M-08 · Partes condicionais e estilos — T11, T12
 
@@ -392,20 +481,221 @@ ALTER TABLE Cadastro.INSTITUICAO ADD COLUMN SN_MODULO_VIGENCIA Boolean NOT NULL 
 
 ### M-14 · Tipos de valor que faltam
 
-- **Opção única:** a coluna atual é `CD_OPCAO Text` (chave da opção; decisão do Carlos no DDL de 19/11/2026). `VL_OPCAO` fica obsoleto e será removido.
-- **Múltipla escolha:** ainda a definir (ver notas do antigo T02 em `Tickets/_arquivo/`).
+- **Opção única (O) — DECIDIDO:** `PROCESSO_VARIAVEL_VALORES.CD_OPCAO` guarda a chave escolhida; `VL_OPCAO` removido em 23/11/2026.
+- **Múltipla escolha (C) — DECIDIDO (23/11/2026):** uma linha por opção marcada em `PROCESSO_VARIAVEL_OPCOES (ID_PROCESSO_ETAPA, ID_VARIAVEL, CD_OPCAO)`, ligada à linha de `PROCESSO_VARIAVEL_VALORES` da passagem, que fica com `CD_OPCAO` nulo. Seleção vazia = linha em `VALORES` sem opções; obrigatoriedade validada pela aplicação. Validar que a chave existe na definição da variável fica com a aplicação.
 - **Anexo como campo:** `VL_ARQUIVO_VERSAO UUID` com FK para `Docs.ARQUIVO_VERSOES`.
 - **Pessoa/perfil como campo:** `VL_USUARIO UUID`.
 - Documentar os códigos de `TP_DADO` (`S, I, R, M, V, B, O, D, H, T`) e mapear para os tipos da tela 06.
 
+### M-15 · Atendimento externo (formulário público) — TEMA NOVO, a desenhar
+
+Casos: pedido de orçamento, pedido de compra, denúncia a comitê de conduta. Quem preenche **não tem cadastro** nem é Pessoa.
+- Protocolo marcado como **de início público**: gera link ou página; a identificação vem **nos campos do próprio formulário**.
+- Ao enviar, o externo recebe o **número do processo e uma chave de acompanhamento**; com eles vê a situação e as **mensagens que a equipe publicar** para ele (nunca campos internos).
+- Processo iniciado por externo: sem usuário iniciador; `ID_GRUPO_ORIGEM` nulo.
+- Propostas a decidir: identificação opcional (anonimato, típico de canal de conduta); formulário de complemento enviado pela equipe; limite de envios e verificação anti-robô; **o mesmo mecanismo de link com chave** para parecerista externo e signatário.
+
+### M-16 · Pessoas, usuários e convite — DECIDIDO e escrito nos scripts (23/11/2026)
+
+- **Pessoa não age no sistema.** `PESSOAS` é um contato com identificação (nome, CPF, e-mail, telefone): quem assina um documento, parecerista externo etc. Não tem lotação, vínculos nem tags. Responde à antiga pergunta aberta 2.
+- **Usuário é quem age:** organograma, lotação, vínculos, tags, execução de etapas.
+- **Todo usuário tem cadastro nas duas tabelas** (`USUARIOS_SISTEMA.ID_PESSOA`, já existente e único). Pessoa cadastrada não vira usuário por isso. Reforça a correção P-06 (fonte única dos dados pessoais em `PESSOAS`).
+- **Convite:** a instituição insere colaboradores numa tela (ou pela API, por exemplo a partir do RH) informando e-mail ou celular; o sistema gera e envia um link. O pré-cadastro pode ser mínimo (nome e e-mail) ou completo, inclusive lotação e grupos.
+- **Ao aceitar**, o usuário cria a senha, configura os dois fatores e pode corrigir nome, data de nascimento e seus dados cadastrais.
+- **E-mail e celular institucionais:** cada um tem, por usuário, uma marca "institucional" (gerenciado pela empresa). Institucional: só a empresa altera (tela ou API). Particular (ex.: terceirizado com e-mail próprio, celular pessoal): o usuário altera.
+- **Troca de e-mail ou celular feita pelo usuário** só vale depois de **confirmada por código** enviado ao novo endereço ou número; o antigo recebe aviso.
+- **Webhook:** toda alteração feita pelo usuário gera aviso à instituição informando o que mudou. Usa o contrato proposto de `EVENTO` (`WEBHOOK_EXEMPLO.md`: mesma assinatura HMAC, entrega assíncrona por *outbox*, ao menos uma vez, deduplicação por `idEvento`), com um tipo de evento de usuário alterado e somente os campos alterados.
+- **E-mail obrigatório — DECIDIDO (23/11/2026):** o login continua pelo e-mail; o celular é canal adicional (convite e códigos). Sem usuário só com celular na v1.
+- **P-06 corrigido agora — DECIDIDO (23/11/2026):** nome e data de nascimento ficam só em `PESSOAS`; saem de `USUARIOS_SISTEMA`. A aplicação passa a ler o nome do usuário pela pessoa.
+- **Estrutura proposta para o CASE (23/11/2026):** `USUARIOS_SISTEMA` + `DS_CELULAR Varchar(30) NULL` (único quando preenchido), `SN_EMAIL_INSTITUCIONAL Boolean NOT NULL DEFAULT true`, `SN_CELULAR_INSTITUCIONAL Boolean NOT NULL DEFAULT false`; `CONFIRMACOES_EMAIL` + `TP_CANAL Char(1) NOT NULL DEFAULT 'E'` (`E`/`C`) e `DS_EMAIL` → `DS_DESTINO`. Situação do usuário derivada, sem coluna: convidado = sem senha; ativo = com senha e sem `DT_EXCLUSAO`; inativo = com `DT_EXCLUSAO`.
+- **Meu perfil (telas 41–43 do canvas) — DECIDIDO (23/11/2026):**
+  - **Foto** em `PESSOAS.ID_FOTO UUID NULL`, **sem FK**: `_id` da imagem no GridFS (mesmo mecanismo dos documentos), **fora da árvore de Documentos**, com metadados `tipo: FOTO_PESSOA`, `idPessoa`, `contentType` e data. Sem histórico: trocar grava um UUID novo e apaga a imagem antiga; remover apaga e deixa nulo. Antes de gravar: só JPEG, PNG ou WebP, com limite de tamanho, reduzida (cerca de 512×512) e **sem metadados EXIF** (fotos de celular podem trazer a localização GPS).
+  - **Celular particular sem SMS — DECIDIDO (23/11/2026):** até existir provedor de SMS, a troca feita pelo usuário é confirmada por código enviado ao **e-mail atual** dele; com SMS, o código vai ao número novo.
+  - **Trocar a senha encerra as demais conexões** do usuário.
+  - **Encerrar uma conexão desfaz a confiança naquele dispositivo**: o próximo acesso por ele pede o código de novo.
+  - O menu da conta mantém Dados cadastrais, Trocar senha, Conexões ativas e Sair; "Dados cadastrais" abre o perfil.
+- Ciclo de vida a mostrar na tela: **convidado** (reenviar, cancelar), **ativo**, **inativo** (histórico preservado). Convite em lote pela tela, equivalente à API.
+- **Situação atual do banco (verificada em 23/11/2026):** `USUARIOS_SISTEMA` não tem celular nem marcas de institucional; não há tabela de convite (existe `CONFIRMACOES_EMAIL`, só para e-mail); nome e nascimento continuam duplicados (P-06). A estrutura será proposta junto com o desenho das telas de cadastro.
+
 ---
+
+### M-17 · Documentos a partir de modelos existentes: PDF com campos, PDF chapado e Word — DECIDIDO (Carlos, 12/12/2026); no banco pelo ajuste de 12/12
+
+**Problema (Carlos, 12/12):** empresas que já têm formulários prontos (em geral PDF, muitas vezes Word) querem só automatizar o preenchimento. O protocolo deve partir desses documentos.
+
+**Princípio:** o **campo** (`PROTOCOLO_VARIAVEIS`) é a fonte. Formulário é onde o campo é preenchido; documento é onde ele é impresso. A ordem de criação não importa: o usuário começa pelo que tiver (documento pronto → campos → formulários; ou formulários → campos → documento). Um campo pode ser criado na Biblioteca, no editor do formulário ou no mapeamento do documento.
+
+**Marcador único:** `{{CD_VARIAVEL}}` (mesma forma já usada no nome do arquivo, M-02). Vale no editor HTML, que é base em evolução e pode ser aperfeiçoado, e no Word. Copiar texto entre os dois continua funcionando.
+
+**Os três tipos de modelo**
+
+| Tipo | Onde nasce | Como o campo entra | Ligação marca → campo |
+|---|---|---|---|
+| HTML | no nosso editor | inserido da Biblioteca como `{{CD_VARIAVEL}}` | dentro do texto |
+| PDF | importado | campo preenchível do PDF (lido automaticamente) ou retângulo desenhado sobre página chapada | `PROTOCOLO_DOCUMENTO_PDF_CAMPOS` (já existe) |
+| Word (.docx) | importado | campo de mala direta, controle de conteúdo ou `{{marcador}}` | tabela nova, só nome → campo |
+
+**Importação (PDF e Word):** o sistema lista os espaços encontrados e, para cada um, oferece "ligar a campo existente" ou "criar campo" (nome e tipo sugeridos pelo documento). Botão **"gerar formulário a partir do documento"**: rascunho de formulário com os campos na ordem em que aparecem; o usuário distribui entre as etapas.
+
+**Geração:** PDF com campos → preenche os campos nativos (mantém a aparência); PDF chapado → escreve o texto na posição; Word → preenche e entrega em PDF (opção de baixar o .docx). A conversão Word → PDF no servidor deve ser testada com documentos reais (fontes).
+
+**Mudanças propostas no banco**
+
+1. `PROTOCOLO_DOCUMENTO_PDF_CAMPOS`:
+   - `DS_CAMPO_PDF Varchar(255) NULL`: nome do campo preenchível de origem; preenchido = preencher o campo nativo; nulo = escrever sobre a página.
+   - `ck_pdf_campo_origem` passa a aceitar campo ainda não ligado no rascunho (`ID_VARIAVEL` e `ID_ATRIBUTO` nulos); a publicação recusa espaço sem campo.
+2. Novo tipo de modelo **Word** em `PROTOCOLO_DOCUMENTO_VERSOES.TP_MODELO`, com:
+   - `PROTOCOLO_DOCUMENTO_DOCX (ID_PROTOCOLO_DOCUMENTO_VERSAO PK, ID_ARQUIVO_MODELO_DOCX → Docs.ARQUIVO_VERSOES, DT_INCLUSAO)`;
+   - `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS (ID_DOCX_CAMPO PK, ID_PROTOCOLO_DOCUMENTO_VERSAO, DS_MARCA Varchar(255) NOT NULL, TP_MARCA Char(1) M mala direta / C controle de conteúdo / T marcador no texto, ID_VARIAVEL NULL, ID_ATRIBUTO NULL)`; marca única por versão; no máximo um entre variável e atributo; sem nenhum só no rascunho.
+
+**Publicação recusa, para os três tipos:** espaço ou marca sem campo; marcador `{{...}}` que não corresponde a campo; campo usado no documento que nenhum formulário preenche e nenhum script calcula; campo preenchido só em etapa posterior à que gera o documento (M-02).
+
+**No banco (12/12):** colunas e tabelas acima; Word valida arquivo .docx numa subpasta do Protocolo e campo do mesmo Protocolo; trava de versão publicada nas tabelas do Word; a publicação recusa espaço do PDF ou marca do Word sem campo. Proteção do arquivo .docx contra lixeira, exclusão e mudança de pasta: ajuste `2026-12-12-proteger-modelo-word.sql`. **Ainda não no banco:** as verificações de campo inexistente, não preenchido ou preenchido depois da etapa que gera o documento (ficam com o back até o motor de geração).
+
+**Versão 2:** tabelas que repetem linhas no Word; leitura do texto ao lado do retângulo em PDF escaneado para sugerir o nome do campo.
+
+### M-18 · Primeiro documento real (FORM 1173 — Solicitação de Desligamento) — APROVADO (Carlos, 23/12/2026, conferido no CASE); `ajustes/2026-12-23-adequar-form1173.sql` aplicado na base (25/12/2026)
+
+**Revisão de 23/12 (CASE):** a assinatura do perfil é por **pessoa**: `Cadastro.PESSOAS_ASSINATURAS` (chave `ID_PESSOA`, rubrica `Varchar(12)`, com `DT_INCLUSAO`), para no futuro aceitar quem não é usuário. `PROCESSO_ASSINATURAS` guarda `ID_PESSOA` (obrigatório) e `ID_USUARIO_SISTEMA` (opcional, a pessoa do usuário tem de ser a mesma), `DS_AGENTE` obrigatório e a cópia de `DS_EXTENSO` e `DS_RUBRICA` (no lugar de `DS_TEXTO_ASSINATURA`). `CD_ETAPA` é `NOT NULL`; quando a aplicação não envia o código, o banco gera pelo título. Os blocos abaixo mostram a proposta de 22/12; o que vale é `estrutura/` e o ajuste. O que fica só nos scripts está em `DDL.md`.
+
+**Confirmado pelo Carlos (25/12/2026):** (1) o banco gera `CD_ETAPA` pelo título quando o back não envia; o back copia o código ao criar nova versão; (2) a gravação da assinatura confere etapa do processo, etapa que assina e usuário = pessoa; (3) registro de assinatura sem exclusão, imutável salvo carimbo e invalidação, invalidação definitiva; (4) `NR_ORDEM > 0` também no CASE; (5) condição: Sim/Não e Lista com é/não é, Múltipla escolha só com contém ("não contém" só se fizer falta).
+
+Decisões tomadas com o Carlos em 22/12/2026. Itens **sem banco** ficam anotados ao final.
+
+**a) Condição simples para mostrar um campo do formulário** (revê a decisão de 05/12 em M-04: a condição simples é ferramenta permanente; o script, quando houver motor, soma-se a ela — o campo aparece só se a condição permitir **e** o script não esconder).
+
+```sql
+ALTER TABLE Processos.FORMULARIO_VARIAVEIS ADD JS_CONDICAO JSONB NULL;
+-- {"modo":"T","regras":[{"idVariavel":"<uuid>","operador":"E|N|C","valor":"S|N|<CD_OPCAO>"}]}
+-- modo: T = todas, Q = qualquer uma (a tela oferece uma regra só, por enquanto)
+-- operador: E = é, N = não é, C = contém (múltipla escolha). valor: S/N para Sim/Não; código da opção para Lista e Múltipla escolha
+CONSTRAINT ck_formulario_condicao CHECK (JS_CONDICAO IS NULL OR jsonb_typeof(JS_CONDICAO) = 'object')
+```
+Regra (trigger): a variável da regra está na mesma versão do Protocolo, é do tipo B, O ou C, não é o próprio campo, e o valor existe (S/N ou opção da definição). Na gravação do processo, o back confere: campo escondido não é exigido e tem o valor apagado.
+
+**b) Formato de data da empresa** (digitação e impressão)
+
+```sql
+ALTER TABLE Cadastro.INSTITUICAO ADD TP_FORMATO_DATA Char(1) NOT NULL DEFAULT 'B'
+  CONSTRAINT ck_instituicao_formato_data CHECK (TP_FORMATO_DATA IN ('B', 'U', 'I'));
+-- B dd/mm/aaaa · U mm/dd/aaaa · I aaaa-mm-dd
+```
+
+**c) Anexos do fórum juntados ao documento** (`PROCESSO_ANEXOS` já existe; arquivos na subpasta "Anexos" do processo)
+
+```sql
+CREATE TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS
+(
+  ID_PROCESSO_ANEXO UUID NOT NULL,          -- anexo do fórum (só PDF e imagem; conferido pela aplicação)
+  ID_PROTOCOLO_DOCUMENTO UUID NOT NULL,     -- documento ao qual será juntado na emissão
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),
+  ID_USUARIO_INCLUSAO UUID NOT NULL,
+  DT_INCLUSAO Timestamp with time zone NOT NULL,
+  PRIMARY KEY (ID_PROCESSO_ANEXO, ID_PROTOCOLO_DOCUMENTO)
+);
+ALTER TABLE Processos.PROCESSO_DOCUMENTO ADD JS_ANEXOS_JUNTADOS JSONB NULL;  -- o que entrou de fato na emissão (id do anexo, ordem, hash do arquivo)
+```
+Regras (trigger): o anexo é do mesmo processo do documento; a ordem não repete por processo e documento (conferida ao fim da transação, como a ordem do formulário).
+
+**d) Assinatura (níveis 2.1 simples e 2.2 carimbo de tempo OpenTimestamps; 2.3 ICP-Brasil depois)**
+
+Camadas: o **modelo do documento** declara as assinaturas ("Gerente", "Direção"…); o **fluxo** diz qual etapa assina cada uma; o **espaço** do PDF mostra a assinatura; o **processo** guarda o registro de cada assinatura.
+
+```sql
+-- Assinatura do usuário (perfil pessoal)
+CREATE TABLE Cadastro.USUARIO_ASSINATURAS
+(
+  ID_USUARIO_SISTEMA UUID NOT NULL,
+  DS_EXTENSO Varchar(120) NOT NULL CHECK (BTRIM(DS_EXTENSO) <> ''),
+  DS_RUBRICA Varchar(40) NOT NULL CHECK (BTRIM(DS_RUBRICA) <> ''),
+  CD_FONTE Varchar(40) NOT NULL,                 -- fonte manuscrita do catálogo do sistema
+  DT_ALTERACAO Timestamp with time zone NOT NULL,
+  DT_ULTIMA_SENHA Timestamp with time zone NULL, -- para a confirmação "senha uma vez por dia"
+  PRIMARY KEY (ID_USUARIO_SISTEMA)
+);
+
+-- Assinaturas previstas no modelo do documento
+CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS
+(
+  ID_ASSINATURA UUID NOT NULL,
+  ID_PROTOCOLO_DOCUMENTO_VERSAO UUID NOT NULL,
+  DS_ROTULO Varchar(60) NOT NULL CHECK (BTRIM(DS_ROTULO) <> ''),   -- "Gerente"
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),                -- ordem na página de registro
+  TP_NIVEL Char(1) NOT NULL CHECK (TP_NIVEL IN ('S', 'T')),       -- S simples; T carimbo de tempo (Q qualificada, no futuro)
+  TP_CONFIRMACAO Char(1) NOT NULL CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')), -- L vale o login; S senha sempre; D senha uma vez por dia
+  PRIMARY KEY (ID_ASSINATURA)
+);
+
+-- Qual etapa assina cada assinatura (por versão do Protocolo)
+CREATE TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS
+(
+  ID_PROTOCOLO_ETAPA UUID NOT NULL,
+  ID_ASSINATURA UUID NOT NULL,
+  PRIMARY KEY (ID_PROTOCOLO_ETAPA, ID_ASSINATURA)
+);
+-- Publicação: cada assinatura dos documentos da versão é atribuída a exatamente uma etapa E.
+
+-- O espaço do PDF pode mostrar uma assinatura
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS ADD ID_ASSINATURA UUID NULL;
+-- ck_pdf_campo_origem passa a: no máximo um entre ID_VARIAVEL, ID_ATRIBUTO e ID_ASSINATURA
+-- JS_APRESENTACAO do espaço de assinatura: {"forma":"extenso|rubrica","data":true,"nome":true}
+
+-- Registro de cada assinatura no processo (imutável, salvo o carimbo e a invalidação)
+CREATE TABLE Processos.PROCESSO_ASSINATURAS
+(
+  ID_PROCESSO_ASSINATURA UUID NOT NULL,
+  ID_PROCESSO UUID NOT NULL,
+  ID_PROCESSO_ETAPA UUID NOT NULL,
+  ID_ASSINATURA UUID NOT NULL,
+  ID_USUARIO_SISTEMA UUID NOT NULL,
+  DT_ASSINATURA Timestamp with time zone NOT NULL,
+  DS_IP Varchar(45) NOT NULL,
+  DS_AGENTE Text NULL,
+  TP_NIVEL Char(1) NOT NULL CHECK (TP_NIVEL IN ('S', 'T')),
+  TP_CONFIRMACAO Char(1) NOT NULL CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')),
+  DS_NOME_ASSINANTE Varchar(200) NOT NULL,      -- cópia do momento
+  DS_TEXTO_ASSINATURA Varchar(120) NOT NULL,    -- extenso ou rubrica usado
+  CD_FONTE Varchar(40) NOT NULL,
+  JS_DADOS JSONB NOT NULL,                      -- campos e valores DAQUELE documento, forma canônica
+  CD_HASH Char(64) NOT NULL,                    -- SHA-256 de JS_DADOS canônico + assinante + data
+  BL_CARIMBO Bytea NULL,                        -- prova OpenTimestamps (.ots)
+  TP_SITUACAO_CARIMBO Char(1) NULL CHECK (TP_SITUACAO_CARIMBO IS NULL OR TP_SITUACAO_CARIMBO IN ('P', 'C', 'E')), -- pendente, confirmado, erro
+  DT_CONFIRMACAO_CARIMBO Timestamp with time zone NULL,
+  DT_INVALIDACAO Timestamp with time zone NULL, -- p. ex. a etapa voltou e foi refeita
+  PRIMARY KEY (ID_PROCESSO_ASSINATURA),
+  CONSTRAINT ck_assinatura_carimbo CHECK ((TP_NIVEL = 'S' AND TP_SITUACAO_CARIMBO IS NULL) OR (TP_NIVEL = 'T' AND TP_SITUACAO_CARIMBO IS NOT NULL))
+);
+CREATE UNIQUE INDEX AssinaturaValidaPorProcesso ON Processos.PROCESSO_ASSINATURAS (ID_PROCESSO, ID_ASSINATURA) WHERE DT_INVALIDACAO IS NULL;
+
+-- Verificação pública do documento emitido (QR code da página de registro)
+ALTER TABLE Processos.PROCESSO_DOCUMENTO ADD CD_VERIFICACAO Varchar(32) NULL UNIQUE;
+```
+
+**Sem banco (JSON ou aplicação):** regra do X no espaço (`JS_APRESENTACAO`: mostrar valor ou marcar X quando é/contém opção; função única no back para PDF, HTML e Word); fundo opaco do espaço (`JS_APRESENTACAO`); tipo Data liberado na tela do PDF; data automática na definição da variável (`JS_DEFINICAO`); prévia do processo com marca d'água "PRÉVIA — documento em preenchimento" (não grava); fontes manuscritas embutidas no PDF.
+
+**Regra fixada (Carlos, 22/12/2026):** o acesso aos processos vem só de participar (iniciar, executar, gestor, convidado) e o documento emitido, das permissões da pasta. **Ser autor do Protocolo não dá acesso aos dados dos processos.** O modelador decide o que é sensível; o sistema dá as ferramentas.
+
+**Depois (fora do FORM 1173):** etapa reservada (sem prévia, fórum e anexos); pasta por documento; juntar um documento a outro; visibilidade de anexos; "Substituir PDF" mantendo os espaços; código e revisão no modelo do documento; nível 2.3 (ICP-Brasil).
+
+**e) Código estável da etapa** (Carlos, 22/12/2026) — permite à data automática apontar para "a conclusão da etapa `gerente`" através das versões, e liga as versões entre si para relatórios por etapa.
+
+```sql
+ALTER TABLE Processos.PROTOCOLOS_ETAPAS ADD CD_ETAPA Varchar(40) NULL;   -- o ajuste preenche e depois torna NOT NULL
+-- mesmo padrão que a tela usa para o código das variáveis (minúsculas, dígitos e _), começando por letra
+CONSTRAINT ck_etapa_codigo CHECK (CD_ETAPA ~ '^[a-z][a-z0-9_]{0,39}$')
+CREATE UNIQUE INDEX EtapaPorCodigo ON Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_VERSAO, CD_ETAPA);
+```
+- Preenchimento das etapas existentes: a partir do título, sem acento, em minúsculas, com `_`. Se repetir na mesma versão, numera (`gerente_2`).
+- Gerado ao criar a etapa e **copiado** ao criar uma nova versão. **Não muda** quando a etapa é renomeada; o modelador pode editá-lo no rascunho.
+- Data automática: bases "data atual", "abertura do processo" e "conclusão da etapa `<CD_ETAPA>`", mais N dias corridos (em `JS_DEFINICAO`). Na execução, a etapa é procurada pelo código dentro da versão do processo. Se não existir nessa versão, o campo fica vazio. Se a etapa ainda não foi concluída, também.
+- Publicação: uma data automática que aponta para um código inexistente na versão é recusada.
 
 ## 6. Ordem sugerida das migrações
 
 | Etapa | Mudanças | Por quê nesta ordem |
 |---|---|---|
 | 1 | P-01 a P-18 | Correções independentes, de baixo risco e sem mudar comportamento. |
-| 2 | M-06, M-07 | A organização é a base das regras de rota. |
+| 2 | M-06, M-16 | A organização e o cadastro de usuários são a base das regras de rota. |
 | 3 | M-01 (concentrador, prazo, resultado), M-03, M-05 | O núcleo do fluxo. |
 | 4 | M-02, M-04, M-13, M-14 | Documentos da etapa e formulários. |
 | 5 | M-08, M-09 | Modelos e estilos. |
@@ -419,11 +709,10 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 ## 7. Perguntas abertas
 
 1. **Multiempresa:** um banco (ou schema) por cliente? Como serão atualizadas as estruturas e o catálogo central (coleção de estilos, loja, tags de sistema)?
-2. **`PESSOAS` × `USUARIOS_SISTEMA`:** existirão pessoas sem usuário (no futuro, participantes externos)? Isso afeta P-06.
-3. **`PessoaPais` (P-03):** uma identificação por país foi intencional?
-4. **Consultas:** para que serve `ID_USUARIO_APROVADOR`?
-5. **`VARIAVEIS_INSTITUICAO`:** são os "campos da empresa" (razão social, CNPJ…)? Se forem, entram na Biblioteca › Campos como origem **"Da empresa"**. A UX ainda não os mostrava.
-6. **Códigos de domínio:** posso receber (ou você confirma) a lista dos `TP_*` sem `CHECK` (P-12)?
+2. **`PessoaPais` (P-03):** uma identificação por país foi intencional?
+3. **Consultas:** para que serve `ID_USUARIO_APROVADOR`?
+4. **`VARIAVEIS_INSTITUICAO`:** são os "campos da empresa" (razão social, CNPJ…)? Se forem, entram na Biblioteca › Campos como origem **"Da empresa"**. A UX ainda não os mostrava.
+5. **Códigos de domínio:** posso receber (ou você confirma) a lista dos `TP_*` sem `CHECK` (P-12)?
 
 ---
 
@@ -442,3 +731,25 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.3 | 20/11/2026 | M-03 (número do processo), M-01 (b) (prazo da etapa) e M-13 (prazo do parecer) decididos e escritos nos scripts oficiais e em `ajustes/2026-11-20-adequar-numero-prazo.sql`; testes em `testes/testar-numero-prazo.sql`. |
 | 1.3.1 | 20/11/2026 | M-06 (a) decidido: hierarquia por `GRUPOS.ID_GRUPO_SUPERIOR` opcional (no máximo um superior, sem ciclos, sem desativar grupo com subordinados ativos); `GRUPO_RELACOES` descartada, características de grupo como tags. M-06 (b) tags de sistema em discussão. |
 | 1.3.2 | 20/11/2026 | M-06 (b): tags de sistema decididas (`departamento`, `lotacao`, `gestor`, `substituto`, `supervisor`); lotação única por pessoa define `PROCESSOS.ID_GRUPO_ORIGEM`. Diretriz: o modelo deve servir a qualquer tipo de empresa. `SN_RESTRITA` só como aviso de cuidado (sem controle de visibilidade na v1). |
+| 1.4 | 23/11/2026 | Base real sincronizada com os scripts oficiais (`ajustes/2026-11-23-sincronizar-base-com-oficial.sql`). `VL_OPCAO` removido. Formulários: scripts ao abrir/fechar; por campo no formulário: scripts on focus/change/blur, nome alternativo e texto de ajuda. Múltipla escolha (C) com `PROCESSO_VARIAVEL_OPCOES`; `CD_OPCAO` só em opção única. |
+| 1.5 | 23/11/2026 | M-05: etapa sem ninguém para executar vai para o gestor do processo, com alerta ao gestor e aos administradores (substitui `TP_SEM_DESTINATARIO`), com indicador preventivo nas telas de cadastro; diretriz KISS; escada por tempo responsável → substituto → gestor (substituto recebe o mesmo prazo; acionar acrescenta, não move; ações do gestor; notificações). M-06: tag `substituto` mantida com novo significado. M-07 descartado (sem cadastro de ausências). Novo M-15 (atendimento externo, a desenhar). Novo M-16 (pessoas × usuários, convite, e-mail e celular institucionais, confirmação de troca, aviso por webhook). Pergunta aberta 2 respondida. |
+| 1.5.1 | 23/11/2026 | M-06 (a): só departamentos têm superior (e o superior também é departamento); demais grupos ficam sem superior. Telas de cadastro desenhadas no canvas (página 7 · Organização e acessos). |
+| 1.5.2 | 23/11/2026 | M-16: e-mail obrigatório (celular é canal adicional); P-06 corrigido (nome e nascimento só em `PESSOAS`); estrutura proposta para o CASE. |
+| 1.5.3 | 23/11/2026 | M-16: meu perfil — foto em `PESSOAS.ID_FOTO` (armazenamento de arquivos, fora de Documentos); trocar a senha encerra as outras conexões; encerrar conexão desfaz a confiança no dispositivo. |
+| 1.6 | 23/11/2026 | M-06 e M-16 escritos nos scripts oficiais a partir do DDL do CASE: `estrutura-inicial.sql` e `estrutura-processos.sql` (colunas, `LotacaoUnicaPorUsuario`), `regras/validar-organizacao.sql` (novo), tags de sistema em `regras/validar-alteracao-tags.sql`, `definir_grupo_origem` em `regras/validar-processos.sql`, `cargas/carga-tags-sistema.sql` (novo), `ajustes/2026-11-23-adequar-organizacao-usuarios.sql` e `testes/testar-organizacao.sql` (24 casos). Foto: `PESSOAS.ID_FOTO`, sem FK. `PESSOAS.DT_NASCIMENTO` passa a `Date`. |
+| 1.7 | 24/11/2026 | M-05 "quem executa" decidido: `TP_REFERENCIA` (F fixo, O grupo de origem, I quem iniciou, E executor de etapa) com `ID_ETAPA_REFERENCIA`, `TP_PAPEL` (responsável/substituto), `PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO`; sempre fila, primeiro que assume é o responsável (`TP_MULTIPLOS` sai); devolver à fila pelo próprio responsável; domínio de `TP_FIM`; ações do gestor do processo sem restrição (devolver, transferir para pessoa ou grupo, assumir) na nova `PROCESSO_ETAPA_ACOES_GESTOR`; gestores elegíveis sem grupo de origem por ora. Autoaprovação permitida (`TP_AUTOAPROVACAO` sai). |
+| 1.8 | 24/11/2026 | M-05 escrito nos scripts oficiais a partir do DDL do CASE (estrutura, regras, ajuste `2026-11-24-adequar-quem-executa.sql`, 40 testes). Ajustes: "grupo de origem" sem tag vale para todo o grupo; coluna do grupo na ação do gestor é `ID_GRUPO`; publicação exige responsável em cada etapa; política de destinatários não nominais aceita O, I e E. |
+| 1.9 | 24/11/2026 | M-01 (a2): decisão sem nome; rótulo opcional por ramo em `ENCAMINHAMENTOS.DS_ROTULO` (a modelar no CASE). M-02: sem blocos "Gerar documento" e "Notificar" no fluxo (confirmado pelo Carlos). |
+| 1.10 | 04/12/2026 | M-01 (a2/a3) revisto (Carlos): nada se move sozinho; losango e Fim com posição própria (Em paralelo é moldura calculada); "Conclusão" incorporada ao Fim; um losango por teste `T`, com saídas Sim e Não, encadeados; tamanho da etapa e tamanho único do losango por fluxo. Sete colunas novas (aguardando o DDL do CASE). |
+| 1.11 | 05/12/2026 | M-04 decidido: `FORMULARIO_ELEMENTOS` (seção, texto de orientação, divisor) com ordem compartilhada com os campos; `TP_ACESSO` só E/L; condição de exibição por script; scripts do campo por formulário; origem do valor fora do editor por ora (integração a priorizar). |
+| 1.12 | 06/12/2026 | M-01: rótulo Início (`PROTOCOLO_VERSOES.ID_ETAPA_INICIAL`, posição própria); rascunho aceita etapas soltas e condição vazia; publicação exige Início ligado, todas as etapas alcançáveis e condições preenchidas; a regra de quem abre o processo (M-05) usa a etapa do Início. |
+| 1.13 | 07/12/2026 | M-01: Fim é um marcador colocado pelo modelador (posição de Fim na etapa; vazia = sem Fim); Fins na mesma posição aparecem como um só; publicação recusa etapa sem saída e sem Fim. Exclusão de elementos (T16). |
+| 1.14 | 09/12/2026 | M-01: ligação sem destino no rascunho (`ENCAMINHAMENTOS.ID_PROXIMA_ETAPA` opcional), para o losango existir sem saídas; publicação exige destino. Excluir ligação nunca cria outra. |
+| 1.15 | 10/12/2026 | M-01: cantos do losango (`TP_LADO_ENTRADA`, `TP_LADO_SIM`, `TP_LADO_NAO` em `ENCAMINHAMENTOS`; C, D, B, E; juntos e distintos, só em T; nulos = padrão entrada C, Sim E, Não D). |
+| 1.16 | 10/12/2026 | M-01: visão do fluxo gravada no modelo (`VL_ZOOM`, `NR_VISAO_X/Y`; gravável também na versão publicada) e tipo de ligação do modelo (`TP_LIGACAO`: O ângulos retos, R reta, C curva). |
+| 1.17 | 12/12/2026 | M-17 proposto: documentos a partir de modelos existentes (PDF com campos, PDF chapado, Word); marcador único `{{CD_VARIAVEL}}`; verificações de publicação comuns aos três tipos. |
+| 1.18 | 12/12/2026 | M-17 decidido e no banco (PDF: `DS_CAMPO_PDF`, espaço sem campo no rascunho; Word: `PROTOCOLO_DOCUMENTO_DOCX`, `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS`; `TP_MODELO` H/P/W). M-01: lados da etapa (`PROTOCOLOS_ETAPAS.TP_LADO_ENTRADA`, `TP_LADO_SAIDA`). |
+| 1.19 | 14/12/2026 | Integração com o ERP (MVP): consulta = código + uma chave → JSON; cache em `Cadastro.INTEGRACAO_CACHE` (PostgreSQL, antes MongoDB), validade definida pelo ERP; campo preenchido pelo ERP configurado em `JS_DEFINICAO`. |
+| 1.20 | 15/12/2026 | M-04: container no formulário (`FORMULARIO_ELEMENTOS` tipo C com `TP_DIVISAO`; `FORMULARIO_VARIAVEIS.ID_ELEMENTO_PAI` e `TP_LADO`, `NR_ORDEM` nulo no container). Painel e Texto são os nomes na tela para S e T. |
+| 1.21 | 22/12/2026 | M-18 proposto: condição simples no campo do formulário, formato de data da empresa, anexos juntados ao documento, assinatura (perfil, previstas no modelo, etapa que assina, espaço, registro com hash e carimbo OpenTimestamps), código de verificação do documento, código estável da etapa (`CD_ETAPA`). Regra: autor do Protocolo não acessa dados dos processos. |
+| 1.22 | 23/12/2026 | M-18 aprovado e conferido com o CASE: `PESSOAS_ASSINATURAS` por pessoa; `PROCESSO_ASSINATURAS` com `ID_PESSOA`, extenso e rubrica; `CD_ETAPA` NOT NULL com geração pelo título. Scripts oficiais, `ajustes/2026-12-23-adequar-form1173.sql` e `testes/testar-form1173.sql` (57/57). |

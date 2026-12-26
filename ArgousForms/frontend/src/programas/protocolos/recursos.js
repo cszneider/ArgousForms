@@ -17,6 +17,7 @@ export default function Recursos({ idProtocolo = null }) {
   const [erro, setErro] = useState('');
   const [seletor, setSeletor] = useState(false);
   const [envio, setEnvio] = useState(false);
+  const [envioFonte, setEnvioFonte] = useState(false);
   const [arquivo, setArquivo] = useState(null);
   const [codigo, setCodigo] = useState('');
   const [progresso, setProgresso] = useState(0);
@@ -67,6 +68,7 @@ export default function Recursos({ idProtocolo = null }) {
       await enviarArquivo(formulario, setProgresso);
       await carregar();
       setEnvio(false);
+      setEnvioFonte(false);
       setArquivo(null);
       setCodigo('');
     } catch (falha) {
@@ -109,6 +111,10 @@ export default function Recursos({ idProtocolo = null }) {
     }
   }
 
+  const recursos = dados?.recursos || [];
+  const fontes = recursos.filter((item) => item.tipoRecurso === 'FONTE');
+  const imagens = recursos.filter((item) => item.tipoRecurso !== 'FONTE');
+
   return <Box sx={{ display: 'grid', gap: 2 }}>
     {carregando && <CircularProgress size={24} />}
     {erro && <Alert severity="error" onClose={() => setErro('')}>{system(erro)}</Alert>}
@@ -122,13 +128,13 @@ export default function Recursos({ idProtocolo = null }) {
         {dados?.idPasta ? t('Trocar pasta') : t('Escolher pasta')}
       </Button>}
       <Button variant="contained" startIcon={<Plus size={17} />} disabled={!dados?.idPasta || salvando}
-        onClick={() => setEnvio(true)}>{t('Adicionar imagem')}</Button>
+        onClick={() => { setArquivo(null); setCodigo(''); setEnvio(true); }}>{t('Adicionar imagem')}</Button>
       {!dados?.idPasta && <Typography variant="body2" color="text.secondary">
         {instituicao ? t('Escolha a pasta de recursos antes de enviar imagens.') : t('Associe uma pasta ao Protocolo antes de enviar imagens.')}
       </Typography>}
     </Box>
-    {dados?.recursos?.length ? <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 2 }}>
-      {dados.recursos.map((recurso) => <Box key={recurso.idArquivoVersao} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
+    {imagens.length ? <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 2 }}>
+      {imagens.map((recurso) => <Box key={recurso.idArquivoVersao} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
         <Box component="img" src={`/ArgousForms/arquivo-conteudo?idArquivo=${encodeURIComponent(recurso.idArquivo)}&idArquivoVersao=${encodeURIComponent(recurso.idArquivoVersao)}&modo=visualizar`}
           alt={recurso.codigo} sx={{ width: '100%', height: 120, objectFit: 'contain', bgcolor: 'background.default' }} />
         <Typography variant="subtitle2" sx={{ mt: 1 }}>{recurso.codigo}</Typography>
@@ -136,7 +142,21 @@ export default function Recursos({ idProtocolo = null }) {
         <Box><Button size="small" onClick={() => setEdicao({ ...recurso })}>{t('Editar código')}</Button>
           <Button size="small" color="error" startIcon={<Trash2 size={15} />} onClick={() => setRemocao(recurso)}>{t('Remover vínculo')}</Button></Box>
       </Box>)}
-    </Box> : !carregando && <Alert severity="info">{t('Nenhum recurso cadastrado.')}</Alert>}
+    </Box> : !carregando && <Alert severity="info">{t(instituicao ? 'Nenhuma imagem cadastrada.' : 'Nenhum recurso cadastrado.')}</Alert>}
+    {instituicao && <Box sx={{ display: 'grid', gap: 1.5 }}>
+      <Typography variant="subtitle1">{t('Fontes')}</Typography>
+      <Typography variant="body2" color="text.secondary">
+        {t('Fontes usadas na conversão dos documentos Word. A licença da fonte é responsabilidade da empresa.')}
+      </Typography>
+      <Box><Button variant="outlined" disabled={!dados?.idPasta || salvando} onClick={() => { setArquivo(null); setCodigo(''); setEnvioFonte(true); }}>{t('Adicionar fonte')}</Button></Box>
+      {fontes.length ? <Box sx={{ display: 'grid', gap: 1 }}>{fontes.map((recurso) => <Box key={recurso.idArquivoVersao}
+        sx={{ display: 'flex', gap: 1, alignItems: 'center', justifyContent: 'space-between', border: '1px solid', borderColor: 'divider', borderRadius: 2, px: 1.5, py: 1 }}>
+        <Box><Typography variant="subtitle2">{recurso.codigo}</Typography>
+          <Typography variant="caption" color="text.secondary">{recurso.nome}</Typography></Box>
+        <Box><Button size="small" onClick={() => setEdicao({ ...recurso })}>{t('Editar código')}</Button>
+          <Button size="small" color="error" startIcon={<Trash2 size={15} />} onClick={() => setRemocao(recurso)}>{t('Remover vínculo')}</Button></Box>
+      </Box>)} </Box> : !carregando && <Alert severity="info">{t('Nenhuma fonte enviada.')}</Alert>}
+    </Box>}
     {seletor && <SeletorPasta aberto permitirCriacao pastaAtual={dados?.idPasta}
       titulo={t('Escolher pasta de recursos da instituição')} aoFechar={() => setSeletor(false)} aoEscolher={associarPasta} />}
     <Dialog open={envio} onClose={() => !salvando && setEnvio(false)} fullWidth maxWidth="sm">
@@ -150,6 +170,20 @@ export default function Recursos({ idProtocolo = null }) {
         {salvando && <Typography variant="body2">{t('Enviando imagem')} {progresso}%</Typography>}
       </DialogContent>
       <DialogActions><Button disabled={salvando} onClick={() => setEnvio(false)}>{t('Cancelar')}</Button>
+        <Button variant="contained" disabled={salvando || !codigo.trim() || !arquivo} onClick={enviar}>{t('Enviar')}</Button></DialogActions>
+    </Dialog>
+    <Dialog open={envioFonte} onClose={() => !salvando && setEnvioFonte(false)} fullWidth maxWidth="sm">
+      <DialogTitle>{t('Adicionar fonte')}</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 2, pt: '12px !important' }}>
+        <Typography variant="body2" color="text.secondary">{t('A licença da fonte é responsabilidade da empresa. Formatos aceitos: TTF e OTF.')}</Typography>
+        <TextField label={t('Código do recurso')} value={codigo} inputProps={{ maxLength: 40 }}
+          onChange={(evento) => setCodigo(evento.target.value)} />
+        <Button variant="outlined" component="label">{arquivo?.name || t('Escolher fonte')}
+          <input hidden type="file" accept=".ttf,.otf,font/ttf,font/otf" onChange={(evento) => setArquivo(evento.target.files?.[0] || null)} />
+        </Button>
+        {salvando && <Typography variant="body2">{t('Enviando fonte')} {progresso}%</Typography>}
+      </DialogContent>
+      <DialogActions><Button disabled={salvando} onClick={() => setEnvioFonte(false)}>{t('Cancelar')}</Button>
         <Button variant="contained" disabled={salvando || !codigo.trim() || !arquivo} onClick={enviar}>{t('Enviar')}</Button></DialogActions>
     </Dialog>
     <Dialog open={Boolean(edicao)} onClose={() => !salvando && setEdicao(null)} fullWidth maxWidth="xs">

@@ -29,6 +29,7 @@
   "rules": {
     "no-array-constructor": "error",
     "no-var": "error",
+    "no-alert": "error",
     "prefer-const": "error",
     "prefer-rest-params": "error",
     "prefer-spread": "error",
