@@ -127,6 +127,130 @@ function DataAutomatica({ origem, etapas, editavel, aoMudar }) {
   </div>;
 }
 
+// 26/12: opções da Lista e da Múltipla escolha — a lista vai se formando; embaixo, rótulo + código e "Adicionar".
+function OpcoesLista({ opcoes, editavel, aoMudar }) {
+  const { t } = useI18n();
+  const [rotulo, setRotulo] = useState('');
+  const [codigo, setCodigo] = useState('');
+  const [codigoManual, setCodigoManual] = useState(false);
+  const [erro, setErro] = useState('');
+  const codigoFinal = codigoManual ? codigo : codigoDoNome(rotulo).slice(0, 40);
+  function adicionar() {
+    if (!rotulo.trim()) { setErro(t('Escreva o rótulo da opção.')); return; }
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(codigoFinal)) { setErro(t('O código usa letras, números, _ ou -, sem espaços, até 40 caracteres.')); return; }
+    if (opcoes.some((opcao) => opcao.codigo === codigoFinal)) { setErro(t('Já existe uma opção com este código.')); return; }
+    aoMudar([...opcoes, { codigo: codigoFinal, rotulo: rotulo.trim(), ativa: true }]);
+    setRotulo(''); setCodigo(''); setCodigoManual(false); setErro('');
+  }
+  const aoTecla = (evento) => { if (evento.key === 'Enter') { evento.preventDefault(); adicionar(); } };
+  return <div className="campo-novo-regras campo-novo-opcoes">
+    <strong>{t('Opções da lista')}</strong>
+    {opcoes.length ? <ol className="campo-novo-opcoes-lista">
+      {opcoes.map((opcao, indice) => <li key={`${opcao.codigo}-${indice}`} className={opcao.ativa === false ? 'inativa' : ''}>
+        <span className="campo-novo-opcoes-rotulo">{opcao.rotulo}</span>
+        <code>{opcao.codigo}</code>
+        {editavel && <button type="button" aria-label={`${t('Remover opção')} ${opcao.rotulo}`} title={t('Remover opção')}
+          onClick={() => aoMudar(opcoes.filter((_, i) => i !== indice))}>×</button>}
+      </li>)}
+    </ol> : <p className="campo-novo-aviso">{t('Nenhuma opção ainda. Escreva abaixo e clique em Adicionar (ou Enter).')}</p>}
+    {editavel && <div className="campo-novo-opcoes-nova">
+      <TextField label={t('Rótulo (o que a pessoa vê)')} size="small" value={rotulo} onKeyDown={aoTecla}
+        onChange={(evento) => { setRotulo(evento.target.value); setErro(''); }} />
+      <TextField label={t('Código')} size="small" value={codigoFinal} onKeyDown={aoTecla}
+        onChange={(evento) => { setCodigo(evento.target.value); setCodigoManual(true); setErro(''); }}
+        helperText={codigoManual ? ' ' : t('Gerado do rótulo')} />
+      <Button variant="outlined" startIcon={<Plus size={16} />} onClick={adicionar} disabled={!rotulo.trim()}>{t('Adicionar')}</Button>
+    </div>}
+    {erro && <p className="campo-novo-opcoes-erro" role="alert">{erro}</p>}
+  </div>;
+}
+
+// Valor de exemplo de Sim/Não (S/N), Lista (código) e Múltipla escolha (códigos separados por vírgula), como o back lê na prévia.
+// Valor exemplo de Data: o back espera AAAA-MM-DD; aceita também DD/MM/AAAA já gravado.
+function dataIsoDoExemplo(valor) {
+  const texto = String(valor ?? '').trim();
+  const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
+  return br ? `${br[3]}-${br[2]}-${br[1]}` : texto;
+}
+
+export function opcoesDoExemplo(tipo, opcoes) {
+  if (tipo === 'B') return [{ codigo: 'S', rotulo: 'Sim' }, { codigo: 'N', rotulo: 'Não' }];
+  return (opcoes || []).filter((opcao) => opcao.codigo && opcao.ativa !== false);
+}
+export function codigosDoExemplo(tipo, valor) {
+  const texto = String(valor ?? '').trim();
+  if (!texto) return [];
+  if (tipo === 'B') return [/^(s|sim|true)$/i.test(texto) ? 'S' : /^(n|n[aã]o|false)$/i.test(texto) ? 'N' : texto];
+  if (tipo === 'C') {
+    try { const lista = JSON.parse(texto); if (Array.isArray(lista)) return lista.map(String); } catch { /* lista separada por vírgulas */ }
+    return texto.split(',').map((item) => item.trim()).filter(Boolean);
+  }
+  return [texto];
+}
+
+// T41: "Mostrar este campo" — sempre, ou quando outro campo (Sim/Não, Lista, Múltipla escolha) tem certo valor.
+const OPERADORES_CONDICAO = { B: [['E', 'é'], ['N', 'não é']], O: [['E', 'é'], ['N', 'não é']], C: [['C', 'contém']] };
+function CondicaoCampo({ condicao, campos, idProprio, editavel, aoMudar }) {
+  const { t } = useI18n();
+  const candidatos = campos.filter((campo) => campo.id !== idProprio && OPERADORES_CONDICAO[campo.tipo]);
+  const regra = condicao?.regras?.[0] || null;
+  const controlador = regra ? campos.find((campo) => campo.id === regra.idVariavel) : null;
+  const montar = (campo, operador, valor) => {
+    const opcoes = opcoesDoExemplo(campo.tipo, campo.definicao?.opcoes);
+    const operadores = OPERADORES_CONDICAO[campo.tipo];
+    const op = operadores.some(([codigo]) => codigo === operador) ? operador : operadores[0][0];
+    const vl = opcoes.some((opcao) => opcao.codigo === valor) ? valor : opcoes[0]?.codigo || '';
+    return { modo: 'T', regras: [{ idVariavel: campo.id, operador: op, valor: vl }] };
+  };
+  const quando = Boolean(regra);
+  return <div className="formulario-novo-grupo formulario-novo-condicao"><h4>{t('Mostrar este campo')}</h4>
+    <RadioGroup value={quando ? 'Q' : 'S'} onChange={(evento) => {
+      if (evento.target.value === 'S') aoMudar(null);
+      else if (candidatos.length) aoMudar(montar(candidatos[0]));
+    }}>
+      <FormControlLabel value="S" control={<Radio size="small" disabled={!editavel} />} label={t('Sempre')} />
+      <FormControlLabel value="Q" control={<Radio size="small" disabled={!editavel || !candidatos.length} />} label={t('Somente quando…')} />
+    </RadioGroup>
+    {!candidatos.length && <p>{t('Para usar uma condição, o protocolo precisa de um campo Sim/Não, Lista ou Múltipla escolha.')}</p>}
+    {quando && <div className="formulario-novo-condicao-regra">
+      <TextField select size="small" label={t('Campo')} value={controlador ? regra.idVariavel : ''} disabled={!editavel} fullWidth
+        onChange={(evento) => { const campo = candidatos.find((item) => item.id === evento.target.value); if (campo) aoMudar(montar(campo)); }}>
+        {candidatos.map((campo) => <MenuItem key={campo.id} value={campo.id}>{campo.nome}</MenuItem>)}
+      </TextField>
+      {controlador && <div className="formulario-novo-condicao-linha">
+        <TextField select size="small" label={t('Condição')} value={regra.operador} disabled={!editavel}
+          onChange={(evento) => aoMudar(montar(controlador, evento.target.value, regra.valor))}>
+          {OPERADORES_CONDICAO[controlador.tipo].map(([codigo, rotulo]) => <MenuItem key={codigo} value={codigo}>{t(rotulo)}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label={t('Valor')} value={regra.valor} disabled={!editavel} fullWidth
+          onChange={(evento) => aoMudar(montar(controlador, regra.operador, evento.target.value))}>
+          {opcoesDoExemplo(controlador.tipo, controlador.definicao?.opcoes).map((opcao) => <MenuItem key={opcao.codigo} value={opcao.codigo}>{opcao.rotulo}</MenuItem>)}
+        </TextField>
+      </div>}
+      {!controlador && <Alert severity="warning">{t('O campo da condição não existe mais. Escolha outro.')}</Alert>}
+      <p>{t('Escondido, o campo não é exigido e o valor digitado é apagado ao gravar.')}</p>
+    </div>}
+  </div>;
+}
+
+function ValorExemploOpcoes({ tipo, valor, opcoes, editavel, aoMudar }) {
+  const { t } = useI18n();
+  const disponiveis = opcoesDoExemplo(tipo, opcoes);
+  const marcados = codigosDoExemplo(tipo, valor);
+  if (tipo === 'C') return <div className="campo-novo-regras"><strong>{t('Valor exemplo')}</strong>
+    {disponiveis.length ? <div className="campo-novo-exemplo-marcas">{disponiveis.map((opcao) => <FormControlLabel key={opcao.codigo} label={opcao.rotulo}
+      control={<Checkbox size="small" checked={marcados.includes(opcao.codigo)} disabled={!editavel}
+        onChange={(evento) => aoMudar((evento.target.checked ? [...marcados, opcao.codigo] : marcados.filter((item) => item !== opcao.codigo)).join(','))} />} />)}</div>
+      : <p className="campo-novo-aviso">{t('Cadastre as opções acima para escolher o exemplo.')}</p>}
+  </div>;
+  return <TextField select label={t('Valor exemplo')} value={disponiveis.some((opcao) => opcao.codigo === marcados[0]) ? marcados[0] : ''} disabled={!editavel || (tipo === 'O' && !disponiveis.length)} fullWidth
+    helperText={tipo === 'O' && !disponiveis.length ? t('Cadastre as opções acima para escolher o exemplo.') : t('Só para ver a prévia do documento.')}
+    onChange={(evento) => aoMudar(evento.target.value)}>
+    <MenuItem value=""><em>{t('Sem exemplo')}</em></MenuItem>
+    {disponiveis.map((opcao) => <MenuItem key={opcao.codigo} value={opcao.codigo}>{opcao.rotulo}</MenuItem>)}
+  </TextField>;
+}
+
 export function CampoDialogNovo(props) {
   if (!props.aberto) return null;
   return <CampoDialogConteudo key={props.campo?.id || 'novo'} {...props} />;
@@ -151,7 +275,6 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
     || nome.trim().toLocaleLowerCase().includes(item.nome.toLocaleLowerCase())).slice(0, 4) : [];
   const codigoFinal = codigo || codigoDoNome(nome);
   function mudarTexto(chave, valor) { setDefinicao((atual) => ({ ...atual, texto: { ...atual.texto, [chave]: valor } })); }
-  function mudarOpcao(indice, chave, valor) { setDefinicao((atual) => ({ ...atual, opcoes: (atual.opcoes || []).map((opcao, i) => i === indice ? { ...opcao, [chave]: valor } : opcao) })); }
 
   async function testarErp() {
     const consulta = definicao.erp?.consulta?.trim() || '';
@@ -210,6 +333,10 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
       const exemplo = normalizarValorExemplo(preparada.valorExemplo, preparada, tipo);
       if (exemplo.erro) { setErro(t(exemplo.erro)); return; }
       preparada.valorExemplo = exemplo.valor;
+      if (tipo === 'D' && preparada.valorExemplo) {
+        preparada.valorExemplo = dataIsoDoExemplo(preparada.valorExemplo);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(preparada.valorExemplo)) { setErro(t('Informe uma data válida como exemplo.')); return; }
+      }
     }
     setSalvando(true); setErro('');
     try {
@@ -243,15 +370,14 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
           label={t('Completar com zeros à esquerda')} />
         <TextField label={t('Expressão regular')} value={definicao.texto?.regex || ''} disabled={!editavel} onChange={(evento) => mudarTexto('regex', evento.target.value)} fullWidth />
       </div>}
-      {['O', 'C'].includes(tipo) && <div className="campo-novo-regras"><strong>{t('Opções da lista')}</strong>
-        {(definicao.opcoes || []).map((opcao, indice) => <div key={indice} className="campo-novo-opcao">
-          <TextField label={t('Código')} size="small" value={opcao.codigo || ''} disabled={!editavel} onChange={(evento) => mudarOpcao(indice, 'codigo', evento.target.value)} />
-          <TextField label={t('Rótulo')} size="small" value={opcao.rotulo || ''} disabled={!editavel} onChange={(evento) => mudarOpcao(indice, 'rotulo', evento.target.value)} />
-          {editavel && <Button onClick={() => setDefinicao((atual) => ({ ...atual, opcoes: atual.opcoes.filter((_, i) => i !== indice) }))}>×</Button>}
-        </div>)}
-        {editavel && <Button onClick={() => setDefinicao((atual) => ({ ...atual, opcoes: [...(atual.opcoes || []), { codigo: '', rotulo: '', ativa: true }] }))}>{t('Adicionar opção')}</Button>}
-      </div>}
-      <TextField label={t('Valor exemplo')} value={definicao.valorExemplo ?? ''} disabled={!editavel} onChange={(evento) => setDefinicao((atual) => ({ ...atual, valorExemplo: evento.target.value }))} fullWidth />
+      {['O', 'C'].includes(tipo) && <OpcoesLista opcoes={definicao.opcoes || []} editavel={editavel}
+        aoMudar={(opcoes) => setDefinicao((atual) => ({ ...atual, opcoes }))} />}
+      {/* 26/12: valor de exemplo com o controle do tipo — Sim/Não e Lista escolhem; Múltipla escolha marca. */}
+      {['B', 'O', 'C'].includes(tipo) ? <ValorExemploOpcoes tipo={tipo} valor={definicao.valorExemplo ?? ''} opcoes={definicao.opcoes || []} editavel={editavel}
+        aoMudar={(valorExemplo) => setDefinicao((atual) => ({ ...atual, valorExemplo }))} />
+        : tipo === 'D' ? <TextField type="date" label={t('Valor exemplo')} value={dataIsoDoExemplo(definicao.valorExemplo)} disabled={!editavel} InputLabelProps={{ shrink: true }}
+          onChange={(evento) => setDefinicao((atual) => ({ ...atual, valorExemplo: evento.target.value }))} fullWidth />
+        : <TextField label={t('Valor exemplo')} value={definicao.valorExemplo ?? ''} disabled={!editavel} onChange={(evento) => setDefinicao((atual) => ({ ...atual, valorExemplo: evento.target.value }))} fullWidth />}
       <div className="campo-novo-regras"><strong>{t('De onde vem o valor')}</strong>
         <RadioGroup value={definicao.erp ? 'erp' : (tipo === 'D' && definicao.origem?.tipo === 'dataAutomatica' ? 'auto' : 'digita')} onChange={(evento) => setDefinicao((atual) => {
           const seguinte = { ...atual };
@@ -955,7 +1081,9 @@ export function EditorFormularioNovo({ dados, fluxo, idProtocolo, idFormulario, 
           <p>{t('Se o campo já tiver valor de uma etapa anterior, quem executa vê “já preenchido em ‹etapa›” e pode corrigir.')}</p>
           <FormControlLabel control={<Checkbox checked={Boolean(atual.campo.obrigatorio)} disabled={!editavel || atual.campo.acesso === 'L'}
             onChange={(evento) => atualizarItem({ campo: { obrigatorio: evento.target.checked } }, true)} />} label={t('Obrigatório')} />
-        </div><div className="formulario-novo-grupo"><h4>{t('Texto que o usuário vê')}</h4>
+        </div>
+        <CondicaoCampo condicao={atual.campo.condicao} campos={campos} idProprio={atual.idVariavel} editavel={editavel}
+          aoMudar={(condicao) => atualizarItem({ campo: { condicao } }, true)} /><div className="formulario-novo-grupo"><h4>{t('Texto que o usuário vê')}</h4>
           <TextField size="small" label={t('Nome apresentado neste formulário')} disabled={!editavel} fullWidth
             value={atual.campo.nomeAlternativo || ''} onChange={(evento) => atualizarItem({ campo: { nomeAlternativo: evento.target.value } })}
             onBlur={() => persistir(itensRef.current)} />

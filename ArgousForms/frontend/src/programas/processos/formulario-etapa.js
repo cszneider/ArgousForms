@@ -20,6 +20,29 @@ function valorInicial(campo) {
   return campo.valor == null ? '' : campo.valor;
 }
 
+// T41: mesma regra do back (CondicaoCampoFormulario). Campo da regra fora desta etapa: o front não sabe o valor e mostra; o back decide ao gravar.
+function campoVisivel(campo, valores, campos) {
+  const regras = campo.condicao?.regras;
+  if (!regras?.length) return true;
+  const qualquer = campo.condicao.modo === 'Q';
+  for (const regra of regras) {
+    const controlador = campos.find((item) => item.id === regra.idVariavel);
+    let atende = true;
+    if (controlador) {
+      const atual = valores[controlador.id];
+      if (atual == null || atual === '') atende = false;
+      else if (controlador.tipo === 'C') atende = regra.operador === 'C' && Array.isArray(atual) && atual.includes(regra.valor);
+      else {
+        const codigo = controlador.tipo === 'B' && typeof atual === 'boolean' ? (atual ? 'S' : 'N') : String(atual);
+        atende = regra.operador === 'E' ? codigo === regra.valor : regra.operador === 'N' && codigo !== regra.valor;
+      }
+    }
+    if (qualquer && atende) return true;
+    if (!qualquer && !atende) return false;
+  }
+  return !qualquer;
+}
+
 export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
   const { t } = useI18n();
   const [etapa, setEtapa] = useState(null);
@@ -75,6 +98,7 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       const novosErros = {};
       for (const campo of etapa.campos || []) {
         if (campo.acesso !== 'E') continue;
+        if (!campoVisivel(campo, valores, etapa.campos || [])) { editaveis[campo.id] = campo.tipo === 'C' ? [] : null; continue; }
         let valor = valores[campo.id];
         if (completo && campo.obrigatorio && (valor == null || valor === '' || campo.tipo === 'C' && !valor.length || campo.tipo === 'V' && (!valor.moeda || !valor.valor))) {
           novosErros[campo.id] = t('Campo obrigatório.');
@@ -159,6 +183,7 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
   }
 
   function campoVisual(campo) {
+    if (!campoVisivel(campo, valores, etapa.campos || [])) return null;
     const peloErp = Boolean(campo.definicao?.erp?.consulta);
     const editavel = etapa.podeEditar && campo.acesso === 'E' && !peloErp;
     const valor = valores[campo.id];

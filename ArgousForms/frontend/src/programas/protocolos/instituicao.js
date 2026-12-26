@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, FormControlLabel, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, FormControlLabel, MenuItem, Switch, TextField, Typography } from '@mui/material';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { executar } from '../login/autenticacao.js';
 import Recursos from './recursos.js';
@@ -85,6 +85,13 @@ export default function Instituicao() {
           label={t('Permitir etapas com destinatário único nominal')} />
         <TextField label={t('Fuso horário')} value={dados.fusoHorario || ''} inputProps={{ maxLength: 64 }}
           helperText={t('Exemplo: America/Sao_Paulo')} onChange={(evento) => alterar('fusoHorario', evento.target.value)} required />
+        {/* T42: formato das datas nos documentos e nos formulários */}
+        <TextField select label={t('Formato de data')} value={dados.formatoData || 'B'} onChange={(evento) => alterar('formatoData', evento.target.value)}
+          helperText={t('Como as datas aparecem nos documentos gerados.')} sx={{ maxWidth: 360 }}>
+          <MenuItem value="B">{t('dd/mm/aaaa (31/12/2026)')}</MenuItem>
+          <MenuItem value="U">{t('mm/dd/aaaa (12/31/2026)')}</MenuItem>
+          <MenuItem value="I">{t('aaaa-mm-dd (2026-12-31)')}</MenuItem>
+        </TextField>
         <TextField label={t('URL do webhook principal')} value={dados.urlWebhook || ''} type="url"
           onChange={(evento) => alterar('urlWebhook', evento.target.value)}
           helperText={t('Deixe vazio enquanto a integração não estiver configurada.')} />

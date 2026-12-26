@@ -204,4 +204,25 @@ textarea.formulario-novo-input { line-height: 1.5; resize: vertical; }
 .campo-novo-data-dias { display: flex; align-items: center; gap: 8px; }
 .campo-novo-data-dias input { width: 72px; height: 34px; box-sizing: border-box; padding: 0 8px; border: 1px solid #c9d4ce; border-radius: 8px; background: #fff; font: inherit; font-size: 13px; }
 .campo-novo-data-nota { line-height: 1.45; }
+/* 26/12: opções da lista — a lista vai se formando; embaixo, rótulo + código + Adicionar */
+.campo-novo-opcoes-lista { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; counter-reset: opcao; }
+.campo-novo-opcoes-lista li { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 10px; border: 1px solid #e2e8e4; border-radius: 8px; background: #fff; font-size: 14px; counter-increment: opcao; }
+.campo-novo-opcoes-lista li::before { content: counter(opcao); min-width: 18px; font-size: 12px; color: #8a9a93; }
+.campo-novo-opcoes-lista li.inativa { opacity: .55; }
+.campo-novo-opcoes-rotulo { flex-grow: 1; min-width: 0; }
+.campo-novo-opcoes-lista code { padding: 1px 6px; border-radius: 4px; background: #f3f5f4; font-size: 12px; color: #56655f; }
+.campo-novo-opcoes-lista button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: #b42318; font-size: 16px; cursor: pointer; }
+.campo-novo-opcoes-lista button:hover { background: #fdecea; }
+.campo-novo-regras > .campo-novo-opcoes-nova { display: grid; grid-template-columns: minmax(160px, 3fr) minmax(120px, 2fr) auto; align-items: start; gap: 10px; }
+.campo-novo-opcoes-nova .MuiTextField-root { width: 100%; min-width: 0; }
+.campo-novo-opcoes-nova .MuiButton-root { height: 40px; }
+.campo-novo-opcoes-erro { margin: 0; font-size: 12px; color: #b42318; }
+.campo-novo-exemplo-marcas { display: flex; flex-wrap: wrap; gap: 0 16px; }
 
+
+/* T41: condição para mostrar o campo */
+.formulario-novo-condicao .MuiFormControlLabel-label { font-size: 13px; }
+.formulario-novo-condicao-regra { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.formulario-novo-condicao-linha { display: flex; gap: 8px; min-width: 0; }
+.formulario-novo-condicao-linha > :first-child { flex: 0 0 110px; }
+.formulario-novo-condicao-linha > :last-child { flex: 1 1 0; min-width: 0; }

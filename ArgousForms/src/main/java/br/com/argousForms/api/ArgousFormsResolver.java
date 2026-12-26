@@ -373,8 +373,15 @@ public final class ArgousFormsResolver extends HttpServlet {
 		}
 
 		if( "CONSULTAR_PROTOCOLO".equals( operacao ) ) {
+			long inicio = System.nanoTime();
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.consultar( usuario, uuidObrigatorio( dados, "idProtocolo" ) ) );
+			long sessaoConcluida = System.nanoTime();
+			JSONObject resultado = protocolos.consultar( usuario, uuidObrigatorio( dados, "idProtocolo" ) );
+			long consultaConcluida = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "CONSULTAR_PROTOCOLO resolver: sessao=" + ( sessaoConcluida - inicio ) / 1_000_000
+				+ " ms, consulta=" + ( consultaConcluida - sessaoConcluida ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - consultaConcluida ) / 1_000_000 + " ms" );
 			return;
 		}
 
@@ -725,10 +732,17 @@ public final class ArgousFormsResolver extends HttpServlet {
 		}
 
 		if( "MAPEAR_CAMPOS_MODELO_PDF".equals( operacao ) ) {
+			long inicio = System.nanoTime();
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, protocolos.mapearCamposPdf( usuario,
+			long sessaoConcluida = System.nanoTime();
+			JSONObject resultado = protocolos.mapearCamposPdf( usuario,
 				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ),
-				dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) ) );
+				dados.optJSONArray( "campos" ), dados.optBoolean( "criarTodos" ) );
+			long gravacaoConcluida = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "MAPEAR_CAMPOS_MODELO_PDF resolver: sessao=" + ( sessaoConcluida - inicio ) / 1_000_000
+				+ " ms, gravacao=" + ( gravacaoConcluida - sessaoConcluida ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - gravacaoConcluida ) / 1_000_000 + " ms" );
 			return;
 		}
 

@@ -11,7 +11,7 @@ import { confirmar } from '../../components/confirmacao.js';
 import { executar } from '../login/autenticacao.js';
 import { enviarArquivo } from '../gestor-documentos/upload-arquivo.js';
 import { openPdf } from '../editor/import-model.js';
-import { CampoDialogNovo } from './formulario-novo.js';
+import { CampoDialogNovo, codigosDoExemplo, opcoesDoExemplo } from './formulario-novo.js';
 import './modelos-documento-novo.css';
 
 const TIPOS_CAMPO = [
@@ -120,7 +120,7 @@ function payloadPdf(campos) {
   }));
 }
 
-export default function ModelosDocumentoNovo({ idProtocolo, documentos, variaveis, formularios = [], etapas, editavel, abertoId, aoAbrir, aoProtocolo, aoFluxo, aoAbrirFormulario, pastaDefinida = true, aoConfigurarPasta }) {
+export default function ModelosDocumentoNovo({ idProtocolo, idVersao, documentos, variaveis, formularios = [], etapas, editavel, abertoId, aoAbrir, aoProtocolo, aoFluxo, aoAbrirFormulario, pastaDefinida = true, aoConfigurarPasta }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState(false);
   const [envio, setEnvio] = useState(null);
@@ -129,7 +129,7 @@ export default function ModelosDocumentoNovo({ idProtocolo, documentos, variavei
 
   return <div className="modelos-doc">
     {modelo && (tipoDocumento(modelo) === 'P' || tipoDocumento(modelo) === 'W')
-      ? <EditorModelo key={`${modelo.id}:${modelo.idVersao || ''}`} modelo={modelo} idProtocolo={idProtocolo} variaveis={variaveis} formularios={formularios} etapas={etapas} editavel={editavel}
+      ? <EditorModelo key={`${modelo.id}:${modelo.idVersao || ''}`} modelo={modelo} idProtocolo={idProtocolo} idVersao={idVersao} variaveis={variaveis} formularios={formularios} etapas={etapas} editavel={editavel}
         aoVoltar={() => aoAbrir(null)} aoProtocolo={aoProtocolo} aoFluxo={aoFluxo} aoAbrirFormulario={aoAbrirFormulario} />
       : <>
         <header className="modelos-doc-topo">
@@ -237,7 +237,7 @@ function DialogoEnvio({ tipo, idProtocolo, documentos, aoFechar, aoCriado, aoPro
   </Dialog>;
 }
 
-function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, editavel, aoVoltar, aoProtocolo, aoFluxo, aoAbrirFormulario }) {
+function EditorModelo({ modelo, idProtocolo, idVersao, variaveis, formularios, etapas, editavel, aoVoltar, aoProtocolo, aoFluxo, aoAbrirFormulario }) {
   const { t } = useI18n();
   const word = tipoDocumento(modelo) === 'W';
   const [campos, setCampos] = useState(modelo.campos || []);
@@ -469,7 +469,7 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
     </div>}
     {word ? <EditorWord campos={campos} previa={previa} modo={modo} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando}
       selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} />
-      : <EditorPdf modelo={modelo} campos={campos} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando} modo={modo} previa={previa}
+      : <EditorPdf modelo={modelo} idVersao={idVersao} campos={campos} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando} modo={modo} previa={previa}
         idProtocolo={idProtocolo} aoCampos={setCampos} aoProtocolo={aoProtocolo} aoErro={setErro} aoSalvando={setSalvando}
         selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} aoEditarDado={setVariavelEdicao} />}
     <CampoDialogNovo campo={variavelEdicao} campos={variaveis} idProtocolo={idProtocolo} editavel={editavel} etapas={etapas || []} aberto={Boolean(variavelEdicao)}
@@ -600,7 +600,7 @@ function EditorWord({ campos, previa, modo, variaveis, atributos, editavel, salv
   </div>;
 }
 
-function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado: _selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos, aoEditarDado }) {
+function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado: _selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos, aoEditarDado }) {
   const { t } = useI18n();
   const canvas = useRef(null);
   const pdf = useRef(null);
@@ -711,6 +711,29 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
         aoCampos(novos);
         aoProtocolo((estado) => mesclarCampos(estado, modelo.id, novos));
         if (selecaoIds.length) sincronizarSelecao(selecaoIds.filter((id) => novos.some((item) => item.id === id)));
+        return;
+      }
+      // Inclusão ou exclusão de um único espaço desenhado: operação pontual (contrato do T35), sem regravar a lista.
+      const semId = proximos.filter((item) => !item.id);
+      const removidos = antes.filter((ant) => ant.id && !proximos.some((item) => item.id === ant.id));
+      const chaves = { idProtocolo, idVersao, idModelo: modelo.id, idModeloVersao: modelo.idVersao };
+      const soEsse = !montarAlteracoesEspacos(antes, proximos.filter((item) => item.id)).length;
+      if (idVersao && modelo.idVersao && soEsse && semId.length === 1 && !removidos.length && !semId[0].campoPdf) {
+        const { pagina: pg, x, y, largura, altura, apresentacao, idVariavel, idAtributo } = semId[0];
+        const campo = { pagina: pg, x, y, largura, altura, apresentacao };
+        if (idVariavel) campo.idVariavel = idVariavel;
+        else if (idAtributo) campo.idAtributo = idAtributo;
+        const resposta = await executar('INCLUIR_ESPACO_PDF', { ...chaves, campo });
+        const novos = proximos.map((item) => item === semId[0] ? resposta.campo : item);
+        aoCampos(novos);
+        aoProtocolo((estado) => mesclarCampos(estado, modelo.id, novos));
+        sincronizarSelecao([resposta.campo.id]);
+        return;
+      }
+      if (idVersao && modelo.idVersao && soEsse && !semId.length && removidos.length === 1 && !removidos[0].campoPdf) {
+        await executar('EXCLUIR_ESPACO_PDF', { ...chaves, idCampo: removidos[0].id });
+        aoCampos(proximos);
+        aoProtocolo((estado) => mesclarCampos(estado, modelo.id, proximos));
         return;
       }
       const campoNovo = proximos.find((item) => !antes.some((ant) => ant.id && ant.id === item.id));
@@ -1225,7 +1248,10 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
     {atual && !trocando && (() => {
       const variavel = campo.idVariavel ? variaveis.find((item) => item.id === campo.idVariavel) : null;
       const atributo = campo.idAtributo != null ? atributos.find((item) => item.idAtributo === campo.idAtributo) : null;
-      const exemplo = variavel ? variavel.definicao?.valorExemplo : (atributo?.valor ?? atributo?.valorAtual);
+      const exemploBruto = variavel ? variavel.definicao?.valorExemplo : (atributo?.valor ?? atributo?.valorAtual);
+      const exemplo = variavel && ['B', 'O', 'C'].includes(variavel.tipo) && exemploBruto
+        ? codigosDoExemplo(variavel.tipo, exemploBruto).map((codigo) => opcoesDoExemplo(variavel.tipo, variavel.definicao?.opcoes).find((opcao) => opcao.codigo === codigo)?.rotulo || codigo).join(', ')
+        : exemploBruto;
       return <section>
         <h4>{t('Dado que aparece aqui')}</h4>
         <div className="mdp-dado">

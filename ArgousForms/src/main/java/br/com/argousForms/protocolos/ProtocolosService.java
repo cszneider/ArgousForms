@@ -1307,6 +1307,7 @@ public final class ProtocolosService {
 
 	public JSONObject consultar( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo ) throws Exception {
 
+		long inicio = System.nanoTime();
 		exigirCriador( usuario );
 		JSONObject protocolo = null;
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
@@ -1345,13 +1346,26 @@ public final class ProtocolosService {
 					protocolo.put( "rascunho", rascunho );
 				}
 			}
+			long cabecalho = System.nanoTime();
 			if( !protocolo.has( "rascunho" ) ) return protocolo;
 			JSONObject rascunho = protocolo.getJSONObject( "rascunho" );
 			if( !rascunho.isNull( "pasta" ) ) rascunho.put( "pastaCaminho", caminhoPasta( conexao, rascunho.getString( "pasta" ) ) );
+			long pasta = System.nanoTime();
 			carregarVariaveis( conexao, rascunho );
+			long variaveis = System.nanoTime();
 			carregarFormularios( conexao, rascunho );
+			long formularios = System.nanoTime();
 			carregarModelosPdf( conexao, rascunho );
+			long modelos = System.nanoTime();
 			carregarGestoresElegiveis( conexao, rascunho );
+			LOG.info( "CONSULTAR_PROTOCOLO: cabecalho=" + ( cabecalho - inicio ) / 1_000_000
+				+ " ms, pasta=" + ( pasta - cabecalho ) / 1_000_000
+				+ " ms, variaveis=" + ( variaveis - pasta ) / 1_000_000
+				+ " ms, formularios=" + ( formularios - variaveis ) / 1_000_000
+				+ " ms, modelos=" + ( modelos - formularios ) / 1_000_000
+				+ " ms, gestores=" + ( System.nanoTime() - modelos ) / 1_000_000
+				+ " ms, quantidades=" + rascunho.getJSONArray( "variaveis" ).length() + "/"
+				+ rascunho.getJSONArray( "formularios" ).length() + "/" + rascunho.getJSONArray( "documentos" ).length() );
 		}
 		return protocolo;
 	}
@@ -2549,6 +2563,7 @@ public final class ProtocolosService {
 
 	public JSONObject mapearCamposPdf( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idModelo, JSONArray alteracoes, boolean criarTodos ) throws Exception {
 
+		long inicio = System.nanoTime();
 		exigirCriador( usuario );
 		if( alteracoes == null && criarTodos ) alteracoes = new JSONArray();
 		if( alteracoes == null || alteracoes.length() > 500 ) throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "Envie até 500 alterações de campos PDF." );
@@ -2558,6 +2573,7 @@ public final class ProtocolosService {
 			try {
 				UUID idRascunho = UUID.fromString( exigirRascunho( conexao, usuario.idUsuario(), idProtocolo ) );
 				UUID idVersaoModelo = exigirModeloPdfRascunho( conexao, idRascunho, idModelo );
+				long preparado = System.nanoTime();
 				Set<UUID> recebidos = new HashSet<>();
 				for( int indice = 0; indice < alteracoes.length(); indice++ ) {
 					JSONObject alteracao = alteracoes.optJSONObject( indice );
@@ -2568,6 +2584,7 @@ public final class ProtocolosService {
 					if( campo == null || !idVersaoModelo.equals( campo.getIdProtocoloDocumentoVersao() ) ) throw new ArgousFormsApiException( 404, "CAMPO_NAO_ENCONTRADO", "Espaço PDF não encontrado neste modelo." );
 					mapearCampoPdf( conexao, idProtocolo, idRascunho, campo, alteracao, resultado );
 				}
+				long individuais = System.nanoTime();
 				if( criarTodos ) {
 					try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PDF_CAMPO from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and ID_VARIAVEL is null and ID_ATRIBUTO is null order by NR_PAGINA, VL_POS_Y, VL_POS_X, ID_PDF_CAMPO" ) ) {
 						consulta.setObject( 1, idVersaoModelo );
@@ -2581,7 +2598,13 @@ public final class ProtocolosService {
 						}
 					}
 				}
+				long lote = System.nanoTime();
 				conexao.commit();
+				LOG.info( "MAPEAR_CAMPOS_MODELO_PDF: preparacao=" + ( preparado - inicio ) / 1_000_000
+					+ " ms, individuais=" + ( individuais - preparado ) / 1_000_000
+					+ " ms, criarTodos=" + ( lote - individuais ) / 1_000_000
+					+ " ms, commit=" + ( System.nanoTime() - lote ) / 1_000_000
+					+ " ms, recebidos=" + alteracoes.length() + ", gravados=" + resultado.length() );
 			} catch ( Exception e ) {
 				if( conexao.inTransaction() ) conexao.rollback();
 				throw e;
@@ -2613,7 +2636,7 @@ public final class ProtocolosService {
 		JSONObject apresentacao = new JSONObject( campo.getJsApresentacao() );
 		String origem = apresentacao.optString( "tipoOrigem", "TEXTO" );
 		String tipo = criar.optString( "tipo", "SIM_NAO".equals( origem ) ? "B" : "LISTA".equals( origem ) ? "O" : "S" );
-		if( !Set.of( "S", "B", "O" ).contains( tipo ) ) throw new ArgousFormsApiException( 400, "TIPO_VARIAVEL_INVALIDO", "O campo PDF permite texto, sim/não ou lista." );
+		if( !Set.of( "S", "B", "O", "D" ).contains( tipo ) ) throw new ArgousFormsApiException( 400, "TIPO_VARIAVEL_INVALIDO", "O campo PDF permite texto, data, sim/não ou lista." );
 		String nomeSugerido = campo.getDsCampoPdf() == null ? "Campo PDF " + campo.getNrPagina() + " " + campo.getIdPdfCampo().toString().substring( 0, 8 ) : campo.getDsCampoPdf();
 		String nome = criar.optString( "nome", nomeSugerido ).strip();
 		if( nome.isEmpty() || nome.length() > 255 ) throw new ArgousFormsApiException( 400, "NOME_VARIAVEL_INVALIDO", "Informe um nome de até 255 caracteres." );

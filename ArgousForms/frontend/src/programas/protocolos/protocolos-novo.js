@@ -441,7 +441,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
               editavel={Boolean(rascunho)} aoAtualizar={atualizarDados} aoAbrirFormulario={abrirFormulario} />}
             {itemBiblioteca === 'formularios' && <BibliotecaFormulariosNovo dados={dados} fluxo={fluxo} idProtocolo={protocolo.id}
               editavel={Boolean(rascunho)} aoAbrirFormulario={abrirFormulario} aoSelecionarEtapa={selecionarEtapa} aoAtualizar={atualizarDados} />}
-            {itemBiblioteca === 'documentos' && <ModelosDocumentoNovo idProtocolo={protocolo.id} documentos={dados?.documentos || []}
+            {itemBiblioteca === 'documentos' && <ModelosDocumentoNovo idProtocolo={protocolo.id} idVersao={rascunho?.id} documentos={dados?.documentos || []}
               variaveis={dados?.variaveis || []} formularios={dados?.formularios || []} etapas={(fluxo?.etapas || []).filter((etapa) => etapa.tipoBloco === 'E')}
               editavel={Boolean(rascunho)} abertoId={documentoAberto} aoAbrir={setDocumentoAberto}
               aoProtocolo={receberProtocolo} aoFluxo={setFluxoRascunho} aoAbrirFormulario={abrirFormulario}
