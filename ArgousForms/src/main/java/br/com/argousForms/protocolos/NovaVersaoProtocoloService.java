@@ -184,7 +184,7 @@ public final class NovaVersaoProtocoloService {
 
 	private void copiarCamposFormulario( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> elementos ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, TP_ACESSO, NR_ORDEM, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO, JS_CONDICAO from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -207,6 +207,7 @@ public final class NovaVersaoProtocoloService {
 					campo.setTxScriptOnFocus( linhas.getString( 8 ) );
 					campo.setTxScriptOnChange( linhas.getString( 9 ) );
 					campo.setTxScriptOnBlur( linhas.getString( 10 ) );
+					campo.setJsCondicao( linhas.getString( 13 ) );
 					new FormularioVariavelNegocio( conexao, campo ).insere();
 				}
 			}
@@ -391,7 +392,7 @@ public final class NovaVersaoProtocoloService {
 
 		Map<UUID, UUID> etapas = new HashMap<>();
 		Map<UUID, UUID> saidas = new HashMap<>();
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_BLOCO, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA, CD_ETAPA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -408,6 +409,7 @@ public final class NovaVersaoProtocoloService {
 					etapa.setNrPrazo( linhas.getObject( 13 ) == null ? null : linhas.getInt( 13 ) );
 					etapa.setTpUnidadePrazo( linhas.getString( 14 ) );
 					etapa.setDsTitulo( linhas.getString( 3 ) );
+					etapa.setCdEtapa( linhas.getString( 21 ) );
 					etapa.setDsObservacoes( linhas.getString( 4 ) );
 					etapa.setNrPosicaoX( linhas.getObject( 5 ) == null ? null : linhas.getInt( 5 ) );
 					etapa.setNrPosicaoY( linhas.getObject( 6 ) == null ? null : linhas.getInt( 6 ) );

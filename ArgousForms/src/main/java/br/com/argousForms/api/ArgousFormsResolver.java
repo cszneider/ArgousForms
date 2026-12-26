@@ -43,6 +43,7 @@ import br.com.argousForms.protocolos.ProtocolosService;
 import br.com.argousForms.protocolos.NovaVersaoProtocoloService;
 import br.com.argousForms.protocolos.GestoresProtocoloService;
 import br.com.argousForms.processos.ForumProcessoService;
+import br.com.argousForms.processos.AnexosProcessoService;
 import br.com.argousForms.processos.ProcessosService;
 import br.com.argousForms.processos.PreenchimentoEtapaService;
 import br.com.argousForms.processos.NotificacoesService;
@@ -287,6 +288,20 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "COMENTAR_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 201, new ForumProcessoService().comentar( usuario, uuidObrigatorio( dados, "idProcesso" ), dados.optString( "conteudo", "" ) ) );
+			return;
+		}
+
+		if( "CONFIGURAR_ANEXOS_DOCUMENTO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new AnexosProcessoService().configurar( usuario,
+				uuidObrigatorio( dados, "idProcesso" ), uuidObrigatorio( dados, "idDocumento" ), dados.getJSONArray( "anexos" ) ) );
+			return;
+		}
+
+		if( "LISTAR_ANEXOS_DOCUMENTO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new JSONObject().put( "anexos",
+				new AnexosProcessoService().listarVinculos( usuario, uuidObrigatorio( dados, "idProcesso" ) ) ) );
 			return;
 		}
 
@@ -668,6 +683,37 @@ public final class ArgousFormsResolver extends HttpServlet {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, protocolos.salvarCamposPdf( usuario,
 				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), dados.optJSONArray( "campos" ) ) );
+			return;
+		}
+
+		if( "SALVAR_GEOMETRIA_ESPACOS_PDF".equals( operacao ) ) {
+			long inicio = System.nanoTime();
+			String hashSessao = autenticacao.hashSessaoParaGravacao( tokenSessao( request ) );
+			long hashCalculado = System.nanoTime();
+			JSONObject resultado = protocolos.atualizarGeometriaEspacosPdf( hashSessao, uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), dados.optJSONArray( "campos" ) );
+			long servicoConcluido = System.nanoTime();
+			ArgousFormsJson.enviarSucesso( response, 200, resultado );
+			LOG.info( "SALVAR_GEOMETRIA_ESPACOS_PDF resolver: hash=" + ( hashCalculado - inicio ) / 1_000_000
+				+ " ms, servico=" + ( servicoConcluido - hashCalculado ) / 1_000_000
+				+ " ms, resposta=" + ( System.nanoTime() - servicoConcluido ) / 1_000_000 + " ms" );
+			return;
+		}
+
+		if( "INCLUIR_ESPACO_PDF".equals( operacao ) ) {
+			ArgousFormsJson.enviarSucesso( response, 201, protocolos.incluirEspacoPdf(
+				autenticacao.hashSessaoParaGravacao( tokenSessao( request ) ), uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), dados.optJSONObject( "campo" ) ) );
+			return;
+		}
+
+		if( "EXCLUIR_ESPACO_PDF".equals( operacao ) ) {
+			ArgousFormsJson.enviarSucesso( response, 200, protocolos.excluirEspacoPdf(
+				autenticacao.hashSessaoParaGravacao( tokenSessao( request ) ), uuidObrigatorio( dados, "idProtocolo" ),
+				uuidObrigatorio( dados, "idVersao" ), uuidObrigatorio( dados, "idModelo" ),
+				uuidObrigatorio( dados, "idModeloVersao" ), uuidObrigatorio( dados, "idCampo" ) ) );
 			return;
 		}
 

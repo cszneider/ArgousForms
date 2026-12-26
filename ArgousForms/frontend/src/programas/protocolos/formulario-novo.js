@@ -80,12 +80,59 @@ function etapasDoCampo(campo, formularios, etapas) {
     ?.some((item) => item.idVariavel === campo.id));
 }
 
+// T40/T43 (tela 48b): data automática a partir da data atual, da abertura do processo ou da conclusão de uma etapa, mais N dias corridos.
+function DataAutomatica({ origem, etapas, editavel, aoMudar }) {
+  const { t } = useI18n();
+  const base = origem.base || 'ATUAL';
+  const dias = origem.dias ?? 0;
+  const comCodigo = etapas.filter((etapa) => etapa.codigo);
+  const bases = [
+    ['ATUAL', 'Data atual', 'O dia em que a pessoa preenche o formulário.'],
+    ['ABERTURA', 'Abertura do processo', 'O dia em que o processo foi iniciado.'],
+    ['CONCLUSAO', 'Conclusão de uma etapa', 'O dia em que a etapa escolhida foi concluída.'],
+  ];
+  const numero = Number(dias);
+  const deslocamento = Number.isInteger(numero) && numero !== 0 ? ` ${numero > 0 ? '+' : '−'} ${Math.abs(numero)} ${t(Math.abs(numero) === 1 ? 'dia' : 'dias')}` : '';
+  let exemplo = '';
+  if (base === 'ATUAL' && Number.isInteger(numero)) {
+    const data = new Date();
+    data.setDate(data.getDate() + numero);
+    exemplo = data.toLocaleDateString('pt-BR');
+  } else if (base === 'ABERTURA') exemplo = `${t('abertura do processo')}${deslocamento}`;
+  else if (base === 'CONCLUSAO') exemplo = `${t('conclusão da etapa')}${deslocamento}`;
+  return <div className="campo-novo-data-auto">
+    <span className="campo-novo-data-titulo">{t('A partir de')}</span>
+    <div role="radiogroup" aria-label={t('Base da data')} className="campo-novo-data-bases">
+      {bases.map(([valor, rotulo, ajuda]) => <label key={valor} className={base === valor ? 'marcado' : ''}>
+        <input type="radio" name="base-data-automatica" checked={base === valor} disabled={!editavel}
+          onChange={() => aoMudar(valor === 'CONCLUSAO' ? { base: valor } : { base: valor, etapa: undefined })} />
+        <span><strong>{t(rotulo)}</strong><small>{t(ajuda)}</small>
+          {valor === 'CONCLUSAO' && base === 'CONCLUSAO' && <>
+            <span className="campo-novo-data-etapa">{t('Etapa')}
+              <select aria-label={t('Etapa')} value={origem.etapa || ''} disabled={!editavel} onChange={(evento) => aoMudar({ etapa: evento.target.value || undefined })}>
+                <option value="">{t('Esta etapa (a que preenche o campo)')}</option>
+                {comCodigo.map((etapa) => <option key={etapa.id || etapa.codigo} value={etapa.codigo}>{etapa.titulo} · {etapa.codigo}</option>)}
+              </select></span>
+            <small>{t('Fica em branco até a etapa ser concluída.')}</small>
+          </>}
+        </span>
+      </label>)}
+    </div>
+    <label className="campo-novo-data-dias">{t('Somar')}
+      <input type="number" step="1" value={dias} disabled={!editavel}
+        onChange={(evento) => aoMudar({ dias: evento.target.value === '' || evento.target.value === '-' ? evento.target.value : Number(evento.target.value) })} />
+      {t('dias corridos')} <small>{t('(negativo para antes)')}</small></label>
+    {exemplo && <small>{base === 'ATUAL' ? t('Exemplo hoje') : t('Valor')}: <strong>{exemplo}</strong></small>}
+    <small className="campo-novo-data-nota">{t('No formulário de cada etapa: com Preenche, a data vem proposta e a pessoa pode trocar; com Só exibe, a data é fixa.')}</small>
+  </div>;
+}
+
 export function CampoDialogNovo(props) {
   if (!props.aberto) return null;
   return <CampoDialogConteudo key={props.campo?.id || 'novo'} {...props} />;
 }
 
-function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = true, aoFechar, aoSalvar }) {
+function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = true, etapas = [], aoFechar, aoSalvar }) {
   const { t } = useI18n();
   const [nome, setNome] = useState(campo?.nome || '');
   const [tipo, setTipo] = useState(campo?.tipo || 'S');
@@ -143,6 +190,13 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
         codigos.add(opcao.codigo);
       }
     }
+    if (tipo !== 'D' || preparada.erp) delete preparada.origem;
+    if (preparada.origem) {
+      const dias = Number(preparada.origem.dias ?? 0);
+      if (!Number.isInteger(dias)) { setErro(t('Informe os dias como número inteiro (negativo para antes).')); return; }
+      preparada.origem = { tipo: 'dataAutomatica', base: preparada.origem.base || 'ATUAL', dias,
+        ...(preparada.origem.base === 'CONCLUSAO' && preparada.origem.etapa ? { etapa: preparada.origem.etapa } : {}) };
+    }
     if (preparada.erp) {
       const consulta = preparada.erp.consulta?.trim() || '';
       const caminho = preparada.erp.caminho?.trim() || '';
@@ -163,7 +217,7 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
         nome: nome.trim(), codigo: codigoFinal, tipo, descricao: descricao.trim(), definicao: preparada });
       setFechado(true);
       aoFechar();
-      void Promise.resolve(aoSalvar?.({ ...resposta, nome: nome.trim(), codigo: codigoFinal, tipo, definicao: preparada })).catch(() => {});
+      void Promise.resolve(aoSalvar?.({ ...resposta, nome: nome.trim(), codigo: codigoFinal, tipo, descricao: descricao.trim(), definicao: preparada })).catch(() => {});
     } catch (falha) { setErro(falha.message || t('Não foi possível salvar o campo.')); }
     finally { setSalvando(false); }
   }
@@ -199,13 +253,19 @@ function CampoDialogConteudo({ campo, campos, idProtocolo, aberto, editavel = tr
       </div>}
       <TextField label={t('Valor exemplo')} value={definicao.valorExemplo ?? ''} disabled={!editavel} onChange={(evento) => setDefinicao((atual) => ({ ...atual, valorExemplo: evento.target.value }))} fullWidth />
       <div className="campo-novo-regras"><strong>{t('De onde vem o valor')}</strong>
-        <RadioGroup value={definicao.erp ? 'erp' : 'digita'} onChange={(evento) => setDefinicao((atual) => {
-          if (evento.target.value === 'digita') { const seguinte = { ...atual }; delete seguinte.erp; return seguinte; }
-          return { ...atual, erp: atual.erp || { consulta: '', idVariavelChave: '', caminho: '' } };
+        <RadioGroup value={definicao.erp ? 'erp' : (tipo === 'D' && definicao.origem?.tipo === 'dataAutomatica' ? 'auto' : 'digita')} onChange={(evento) => setDefinicao((atual) => {
+          const seguinte = { ...atual };
+          if (evento.target.value === 'digita') { delete seguinte.erp; delete seguinte.origem; return seguinte; }
+          if (evento.target.value === 'auto') { delete seguinte.erp; seguinte.origem = atual.origem || { tipo: 'dataAutomatica', base: 'ATUAL', dias: 0 }; return seguinte; }
+          delete seguinte.origem;
+          return { ...seguinte, erp: atual.erp || { consulta: '', idVariavelChave: '', caminho: '' } };
         })}>
           <FormControlLabel value="digita" control={<Radio disabled={!editavel} />} label={t('Quem executa a etapa digita')} />
+          {tipo === 'D' && <FormControlLabel value="auto" control={<Radio disabled={!editavel} />} label={t('Data automática')} />}
           <FormControlLabel value="erp" control={<Radio disabled={!editavel} />} label={t('Preenchido pelo ERP')} />
         </RadioGroup>
+        {tipo === 'D' && !definicao.erp && definicao.origem?.tipo === 'dataAutomatica' && <DataAutomatica origem={definicao.origem} etapas={etapas} editavel={editavel}
+          aoMudar={(mudanca) => setDefinicao((atual) => ({ ...atual, origem: { ...atual.origem, ...mudanca } }))} />}
         {definicao.erp && <>
           <TextField label={t('Consulta')} value={definicao.erp.consulta || ''} disabled={!editavel} fullWidth
             onChange={(evento) => setDefinicao((atual) => ({ ...atual, erp: { ...atual.erp, consulta: evento.target.value } }))} />
@@ -281,7 +341,7 @@ export function BibliotecaCamposNovo({ dados, fluxo, idProtocolo, editavel, aoAt
       })}
       {!filtrados.length && <p className="biblioteca-nova-vazio">{t('Nenhum campo encontrado.')}</p>}
     </div>
-    <CampoDialogNovo campo={campoAberto} campos={campos} idProtocolo={idProtocolo} editavel={editavel} aberto={Boolean(campoAberto || novoCampo)}
+    <CampoDialogNovo campo={campoAberto} campos={campos} idProtocolo={idProtocolo} editavel={editavel} etapas={etapas} aberto={Boolean(campoAberto || novoCampo)}
       aoFechar={() => { setCampoAberto(null); setNovoCampo(false); }} aoSalvar={aoAtualizar} />
   </section>;
 }
@@ -966,7 +1026,7 @@ export function EditorFormularioNovo({ dados, fluxo, idProtocolo, idFormulario, 
         {!atual && selecionado !== 'capa' && <p>{t('Selecione um item do formulário.')}</p>}
       </aside>}
     </div>
-    <CampoDialogNovo campo={campoDefinicao} campos={campos} idProtocolo={idProtocolo} editavel={editavel} aberto={Boolean(campoDefinicao || novoCampo)}
+    <CampoDialogNovo campo={campoDefinicao} campos={campos} idProtocolo={idProtocolo} editavel={editavel} etapas={fluxo?.etapas || []} aberto={Boolean(campoDefinicao || novoCampo)}
       aoFechar={() => { setCampoDefinicao(null); setNovoCampo(false); }} aoSalvar={(resposta) => {
         setCampoDefinicao(null);
         setNovoCampo(false);

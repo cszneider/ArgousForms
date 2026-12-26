@@ -420,6 +420,7 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
               editavel={Boolean(rascunho)} visivel={secao === 'fluxo'} selecionado={blocoSelecionado} aoSelecionar={setBlocoSelecionado}
               idProtocolo={protocolo.id} idVersao={rascunho?.id || fluxo?.idVersao} titulo={protocolo.titulo} aoErro={aoErroFluxo}
               blocoArmado={blocoArmado} aoBlocoPosicionado={() => setBlocoArmado(null)}
+              aoAbrirDocumentos={() => { setItemBiblioteca('documentos'); setSecao('biblioteca'); setDocumentoAberto(null); }}
               aoPosicoesSalvas={setFluxoRascunho} aoFluxoSalvo={(salvo) => {
                 const { idFormularioRemovido, ...fluxoSalvo } = salvo || {};
                 setFluxoRascunho(fluxoSalvo);
@@ -443,7 +444,8 @@ export default function ProtocolosNovo({ usuarioId, usuarioPapeis = [], aoEditor
             {itemBiblioteca === 'documentos' && <ModelosDocumentoNovo idProtocolo={protocolo.id} documentos={dados?.documentos || []}
               variaveis={dados?.variaveis || []} formularios={dados?.formularios || []} etapas={(fluxo?.etapas || []).filter((etapa) => etapa.tipoBloco === 'E')}
               editavel={Boolean(rascunho)} abertoId={documentoAberto} aoAbrir={setDocumentoAberto}
-              aoProtocolo={receberProtocolo} aoFluxo={setFluxoRascunho} aoAbrirFormulario={abrirFormulario} />}
+              aoProtocolo={receberProtocolo} aoFluxo={setFluxoRascunho} aoAbrirFormulario={abrirFormulario}
+              pastaDefinida={Boolean(dados?.pasta || dados?.pastaCaminho)} aoConfigurarPasta={() => setSecao('configuracoes')} />}
             {itemBiblioteca === 'imagens' && (dados?.recursosAtuais || []).map((item) => <article key={item.id || item.codigo} className="protocolos-novo-linha"><strong>{item.codigo || item.nome}</strong></article>)}
             {itemBiblioteca !== 'documentos' && !dados?.[biblioteca.find((item) => item.id === itemBiblioteca)?.chave]?.length && <div className="protocolos-novo-vazio">{t('Nenhum item cadastrado nesta seção.')}</div>}
           </section>}

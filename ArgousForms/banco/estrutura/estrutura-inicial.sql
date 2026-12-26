@@ -36,6 +36,7 @@ DROP TABLE IF EXISTS Cadastro.GRUPO_TAGS;
 DROP TABLE IF EXISTS Cadastro.TAGS;
 DROP TABLE IF EXISTS Cadastro.USUARIO_GRUPOS;
 DROP TABLE IF EXISTS Cadastro.GRUPOS;
+DROP TABLE IF EXISTS Cadastro.PESSOAS_ASSINATURAS;
 DROP TABLE IF EXISTS Cadastro.PESSOA_IDENTIFICACOES;
 DROP TABLE IF EXISTS Cadastro.TIPOS_IDENTIFICACAO;
 DROP TABLE IF EXISTS Cadastro.PESSOA_NACIONALIDADES;
@@ -242,8 +243,11 @@ Create table  Cadastro.INSTITUICAO
 	DS_URL_WEBHOOK_ALTERNATIVO Text NULL Check (DS_URL_WEBHOOK_ALTERNATIVO IS NULL OR (DS_URL_WEBHOOK IS NOT NULL AND BTRIM(DS_URL_WEBHOOK_ALTERNATIVO) <> '')),
 	DS_DOMINIOS_CSS_IMPORTACAO Text NULL Check (DS_DOMINIOS_CSS_IMPORTACAO IS NULL OR BTRIM(DS_DOMINIOS_CSS_IMPORTACAO) <> ''),
 	ID_PASTA UUID NULL,
+	TP_FORMATO_DATA Char(1) NOT NULL DEFAULT 'B' CONSTRAINT ck_instituicao_formato_data CHECK (TP_FORMATO_DATA IN ('B', 'U', 'I')),
  primary key (ID_INSTITUICAO)
 );
+
+COMMENT ON COLUMN Cadastro.INSTITUICAO.TP_FORMATO_DATA IS 'M-18: formato de data na digitação e na impressão. B dd/mm/aaaa; U mm/dd/aaaa; I aaaa-mm-dd.';
 
 -- Chaves de integração: o segredo cifrado e seu nonce nunca são expostos em consultas.
 Create table Cadastro.CHAVES_WEBHOOK
@@ -385,6 +389,21 @@ Create table  Cadastro.PESSOAS
 	ID_FOTO UUID NULL ,
  primary key (ID_PESSOA)
 );
+
+-- M-18 (23/12/2026)
+Create table  Cadastro.PESSOAS_ASSINATURAS
+(
+	ID_PESSOA UUID NOT NULL,
+	DS_EXTENSO Varchar(120) NOT NULL CONSTRAINT ck_pessoa_assinatura_extenso CHECK (BTRIM(DS_EXTENSO) <> ''),
+	DS_RUBRICA Varchar(12) NOT NULL CONSTRAINT ck_pessoa_assinatura_rubrica CHECK (BTRIM(DS_RUBRICA) <> ''),
+	CD_FONTE Varchar(40) NOT NULL,
+	DT_INCLUSAO Timestamp with time zone NOT NULL,
+	DT_ALTERACAO Timestamp with time zone NOT NULL,
+	DT_ULTIMA_SENHA Timestamp with time zone NULL,
+ primary key (ID_PESSOA)
+);
+COMMENT ON TABLE Cadastro.PESSOAS_ASSINATURAS IS 'M-18: assinatura da pessoa (perfil): extenso, rubrica e fonte manuscrita do catálogo do sistema. Por pessoa, para no futuro aceitar quem não é usuário.';
+COMMENT ON COLUMN Cadastro.PESSOAS_ASSINATURAS.DT_ULTIMA_SENHA IS 'Última confirmação por senha, para "senha uma vez por dia". Só faz sentido para quem é usuário; nulo para os demais.';
 
 COMMENT ON COLUMN Cadastro.PESSOAS.ID_FOTO IS 'Foto: _id da imagem no armazenamento de arquivos (GridFS), fora da árvore de Documentos. Sem FK; a aplicação cuida da integridade.';
 
@@ -546,6 +565,7 @@ Alter table Cadastro.USUARIO_ORIGENS_LOGIN add  foreign key (ID_ORIGEM_LOGIN) re
 Alter table Cadastro.HISTORICO_LOGINS add  foreign key (ID_USUARIO_ORIGEM_LOGIN) references Cadastro.USUARIO_ORIGENS_LOGIN (ID_USUARIO_ORIGEM_LOGIN)  on update restrict  on delete restrict ;
 Alter table Cadastro.USUARIOS_SISTEMA add  foreign key (ID_PESSOA) references Cadastro.PESSOAS (ID_PESSOA)  on update restrict  on delete restrict ;
 Alter table Cadastro.PESSOA_NACIONALIDADES add  foreign key (ID_PESSOA) references Cadastro.PESSOAS (ID_PESSOA)  on update restrict  on delete restrict ;
+ALTER TABLE Cadastro.PESSOAS_ASSINATURAS ADD CONSTRAINT fk_pessoa_assinatura_pessoa FOREIGN KEY (ID_PESSOA) REFERENCES Cadastro.PESSOAS (ID_PESSOA) ON UPDATE RESTRICT ON DELETE RESTRICT;
 Alter table Cadastro.PESSOA_IDENTIFICACOES add  foreign key (ID_PESSOA) references Cadastro.PESSOAS (ID_PESSOA)  on update restrict  on delete restrict ;
 Alter table Cadastro.PESSOA_NACIONALIDADES add  foreign key (ID_PAIS) references Cadastro.PAISES (ID_PAIS)  on update restrict  on delete restrict ;
 Alter table Cadastro.TIPOS_IDENTIFICACAO add  foreign key (ID_PAIS) references Cadastro.PAISES (ID_PAIS)  on update restrict  on delete restrict ;

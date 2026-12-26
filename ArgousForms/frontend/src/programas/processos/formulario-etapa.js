@@ -15,6 +15,8 @@ function textoNoCaminho(raiz, caminho) {
 function valorInicial(campo) {
   if (campo.tipo === 'C') return Array.isArray(campo.valor) ? campo.valor : [];
   if (campo.tipo === 'V') return campo.valor == null ? { moeda: campo.moeda || '', valor: '' } : { moeda: campo.moeda || '', valor: String(campo.valor) };
+  // T40: data automática ainda vazia vem proposta (Preenche); em Só exibe é só mostrada, o back grava ao salvar.
+  if (campo.tipo === 'D' && campo.valor == null && campo.valorSugerido) return campo.valorSugerido;
   return campo.valor == null ? '' : campo.valor;
 }
 
@@ -165,7 +167,9 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       setValores((anteriores) => ({ ...anteriores, [campo.id]: novo }));
       setErrosCampos((anteriores) => ({ ...anteriores, [campo.id]: '' }));
     };
-    const ajuda = errosCampos[campo.id] || (peloErp ? t('Preenchido pelo ERP') : '') || campo.textoAjuda || (campo.preenchidoEm ? `${t('Já preenchido em')} ${campo.preenchidoEm}` : '')
+    const dataAutomatica = campo.tipo === 'D' && campo.valor == null && campo.valorSugerido
+      ? (campo.acesso === 'E' ? t('Data proposta automaticamente; pode trocar.') : t('Data automática: será gravada ao salvar.')) : '';
+    const ajuda = errosCampos[campo.id] || (peloErp ? t('Preenchido pelo ERP') : '') || dataAutomatica || campo.textoAjuda || (campo.preenchidoEm ? `${t('Já preenchido em')} ${campo.preenchidoEm}` : '')
       || (campo.acesso === 'L' ? t('Somente leitura') : '');
     const repetirErp = erpFalhou[campo.id] ? <Button size="small" onClick={() => {
       const origem = etapa.campos?.find((item) => item.id === campo.definicao?.erp?.idVariavelChave);

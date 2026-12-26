@@ -571,7 +571,7 @@ function Controles({ editavel, tipoLigacao, aoTipo, aoVisao }) {
   </div>;
 }
 
-function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegiveis, editavel, selecionado, aoSelecionar, idProtocolo, idVersao, aoFluxoSalvo, aoPosicoesSalvas, aoErro, titulo, blocoArmado, aoBlocoPosicionado, visivel = true }) {
+function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegiveis, editavel, selecionado, aoSelecionar, idProtocolo, idVersao, aoFluxoSalvo, aoPosicoesSalvas, aoErro, titulo, blocoArmado, aoBlocoPosicionado, visivel = true, aoAbrirDocumentos }) {
   const { t } = useI18n();
   const [dados, setDados] = useState(() => normalizarFluxoConsultado(fluxo || { etapas: [], ligacoes: [], inicio: null }));
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -1539,7 +1539,9 @@ function FluxoNovoInterno({ fluxo, formularios, gestorFinaliza, gestoresElegivei
         <strong>{t('Adicione a primeira etapa')}</strong><small>{t('Clique em Etapa à esquerda e depois no canvas')}</small>
       </div>
       <div className="fluxo-novo-passos"><button type="button" aria-label={t('Fechar dica')} onClick={(evento) => evento.currentTarget.parentElement.remove()}>×</button>
-        <strong>{t('Seu protocolo em 3 passos')}</strong><span>1. {t('Adicione etapas')}</span><span>2. {t('Configure formulários e responsáveis')}</span><span>3. {t('Revise e publique')}</span></div>
+        <strong>{t('Seu protocolo em 4 passos')}</strong>
+        <span>1. {aoAbrirDocumentos ? <button type="button" className="fluxo-novo-passo-link" onClick={aoAbrirDocumentos}>{t('Selecione ou crie um documento')}</button> : t('Selecione ou crie um documento')}</span>
+        <span>2. {t('Adicione etapas')}</span><span>3. {t('Configure formulários e responsáveis')}</span><span>4. {t('Revise e publique')}</span></div>
     </div>}
     <Controles editavel={editavel} tipoLigacao={dados.tipoLigacao} aoTipo={trocarTipoLigacao} aoVisao={gravarVisao} />
   </div>;

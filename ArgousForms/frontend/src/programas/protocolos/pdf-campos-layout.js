@@ -135,5 +135,6 @@ export function estiloCombinado(campos, selecionados) {
     alinhamento: combinar('alinhamento', 'E'),
     vertical: combinar('vertical', 'B'),
     excesso: combinar('excesso', 'REDUZIR'),
+    fundo: combinar('fundo', 'T'),
   };
 }

@@ -60,3 +60,11 @@
 .painel-bloco-ponto { display: inline-block; width: 14px; height: 14px; margin-right: 10px; border: 1px solid #9db0a8; border-radius: 50%; vertical-align: -2px; }
 .painel-bloco-resultado.ativo .painel-bloco-ponto { border: 4px solid #116d54; }
 .painel-bloco-remover { align-self: flex-start; border: 0; background: transparent; color: #aa3c36; font-weight: 700; cursor: pointer; padding: 10px 0; }
+/* T43 (25/12): código da etapa abaixo do título */
+.painel-bloco-codigo { display: flex; flex-direction: column; gap: 3px; margin: -4px 0 4px; }
+.painel-bloco-codigo label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #56655f; }
+.painel-bloco-codigo input { flex-grow: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid #dce3df; border-radius: 6px; background: #f7f8f7; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: #16211d; }
+.painel-bloco-codigo input:focus { outline: none; border-color: var(--theme-primary, #1f5c4a); background: #fff; }
+.painel-bloco-codigo input[aria-invalid='true'] { border-color: #b42318; }
+.painel-bloco-codigo small { font-size: 11px; color: #8a9a93; }
+

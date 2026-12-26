@@ -8,6 +8,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -133,13 +135,13 @@ public final class PreenchimentoEtapaService {
 					if( codigoChave.equals( campo.getString( "codigo" ) ) ) campoChave = campo;
 				}
 				if( campoChave == null || !"E".equals( campoChave.getString( "acesso" ) ) ) throw new ArgousFormsApiException( 403, "CHAVE_ERP_INVALIDA", "O campo da chave não está disponível para edição." );
-				persistirValorErp( conexao, usuario, etapa, campoChave, chave );
+				persistirValorInterno( conexao, usuario, etapa, campoChave, chave );
 				for( int i = 0; i < campos.length(); i++ ) {
 					JSONObject campo = campos.getJSONObject( i );
 					JSONObject erp = campo.getJSONObject( "definicao" ).optJSONObject( "erp" );
 					if( erp == null || !codigo.equals( erp.optString( "consulta" ) ) || !campoChave.getString( "id" ).equals( erp.optString( "idVariavelChave" ) ) ) continue;
 					Object valor = resposta == null ? null : valorNoCaminho( resposta, erp.optString( "caminho", "" ) );
-					persistirValorErp( conexao, usuario, etapa, campo, valor );
+					persistirValorInterno( conexao, usuario, etapa, campo, valor );
 				}
 				conexao.commit();
 			} catch ( Exception e ) {
@@ -159,7 +161,7 @@ public final class PreenchimentoEtapaService {
 		return atual == JSONObject.NULL ? null : atual;
 	}
 
-	private void persistirValorErp( Conexao conexao, AutenticacaoLocalService.Usuario usuario, JSONObject etapa, JSONObject campo, Object informado ) throws Exception {
+	private void persistirValorInterno( Conexao conexao, AutenticacaoLocalService.Usuario usuario, JSONObject etapa, JSONObject campo, Object informado ) throws Exception {
 
 		UUID idEtapa = UUID.fromString( etapa.getString( "id" ) );
 		UUID idProcesso = UUID.fromString( etapa.getString( "idProcesso" ) );
@@ -187,6 +189,20 @@ public final class PreenchimentoEtapaService {
 				if( linha.next() ) new ProcessoVariavelAtualNegocio( conexao, atual ).altera();
 				else new ProcessoVariavelAtualNegocio( conexao, atual ).insere();
 			}
+		}
+	}
+
+	private void persistirDatasDaConclusaoAtual( Conexao conexao, AutenticacaoLocalService.Usuario usuario, JSONObject etapa, Instant conclusao ) throws Exception {
+
+		LocalDate data = conclusao.atZone( ZoneId.of( etapa.getString( "fusoHorario" ) ) ).toLocalDate();
+		JSONArray campos = etapa.getJSONArray( "campos" );
+		for( int i = 0; i < campos.length(); i++ ) {
+			JSONObject campo = campos.getJSONObject( i );
+			JSONObject origem = campo.getJSONObject( "definicao" ).optJSONObject( "origem" );
+			if( origem == null || !"D".equals( campo.getString( "tipo" ) ) || !"dataAutomatica".equals( origem.optString( "tipo" ) )
+				|| !"CONCLUSAO".equals( origem.optString( "base" ) ) || origem.has( "etapa" ) ) continue;
+			if( "E".equals( campo.getString( "acesso" ) ) && !campo.isNull( "valor" ) ) continue;
+			persistirValorInterno( conexao, usuario, etapa, campo, data.plusDays( origem.optInt( "dias", 0 ) ).toString() );
 		}
 	}
 
@@ -251,14 +267,15 @@ public final class PreenchimentoEtapaService {
 				UUID idProcesso = UUID.fromString( dados.getString( "idProcesso" ) );
 				UUID idDestino = destinoSimples( conexao, dados );
 				JSONArray documentos = documentosConfigurados( conexao, UUID.fromString( dados.getString( "idProtocoloEtapa" ) ) );
+				Instant instanteConclusao = Instant.now();
+				QtData agora = new QtData( instanteConclusao.toEpochMilli() );
+				persistirDatasDaConclusaoAtual( conexao, usuario, dados, instanteConclusao );
 				if( documentos.length() > 0 ) {
 					mongo = new MongoArmazenamento( contexto );
 					mongo.verificar();
 					new DocumentoPdfProcessoService().gerar( conexao, mongo, usuario.idUsuario(), idProcesso, idEtapa,
 						UUID.fromString( dados.getString( "idVersao" ) ), documentos, enviados );
 				}
-				QtData agora = new QtData( Instant.now().toEpochMilli() );
-
 				ProcessoEtapa etapa = ProcessoEtapaLocalizador.buscaProcessoEtapa( conexao, idEtapa );
 				etapa.setTpSituacao( "F" );
 				etapa.setDtFinalizacao( agora );
@@ -486,13 +503,49 @@ public final class PreenchimentoEtapaService {
 					}
 					valoresEfetivos.put( campo.getString( "id" ), campo.opt( "valor" ) );
 				}
+				JSONObject automaticos = new JSONObject();
+				JSONObject valoresParaGravar = new JSONObject( valores.toString() );
+				for( JSONObject campo : campos.values() ) {
+					JSONObject origem = campo.getJSONObject( "definicao" ).optJSONObject( "origem" );
+					if( !"D".equals( campo.getString( "tipo" ) ) || origem == null || !"dataAutomatica".equals( origem.optString( "tipo" ) ) ) continue;
+					String id = campo.getString( "id" );
+					Object atual = campo.opt( "valor" );
+					if( atual != null && !JSONObject.NULL.equals( atual ) && !atual.toString().isBlank() ) continue;
+					if( "L".equals( campo.getString( "acesso" ) ) && valores.has( id ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "A data automática de leitura não pode ser enviada pela tela." );
+					if( "L".equals( campo.getString( "acesso" ) ) || !valores.has( id ) || valores.isNull( id ) || valores.optString( id, "" ).isBlank() ) {
+						if( !campo.has( "valorSugerido" ) ) continue;
+						String data = campo.getString( "valorSugerido" );
+						valoresEfetivos.put( id, data );
+						valoresParaGravar.put( id, data );
+						automaticos.put( id, data );
+					}
+				}
+				Map<String, Object> valoresParaCondicoes = new HashMap<>();
+				Map<String, String> tiposParaCondicoes = new HashMap<>();
+				for( JSONObject campo : campos.values() ) {
+					String id = campo.getString( "id" );
+					valoresParaCondicoes.put( id, valoresEfetivos.has( id ) ? valoresEfetivos.opt( id ) : campo.opt( "valor" ) );
+					tiposParaCondicoes.put( id, campo.getString( "tipo" ) );
+				}
+				carregarOutrosValoresDeCondicao( conexao, UUID.fromString( dados.getString( "idProcesso" ) ), campos, valoresParaCondicoes, tiposParaCondicoes );
+				Set<String> ocultos = new HashSet<>();
+				for( JSONObject campo : campos.values() ) {
+					JSONObject condicao = campo.optJSONObject( "condicao" );
+					if( condicao == null || CondicaoCampoFormulario.visivel( condicao, valoresParaCondicoes, tiposParaCondicoes ) ) continue;
+					String id = campo.getString( "id" );
+					Object vazio = "C".equals( campo.getString( "tipo" ) ) ? new JSONArray() : JSONObject.NULL;
+					ocultos.add( id );
+					valoresParaGravar.put( id, vazio );
+					valoresEfetivos.put( id, vazio );
+					automaticos.remove( id );
+				}
 
-				Iterator<?> chaves = valores.keys();
+				Iterator<?> chaves = valoresParaGravar.keys();
 				while( chaves.hasNext() ) {
 					String chave = (String) chaves.next();
 					JSONObject campo = campos.get( chave );
-					if( campo == null || !"E".equals( campo.getString( "acesso" ) ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O formulário não permite alterar um dos campos enviados." );
-					if( campo.getJSONObject( "definicao" ).optJSONObject( "erp" ) != null ) continue;
+					if( campo == null || !"E".equals( campo.getString( "acesso" ) ) && !( automaticos.has( chave ) && "L".equals( campo.getString( "acesso" ) ) ) && !ocultos.contains( chave ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O formulário não permite alterar um dos campos enviados." );
+					if( campo.getJSONObject( "definicao" ).optJSONObject( "erp" ) != null && !ocultos.contains( chave ) ) continue;
 					UUID idVariavel = UUID.fromString( chave );
 					ProcessoVariavelValor valor = ProcessoVariavelValorLocalizador.buscaProcessoVariavelValor( conexao, idEtapa, idVariavel );
 					boolean novo = valor == null;
@@ -501,7 +554,7 @@ public final class PreenchimentoEtapaService {
 						valor.setIdProcessoEtapa( idEtapa );
 						valor.setIdVariavel( idVariavel );
 					}
-					Object informado = valores.opt( chave );
+					Object informado = valoresParaGravar.opt( chave );
 					if( "O".equals( campo.getString( "tipo" ) ) || "C".equals( campo.getString( "tipo" ) ) ) {
 						validarOpcoes( conexao, idEtapa, idVariavel, campo, informado, valor );
 					}
@@ -528,12 +581,12 @@ public final class PreenchimentoEtapaService {
 						}
 					}
 				}
-				if( completo ) validarObrigatorios( formulario, valoresEfetivos );
+				if( completo ) validarObrigatorios( formulario, valoresEfetivos, ocultos );
 				ProcessoEtapa etapa = ProcessoEtapaLocalizador.buscaProcessoEtapa( conexao, idEtapa );
 				etapa.setTpSituacao( completo ? "S" : "P" );
 				new ProcessoEtapaNegocio( conexao, etapa ).altera();
 				conexao.commit();
-				return new JSONObject().put( "idEtapa", idEtapa.toString() ).put( "situacao", completo ? "S" : "P" );
+				return new JSONObject().put( "idEtapa", idEtapa.toString() ).put( "situacao", completo ? "S" : "P" ).put( "valoresAutomaticos", automaticos );
 			} catch ( Exception e ) {
 				if( conexao.inTransaction() ) conexao.rollback();
 				throw e;
@@ -541,11 +594,11 @@ public final class PreenchimentoEtapaService {
 		}
 	}
 
-	private void validarObrigatorios( JSONArray formulario, JSONObject valores ) throws Exception {
+	private void validarObrigatorios( JSONArray formulario, JSONObject valores, Set<String> ocultos ) throws Exception {
 
 		for( int i = 0; i < formulario.length(); i++ ) {
 			JSONObject campo = formulario.getJSONObject( i );
-			if( !campo.getBoolean( "obrigatorio" ) || !"E".equals( campo.getString( "acesso" ) ) ) continue;
+			if( !campo.getBoolean( "obrigatorio" ) || !"E".equals( campo.getString( "acesso" ) ) || ocultos.contains( campo.getString( "id" ) ) ) continue;
 			Object informado = valores.opt( campo.getString( "id" ) );
 			if( informado == null || JSONObject.NULL.equals( informado ) || informado instanceof String texto && texto.isBlank()
 				|| "C".equals( campo.getString( "tipo" ) ) && informado instanceof JSONArray selecao && selecao.length() == 0
@@ -554,6 +607,57 @@ public final class PreenchimentoEtapaService {
 				throw new ArgousFormsApiException( 400, "CAMPO_OBRIGATORIO", "Preencha o campo obrigatório: " + campo.getString( "nome" ) + "." );
 			}
 		}
+	}
+
+	private void carregarOutrosValoresDeCondicao( Conexao conexao, UUID idProcesso, Map<String, JSONObject> campos,
+		Map<String, Object> valores, Map<String, String> tipos ) throws Exception {
+
+		Set<UUID> referencias = new HashSet<>();
+		for( JSONObject campo : campos.values() ) {
+			JSONObject condicao = campo.optJSONObject( "condicao" );
+			JSONArray regras = condicao == null ? null : condicao.optJSONArray( "regras" );
+			if( regras == null ) continue;
+			for( int i = 0; i < regras.length(); i++ ) {
+				String id = regras.getJSONObject( i ).getString( "idVariavel" );
+				if( !campos.containsKey( id ) ) referencias.add( UUID.fromString( id ) );
+			}
+		}
+		if( referencias.isEmpty() ) return;
+		String sql = "select x.TP_DADO, v.VL_BOOLEANO, v.CD_OPCAO, a.ID_PROCESSO_ETAPA "
+			+ "from Processos.PROTOCOLO_VARIAVEIS x "
+			+ "left join Processos.PROCESSO_VARIAVEIS_ATUAIS a on a.ID_VARIAVEL = x.ID_VARIAVEL and a.ID_PROCESSO = ? "
+			+ "left join Processos.PROCESSO_VARIAVEL_VALORES v on v.ID_PROCESSO_ETAPA = a.ID_PROCESSO_ETAPA and v.ID_VARIAVEL = x.ID_VARIAVEL "
+			+ "where x.ID_VARIAVEL = ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			for( UUID id : referencias ) {
+				consulta.setObject( 1, idProcesso );
+				consulta.setObject( 2, id );
+				try ( ResultSet linha = consulta.executeQuery() ) {
+					if( !linha.next() ) continue;
+					String tipo = linha.getString( 1 );
+					tipos.put( id.toString(), tipo );
+					Object valor = switch( tipo ) {
+						case "B" -> linha.getObject( 2 );
+						case "O" -> linha.getString( 3 );
+						case "C" -> opcoesDaVariavel( conexao, linha.getObject( 4, UUID.class ), id );
+						default -> null;
+					};
+					valores.put( id.toString(), valor );
+				}
+			}
+		}
+	}
+
+	private JSONArray opcoesDaVariavel( Conexao conexao, UUID idEtapa, UUID idVariavel ) throws Exception {
+
+		JSONArray opcoes = new JSONArray();
+		if( idEtapa == null ) return opcoes;
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select CD_OPCAO from Processos.PROCESSO_VARIAVEL_OPCOES where ID_PROCESSO_ETAPA = ? and ID_VARIAVEL = ?" ) ) {
+			consulta.setObject( 1, idEtapa );
+			consulta.setObject( 2, idVariavel );
+			try ( ResultSet linhas = consulta.executeQuery() ) { while( linhas.next() ) opcoes.put( linhas.getString( 1 ) ); }
+		}
+		return opcoes;
 	}
 
 	private void validarOpcoes( Conexao conexao, UUID idEtapa, UUID idVariavel, JSONObject campo, Object informado, ProcessoVariavelValor anterior ) throws Exception {
@@ -608,7 +712,7 @@ public final class PreenchimentoEtapaService {
 
 	private JSONObject etapa( Conexao conexao, UUID idEtapa ) throws Exception {
 
-		String sql = "select e.ID_PROCESSO, e.ID_PROTOCOLO_ETAPA, e.ID_USUARIO_RESPONSAVEL, e.TP_SITUACAO, pe.DS_TITULO, pe.ID_FORMULARIO, p.ID_PROTOCOLO_VERSAO "
+		String sql = "select e.ID_PROCESSO, e.ID_PROTOCOLO_ETAPA, e.ID_USUARIO_RESPONSAVEL, e.TP_SITUACAO, pe.DS_TITULO, pe.ID_FORMULARIO, pe.CD_ETAPA, p.ID_PROTOCOLO_VERSAO, p.DT_INICIO "
 			+ "from Processos.PROCESSO_ETAPAS e join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA "
 			+ "join Processos.PROCESSOS p on p.ID_PROCESSO = e.ID_PROCESSO where e.ID_PROCESSO_ETAPA = ?";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
@@ -616,14 +720,63 @@ public final class PreenchimentoEtapaService {
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				if( !linha.next() ) throw new ArgousFormsApiException( 404, "ETAPA_NAO_ENCONTRADA", "Etapa não encontrada." );
 				JSONObject dados = new JSONObject().put( "id", idEtapa.toString() ).put( "idProcesso", linha.getString( "ID_PROCESSO" ) )
-					.put( "idProtocoloEtapa", linha.getString( "ID_PROTOCOLO_ETAPA" ) ).put( "titulo", linha.getString( "DS_TITULO" ) )
+					.put( "idProtocoloEtapa", linha.getString( "ID_PROTOCOLO_ETAPA" ) ).put( "titulo", linha.getString( "DS_TITULO" ) ).put( "codigoEtapa", linha.getString( "CD_ETAPA" ) )
 					.put( "responsavel", linha.getString( "ID_USUARIO_RESPONSAVEL" ) == null ? "" : linha.getString( "ID_USUARIO_RESPONSAVEL" ) )
-					.put( "situacao", linha.getString( "TP_SITUACAO" ) ).put( "idVersao", linha.getString( "ID_PROTOCOLO_VERSAO" ) );
+					.put( "situacao", linha.getString( "TP_SITUACAO" ) ).put( "idVersao", linha.getString( "ID_PROTOCOLO_VERSAO" ) )
+					.put( "dataInicioProcesso", linha.getTimestamp( "DT_INICIO" ).toInstant().toString() );
 				UUID idFormulario = linha.getObject( "ID_FORMULARIO", UUID.class );
 				UUID idVersao = linha.getObject( "ID_PROTOCOLO_VERSAO", UUID.class );
 				dados.put( "campos", campos( conexao, idEtapa, UUID.fromString( dados.getString( "idProcesso" ) ), idFormulario, idVersao ) );
+				sugerirDatasAutomaticas( conexao, dados );
 				dados.put( "itens", itensFormulario( conexao, idFormulario, dados.getJSONArray( "campos" ) ) );
 				return dados;
+			}
+		}
+	}
+
+	private void sugerirDatasAutomaticas( Conexao conexao, JSONObject dados ) throws Exception {
+
+		JSONArray campos = dados.getJSONArray( "campos" );
+		ZoneId fuso;
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select CD_FUSO_HORARIO, TP_FORMATO_DATA from Cadastro.INSTITUICAO where ID_INSTITUICAO = 1" ); ResultSet linha = consulta.executeQuery() ) {
+			if( !linha.next() ) throw new ArgousFormsApiException( 409, "INSTITUICAO_AUSENTE", "A instituição não está configurada." );
+			fuso = ZoneId.of( linha.getString( 1 ) );
+			dados.put( "fusoHorario", fuso.getId() );
+			dados.put( "formatoData", linha.getString( 2 ) );
+		}
+		for( int i = 0; i < campos.length(); i++ ) {
+			JSONObject campo = campos.getJSONObject( i );
+			JSONObject origem = campo.getJSONObject( "definicao" ).optJSONObject( "origem" );
+			if( origem == null || !"D".equals( campo.getString( "tipo" ) ) || !"dataAutomatica".equals( origem.optString( "tipo" ) )
+				|| !campo.isNull( "valor" ) && !campo.optString( "valor", "" ).isBlank() ) continue;
+			try {
+				String tipoBase = origem.optString( "base" );
+				LocalDate base;
+				if( "CONCLUSAO".equals( tipoBase ) ) {
+					String codigo = origem.optString( "etapa", dados.getString( "codigoEtapa" ) );
+					Instant conclusao = ultimaConclusao( conexao, UUID.fromString( dados.getString( "idProcesso" ) ), codigo );
+					if( conclusao == null ) continue;
+					base = conclusao.atZone( fuso ).toLocalDate();
+				} else if( "ABERTURA".equals( tipoBase ) ) base = Instant.parse( dados.getString( "dataInicioProcesso" ) ).atZone( fuso ).toLocalDate();
+				else base = LocalDate.now( fuso );
+				campo.put( "valorSugerido", base.plusDays( origem.optInt( "dias", 0 ) ).toString() );
+			} catch ( DateTimeException e ) {
+				throw new ArgousFormsApiException( 409, "DATA_AUTOMATICA_INVALIDA", "A data automática ficou fora do intervalo permitido." );
+			}
+		}
+	}
+
+	private Instant ultimaConclusao( Conexao conexao, UUID idProcesso, String codigoEtapa ) throws Exception {
+
+		String sql = "select max(e.DT_FINALIZACAO) from Processos.PROCESSO_ETAPAS e "
+			+ "join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA "
+			+ "where e.ID_PROCESSO = ? and pe.CD_ETAPA = ? and e.TP_SITUACAO = 'F'";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setString( 2, codigoEtapa );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				java.sql.Timestamp data = linha.next() ? linha.getTimestamp( 1 ) : null;
+				return data == null ? null : data.toInstant();
 			}
 		}
 	}
@@ -632,7 +785,7 @@ public final class PreenchimentoEtapaService {
 
 		JSONArray campos = new JSONArray();
 		Map<String, JSONArray> opcoes = opcoesDoFormulario( conexao, idEtapa, idProcesso, idFormulario );
-		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, fv.NR_ORDEM, fv.ID_ELEMENTO_PAI, fv.TP_LADO, origemEtapa.DS_TITULO as ETAPA_ANTERIOR, atual.ID_PROCESSO_ETAPA as ID_ETAPA_ANTERIOR, "
+		String sql = "select fv.ID_VARIAVEL, fv.TP_ACESSO, fv.SN_OBRIGATORIA, fv.DS_NOME_ALTERNATIVO, fv.DS_TEXTO_AJUDA, x.CD_VARIAVEL, x.TP_DADO, vv.DS_NOME, vv.JS_DEFINICAO, fv.NR_ORDEM, fv.ID_ELEMENTO_PAI, fv.TP_LADO, fv.JS_CONDICAO, origemEtapa.DS_TITULO as ETAPA_ANTERIOR, atual.ID_PROCESSO_ETAPA as ID_ETAPA_ANTERIOR, "
 			+ "v.VL_TEXTO, v.VL_INTEIRO, v.VL_DECIMAL, v.CD_MOEDA, v.CD_VALOR_MONETARIO, v.VL_BOOLEANO, v.CD_OPCAO, v.VL_DATA, v.VL_HORA, v.VL_DATA_HORA "
 			+ "from Processos.FORMULARIO_VARIAVEIS fv join Processos.PROTOCOLO_VARIAVEIS x on x.ID_VARIAVEL = fv.ID_VARIAVEL "
 			+ "join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = x.ID_VARIAVEL "
@@ -679,6 +832,7 @@ public final class PreenchimentoEtapaService {
 						.put( "tipo", tipo ).put( "acesso", linha.getString( "TP_ACESSO" ) )
 						.put( "obrigatorio", linha.getBoolean( "SN_OBRIGATORIA" ) )
 						.put( "definicao", new JSONObject( linha.getString( "JS_DEFINICAO" ) ) ).put( "valor", valor == null ? JSONObject.NULL : valor )
+						.put( "condicao", linha.getString( "JS_CONDICAO" ) == null ? JSONObject.NULL : new JSONObject( linha.getString( "JS_CONDICAO" ) ) )
 						.put( "moeda", linha.getString( "CD_MOEDA" ) == null ? "" : linha.getString( "CD_MOEDA" ) ) );
 				}
 			}

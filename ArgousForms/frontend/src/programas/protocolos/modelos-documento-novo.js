@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, TextField } from '@mui/material';
 import { AlignCenter, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignLeft, AlignRight, AlignStartHorizontal, AlignStartVertical,
   AlignVerticalDistributeCenter, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Bold, ChevronLeft, ChevronRight, Italic, Lock,
-  MoveHorizontal, MoveVertical, Plus, SquareDashed, Trash2, Underline } from 'lucide-react';
+  MoveHorizontal, MoveVertical, Plus, SquareDashed, Trash2, Underline, ZoomIn, ZoomOut } from 'lucide-react';
 import { alinharCampos, apresentacaoCampo, distribuirCampos, estiloCombinado, igualarCampos, MM_PARA_PT, moverCamposComSetas } from './pdf-campos-layout.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { confirmar } from '../../components/confirmacao.js';
@@ -27,6 +27,22 @@ const limitar = (valor, minimo, maximo) => Math.max(minimo, Math.min(maximo, val
 const tipoDocumento = (documento) => documento.tipo || documento.tipoModelo || 'P';
 const semLigacao = (campo) => campo.idVariavel == null && campo.idAtributo == null;
 const nomeEspaco = (campo) => campo.campoPdf || campo.marca || 'Retângulo';
+// T38: espaço que marca X quando o dado é / não é / contém uma opção (Sim/Não, Lista, Múltipla escolha).
+const TIPOS_COM_MARCA = ['B', 'O', 'C'];
+const opcoesMarca = (variavel) => (variavel?.tipo === 'B'
+  ? [{ codigo: 'S', rotulo: 'Sim' }, { codigo: 'N', rotulo: 'Não' }]
+  : (variavel?.definicao?.opcoes || []).filter((opcao) => opcao.ativa !== false && opcao.codigo));
+const marcaDoCampo = (campo) => (campo?.apresentacao?.conteudo?.tipo === 'marca' ? campo.apresentacao.conteudo : null);
+function rotuloMarca(campo, variaveis) {
+  const marca = marcaDoCampo(campo);
+  if (!marca) return '';
+  const variavel = variaveis.find((item) => item.id === campo.idVariavel);
+  const opcao = opcoesMarca(variavel).find((item) => item.codigo === marca.valor);
+  const texto = opcao?.rotulo || marca.valor;
+  if (marca.operador === 'N') return `✕ se não ${texto}`;
+  if (marca.operador === 'C') return `✕ se contém ${texto}`;
+  return `✕ se ${texto}`;
+}
 
 function tipoSugerido(campo, word) {
   if (word) return TIPOS_CAMPO.some(([tipo]) => tipo === campo.tipoSugerido) ? campo.tipoSugerido : 'S';
@@ -100,14 +116,15 @@ function payloadPdf(campos) {
     largura: Number(campo.largura),
     altura: Number(campo.altura),
     campoPdf: campo.campoPdf || null,
-    apresentacao: campo.apresentacao || {},
+    apresentacao: Object.fromEntries(Object.entries(campo.apresentacao || {}).filter(([, valor]) => valor !== null)),
   }));
 }
 
-export default function ModelosDocumentoNovo({ idProtocolo, documentos, variaveis, formularios = [], etapas, editavel, abertoId, aoAbrir, aoProtocolo, aoFluxo, aoAbrirFormulario }) {
+export default function ModelosDocumentoNovo({ idProtocolo, documentos, variaveis, formularios = [], etapas, editavel, abertoId, aoAbrir, aoProtocolo, aoFluxo, aoAbrirFormulario, pastaDefinida = true, aoConfigurarPasta }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState(false);
   const [envio, setEnvio] = useState(null);
+  const [avisoPasta, setAvisoPasta] = useState(false);
   const modelo = documentos.find((item) => item.id === abertoId) || null;
 
   return <div className="modelos-doc">
@@ -118,7 +135,8 @@ export default function ModelosDocumentoNovo({ idProtocolo, documentos, variavei
         <header className="modelos-doc-topo">
           <div><h2>{t('Modelos de documento')}</h2><p>{t('Importe um PDF ou um Word e ligue cada espaço a um campo.')}</p></div>
           {editavel && <div className="modelos-doc-menu">
-            <Button variant="contained" startIcon={<Plus size={16} />} aria-expanded={menu} onClick={() => setMenu((atual) => !atual)}>{t('Novo modelo')}</Button>
+            <Button variant="contained" startIcon={<Plus size={16} />} aria-expanded={menu}
+              onClick={() => { if (!pastaDefinida) { setAvisoPasta(true); return; } setMenu((atual) => !atual); }}>{t('Novo modelo')}</Button>
             {menu && <div role="menu">
               <button type="button" role="menuitem" onClick={() => { setMenu(false); setEnvio('P'); }}>{t('PDF')}</button>
               <button type="button" role="menuitem" onClick={() => { setMenu(false); setEnvio('W'); }}>{t('Word')}</button>
@@ -138,6 +156,18 @@ export default function ModelosDocumentoNovo({ idProtocolo, documentos, variavei
         })}
         {!documentos.length && <div className="protocolos-novo-vazio">{t('Nenhum modelo de documento neste Protocolo.')}</div>}
       </>}
+    <Dialog open={avisoPasta} onClose={() => setAvisoPasta(false)} maxWidth="xs" fullWidth>
+      <DialogTitle>{t('Primeiro, a pasta do Protocolo')}</DialogTitle>
+      <DialogContent className="modelos-doc-aviso-pasta">
+        <p>{t('Antes de importar um PDF ou um Word, escolha a pasta do Protocolo no Gestor de documentos.')}</p>
+        <p>{t('É nela que ficam guardados o arquivo do modelo e, depois, os documentos gerados pelos processos.')}</p>
+        <p>{t('As permissões da pasta decidem quem pode ver esses documentos. Por isso a escolha é do modelador, e vale a pena escolher uma pasta com o acesso certo.')}</p>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setAvisoPasta(false)}>{t('Fechar')}</Button>
+        {aoConfigurarPasta && <Button variant="contained" onClick={() => { setAvisoPasta(false); aoConfigurarPasta(); }}>{t('Configurar agora')}</Button>}
+      </DialogActions>
+    </Dialog>
     {envio && <DialogoEnvio tipo={envio} idProtocolo={idProtocolo} documentos={documentos} aoFechar={() => setEnvio(null)}
       aoCriado={(id) => { setEnvio(null); aoAbrir(id); }} aoProtocolo={aoProtocolo} />}
   </div>;
@@ -225,6 +255,33 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
   async function recarregarVariaveis() {
     const protocolo = await executar('CONSULTAR_PROTOCOLO', { idProtocolo });
     aoProtocolo(protocolo);
+  }
+
+  function salvarVariavelEditada(resposta) {
+    if (resposta?.usar) {
+      void recarregarVariaveis();
+      return;
+    }
+    const id = resposta?.idVariavel || variavelEdicao?.id;
+    if (!id) return;
+    aoProtocolo((atual) => {
+      if (!atual?.rascunho) return atual;
+      const lista = atual.rascunho.variaveis || [];
+      const indice = lista.findIndex((item) => item.id === id);
+      if (indice < 0) return atual;
+      const anterior = lista[indice];
+      const atualizada = {
+        ...anterior,
+        ...(resposta.nome != null ? { nome: resposta.nome } : {}),
+        ...(resposta.codigo != null ? { codigo: resposta.codigo } : {}),
+        ...(resposta.tipo != null ? { tipo: resposta.tipo } : {}),
+        ...(resposta.descricao != null ? { descricao: resposta.descricao } : {}),
+        ...(resposta.definicao != null ? { definicao: resposta.definicao } : {}),
+      };
+      const proximas = lista.slice();
+      proximas[indice] = atualizada;
+      return { ...atual, rascunho: { ...atual.rascunho, variaveis: proximas } };
+    });
   }
 
   function guardarMarcas(dados) {
@@ -415,8 +472,8 @@ function EditorModelo({ modelo, idProtocolo, variaveis, formularios, etapas, edi
       : <EditorPdf modelo={modelo} campos={campos} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando} modo={modo} previa={previa}
         idProtocolo={idProtocolo} aoCampos={setCampos} aoProtocolo={aoProtocolo} aoErro={setErro} aoSalvando={setSalvando}
         selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} aoEditarDado={setVariavelEdicao} />}
-    <CampoDialogNovo campo={variavelEdicao} campos={variaveis} idProtocolo={idProtocolo} editavel={editavel} aberto={Boolean(variavelEdicao)}
-      aoFechar={() => setVariavelEdicao(null)} aoSalvar={recarregarVariaveis} />
+    <CampoDialogNovo campo={variavelEdicao} campos={variaveis} idProtocolo={idProtocolo} editavel={editavel} etapas={etapas || []} aberto={Boolean(variavelEdicao)}
+      aoFechar={() => setVariavelEdicao(null)} aoSalvar={salvarVariavelEditada} />
     {gerar && <DialogoGerar modelo={modelo} campos={campos} word={word} variaveis={variaveis} atributos={atributos} formularios={formularios} idProtocolo={idProtocolo} etapas={etapas}
       aoFechar={() => setGerar(false)} aoProtocolo={aoProtocolo} aoFluxo={aoFluxo} aoAbrir={aoAbrirFormulario} />}
     {envioFonte && <DialogoFonte aoFechar={() => setEnvioFonte(false)} aoEnviada={async () => {
@@ -489,7 +546,7 @@ function InspetorEspaco({ campo, word, variaveis, atributos, editavel, salvando,
       <TextField size="small" label={t('Nome')} value={nome} disabled={!editavel || salvando} fullWidth onChange={(evento) => setNome(evento.target.value)} />
       <TextField size="small" label={t('Código')} value={codigo} disabled={!editavel || salvando} fullWidth onChange={(evento) => setCodigo(evento.target.value)} />
       <TextField select size="small" label={t('Tipo')} value={tipo} disabled={!editavel || salvando} fullWidth onChange={(evento) => setTipo(evento.target.value)}>
-        {TIPOS_CAMPO.filter(([valor]) => word || valor !== 'D').map(([valor, rotulo]) => <MenuItem key={valor} value={valor}>{t(rotulo)}</MenuItem>)}
+        {TIPOS_CAMPO.map(([valor, rotulo]) => <MenuItem key={valor} value={valor}>{t(rotulo)}</MenuItem>)}
       </TextField>
       {parecidos.length > 0 && <div className="modelos-doc-parecidos"><small>{t('Já existe um campo parecido.')}</small>
         {parecidos.map((item) => <button key={item.id} type="button" disabled={!editavel || salvando} onClick={() => aoEscolher(campo, `v:${item.id}`)}>{item.nome}</button>)}
@@ -550,6 +607,8 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
   const desenho = useRef(null);
   const [pagina, setPagina] = useState(1);
   const [total, setTotal] = useState(0);
+  // 25/12: zoom da página para desenhar espaços com precisão (100% = página ajustada à largura padrão).
+  const [zoom, setZoom] = useState(1);
   const [tamanho, setTamanho] = useState(null);
   const [armar, setArmar] = useState(false);
   const [traco, setTraco] = useState(null);
@@ -617,7 +676,7 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
     pdf.current.getPage(pagina).then(async (paginaPdf) => {
       if (cancelado) return;
       const base = paginaPdf.getViewport({ scale: 1 });
-      const escala = Math.min(1.4, 720 / base.width);
+      const escala = Math.min(1.4, 720 / base.width) * zoom;
       const viewport = paginaPdf.getViewport({ scale: escala });
       const elemento = canvas.current;
       elemento.width = Math.ceil(viewport.width);
@@ -630,7 +689,7 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
       if (!cancelado && falha?.name !== 'RenderingCancelledException') { aoErro(falha.message); setCarregando(false); }
     });
     return () => { cancelado = true; tarefa?.cancel(); };
-  }, [pagina, total, aoErro, modo]);
+  }, [pagina, total, aoErro, modo, zoom]);
 
   async function gravar(proximos, baseAntes = null) {
     if (ocupado.current) return;
@@ -841,6 +900,12 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
       ? { ...item, apresentacao: { ...item.apresentacao, [chave]: valor } } : item));
   }
 
+  // T38: altera a apresentação de um espaço só (o que aparece aqui).
+  async function apresentarEspaco(campoId, alteracoes) {
+    await gravar(camposRef.current.map((item) => item.id === campoId
+      ? { ...item, apresentacao: { ...item.apresentacao, ...alteracoes } } : item));
+  }
+
   async function organizar(acao) {
     if (!limitesPagina || selecionados.length < 2) return;
     let proximos = camposRef.current;
@@ -949,11 +1014,21 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
           if (campoAtual) setPagina(Number(campoAtual.pagina) || 1);
         }} />
       <div className="mdp-centro">
-        {total > 1 && <div className="mdp-paginas">
-          <button type="button" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)} aria-label={t('Página anterior')}><ChevronLeft size={16} /></button>
-          <span>{t('Página')} {pagina} {t('de')} {total}</span>
-          <button type="button" disabled={pagina >= total} onClick={() => setPagina(pagina + 1)} aria-label={t('Próxima página')}><ChevronRight size={16} /></button>
-        </div>}
+        <div className="mdp-paginas">
+          {total > 1 && <>
+            <button type="button" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)} aria-label={t('Página anterior')}><ChevronLeft size={16} /></button>
+            <span>{t('Página')} {pagina} {t('de')} {total}</span>
+            <button type="button" disabled={pagina >= total} onClick={() => setPagina(pagina + 1)} aria-label={t('Próxima página')}><ChevronRight size={16} /></button>
+            <span className="mdp-sep" />
+          </>}
+          <button type="button" disabled={zoom <= ZOOMS[0]} onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}
+            aria-label={t('Diminuir zoom')} title={t('Diminuir zoom')}><ZoomOut size={16} /></button>
+          <select className="mdp-zoom" aria-label={t('Zoom')} value={zoom} onChange={(evento) => setZoom(Number(evento.target.value))}>
+            {ZOOMS.map((nivel) => <option key={nivel} value={nivel}>{Math.round(nivel * 100)}%</option>)}
+          </select>
+          <button type="button" disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)])}
+            aria-label={t('Aumentar zoom')} title={t('Aumentar zoom')}><ZoomIn size={16} /></button>
+        </div>
         <div className="mdp-rolagem">
           <div className={`modelos-doc-pagina mdp-pagina${armar ? ' desenhando' : ''}`} style={{ width: tamanho ? tamanho.largura * tamanho.escala : undefined }}>
             <canvas ref={canvas} />
@@ -977,7 +1052,8 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
                 title={pendente ? t('Escolha o dado deste espaço') : nomeDado(campo, variaveis, atributos)}>
                 <em>{ordem.get(campo.id)}</em>
                 {referencia && selecionados.length > 0 && <small className="mdp-espaco-ref">{t('1º selecionado · referência')}</small>}
-                <span>{pendente ? `⚠ ${t('Escolha o dado')}` : nomeDado(campo, variaveis, atributos)}</span>
+                <span>{pendente ? `⚠ ${t('Escolha o dado')}` : (marcaDoCampo(campo) ? rotuloMarca(campo, variaveis) : nomeDado(campo, variaveis, atributos))}</span>
+                {campo.apresentacao?.fundo === 'O' && <b className="mdp-espaco-opaco">{t('Opaco')}</b>}
                 {marcado && !campo.campoPdf && editavel && <>
                   <i className="mdp-alca no" aria-hidden="true" /><i className="mdp-alca ne" aria-hidden="true" /><i className="mdp-alca so" aria-hidden="true" />
                   <button type="button" className="mdp-alca se" aria-label={t('Redimensionar')}
@@ -991,12 +1067,14 @@ function EditorPdf({ modelo, campos, variaveis, atributos, editavel, salvando, m
       <InspetorEspacoPdf key={selecionados[0] || 'vazio'} campo={campos.find((item) => item.id === selecionados[0]) || null}
         numero={selecionados[0] ? ordem.get(selecionados[0]) : null}
         variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando}
-        aoEscolher={aoEscolher} aoCriar={aoCriar} aoIgnorar={excluir} aoAlterarGeometria={alterarGeometria} aoEditarDado={aoEditarDado} />
+        aoEscolher={aoEscolher} aoCriar={aoCriar} aoIgnorar={excluir} aoAlterarGeometria={alterarGeometria} aoEditarDado={aoEditarDado}
+        aoApresentacaoEspaco={apresentarEspaco} />
     </div>
   </div>;
 }
 
 const PT_MM = 25.4 / 72;
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 function nomeDado(campo, variaveis, atributos) {
   if (campo.idVariavel) return variaveis.find((item) => item.id === campo.idVariavel)?.nome || nomeEspaco(campo);
@@ -1057,6 +1135,12 @@ function BarraEspacos({ estilo, editavel, salvando, desenhando, quantidade, aoDe
       <option value="QUEBRAR">{t('Não cabe: quebrar linha')}</option>
       <option value="CORTAR">{t('Não cabe: cortar')}</option>
     </select>
+    <span className="mdp-fundo" role="group" aria-label={t('Fundo do espaço')}>
+      <button type="button" aria-pressed={valor('fundo') === 'T'} disabled={!texto} title={t('O que está impresso no papel aparece por trás do texto')}
+        onClick={() => aoApresentacao('fundo', 'T')}><i className="transparente" aria-hidden="true" />{t('Transparente')}</button>
+      <button type="button" aria-pressed={valor('fundo') === 'O'} disabled={!texto} title={t('Pinta de branco o espaço antes do texto: apaga linhas ______ e o que estiver embaixo')}
+        onClick={() => aoApresentacao('fundo', 'O')}><i className="opaco" aria-hidden="true" />{t('Opaco')}</button>
+    </span>
     <span className="mdp-sep" />
     <span className="mdp-grupo">{t('Organizar')}</span>
     {botao('Alinhar à esquerda', AlignStartVertical, false, () => aoOrganizar('esquerda'), organizar)}
@@ -1113,7 +1197,7 @@ function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, editavel, salva
   </aside>;
 }
 
-function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salvando, aoEscolher, aoCriar, aoIgnorar, aoAlterarGeometria, aoEditarDado }) {
+function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salvando, aoEscolher, aoCriar, aoIgnorar, aoAlterarGeometria, aoEditarDado, aoApresentacaoEspaco }) {
   const { t } = useI18n();
   const [criando, setCriando] = useState(false);
   const [trocando, setTrocando] = useState(false);
@@ -1165,13 +1249,16 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
       <h4>{t('Que dado aparece aqui?')}</h4>
       <Autocomplete size="small" options={opcoes} groupBy={(item) => item.grupo} getOptionLabel={(item) => item.nome || ''}
         isOptionEqualToValue={(a, b) => a.valor === b.valor} value={atual} disabled={!editavel || salvando}
-        onChange={(_, escolhido) => { aoEscolher(campo, escolhido?.valor || ''); setTrocando(false); }}
+        onChange={async (_, escolhido) => {
+          if (marcaDoCampo(campo)) await aoApresentacaoEspaco?.(campo.id, { conteudo: null });
+          aoEscolher(campo, escolhido?.valor || ''); setTrocando(false);
+        }}
         renderInput={(params) => <TextField {...params} placeholder={t('Buscar dado…')} />} />
       {editavel && !criando && <button type="button" className="mdp-link" disabled={salvando} onClick={() => setCriando(true)}><Plus size={14} />{t('Criar um dado novo')}</button>}
       {criando && <div className="mdp-criar">
         <TextField size="small" label={t('Nome do dado')} value={nome} onChange={(evento) => setNome(evento.target.value)} />
         <TextField select size="small" label={t('Tipo')} value={tipo} onChange={(evento) => setTipo(evento.target.value)}>
-          {TIPOS_CAMPO.filter(([valor]) => valor !== 'D').map(([valor, rotulo]) => <MenuItem key={valor} value={valor}>{t(rotulo)}</MenuItem>)}
+          {TIPOS_CAMPO.map(([valor, rotulo]) => <MenuItem key={valor} value={valor}>{t(rotulo)}</MenuItem>)}
         </TextField>
         <div><Button size="small" onClick={() => setCriando(false)}>{t('Cancelar')}</Button>
           <Button size="small" variant="contained" disabled={salvando || !nome.trim()} onClick={() => { aoCriar({ idCampo: campo.id, nome, tipo }); setCriando(false); }}>{t('Criar e usar')}</Button></div>
@@ -1179,6 +1266,45 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
       <small>{t('Dados do processo são preenchidos em alguma etapa. Dados da instituição são fixos, como o nome e o CNPJ da empresa.')}</small>
       {trocando && <button type="button" className="mdp-link" onClick={() => setTrocando(false)}>{t('Cancelar troca')}</button>}
     </section>}
+    {(() => {
+      const variavel = campo.idVariavel ? variaveis.find((item) => item.id === campo.idVariavel) : null;
+      if (campo.campoPdf || trocando || !variavel || !TIPOS_COM_MARCA.includes(variavel.tipo)) return null;
+      const marca = marcaDoCampo(campo);
+      const opcoesValor = opcoesMarca(variavel);
+      const operadores = variavel.tipo === 'C' ? [['C', 'contém']] : [['E', 'é'], ['N', 'não é']];
+      const bloqueado = !editavel || salvando;
+      const valorTexto = variavel.tipo === 'B' ? t('Aqui sairia "Sim" ou "Não".') : t('Aqui sairia o nome da opção escolhida.');
+      return <section>
+        <h4>{t('O que aparece aqui')}</h4>
+        <div className="mdp-conteudo" role="radiogroup" aria-label={t('O que aparece aqui')}>
+          <label className={marca ? '' : 'marcado'}>
+            <input type="radio" name={`conteudo-${campo.id}`} checked={!marca} disabled={bloqueado}
+              onChange={() => aoApresentacaoEspaco?.(campo.id, { conteudo: null })} />
+            <span><strong>{t('O valor do dado')}</strong><small>{valorTexto}</small></span>
+          </label>
+          <label className={marca ? 'marcado' : ''}>
+            <input type="radio" name={`conteudo-${campo.id}`} checked={Boolean(marca)} disabled={bloqueado || !opcoesValor.length}
+              onChange={() => aoApresentacaoEspaco?.(campo.id, {
+                conteudo: { tipo: 'marca', operador: operadores[0][0], valor: opcoesValor[0]?.codigo, simbolo: 'X' },
+                alinhamento: 'C', vertical: 'M',
+              })} />
+            <span><strong>{t('Um X, quando o dado…')}</strong>
+              {marca && <span className="mdp-conteudo-regra">
+                <select aria-label={t('Condição')} value={marca.operador} disabled={bloqueado || operadores.length < 2}
+                  onChange={(evento) => aoApresentacaoEspaco?.(campo.id, { conteudo: { ...marca, operador: evento.target.value } })}>
+                  {operadores.map(([codigo, rotulo]) => <option key={codigo} value={codigo}>{t(rotulo)}</option>)}
+                </select>
+                <select aria-label={t('Opção')} value={marca.valor} disabled={bloqueado}
+                  onChange={(evento) => aoApresentacaoEspaco?.(campo.id, { conteudo: { ...marca, valor: evento.target.value } })}>
+                  {opcoesValor.map((opcao) => <option key={opcao.codigo} value={opcao.codigo}>{t(opcao.rotulo || opcao.codigo)}</option>)}
+                </select>
+              </span>}
+              <small>{marca ? t('Use um espaço para cada "( )" do papel, todos ligados ao mesmo dado.') : t('Para os "( )" do papel: marca X na opção escolhida.')}</small>
+            </span>
+          </label>
+        </div>
+      </section>;
+    })()}
     {!campo.campoPdf && <section>
       <h4>{t('Posição e tamanho (mm)')}</h4>
       <div className="mdp-medidas">

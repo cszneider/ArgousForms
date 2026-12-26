@@ -144,7 +144,8 @@
 .mdp-paginas { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; font-size: 13px; color: #56655f; }
 .mdp-paginas button { display: inline-flex; padding: 4px; border: 1px solid #c9d4ce; border-radius: 6px; background: #fff; cursor: pointer; }
 .mdp-paginas button:disabled { opacity: .4; cursor: default; }
-.mdp-rolagem { flex: 1 1 auto; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 28px 24px; }
+.mdp-rolagem { flex: 1 1 auto; overflow: auto; display: flex; justify-content: flex-start; align-items: flex-start; padding: 28px 24px; }
+.mdp-rolagem > .mdp-pagina { flex-shrink: 0; margin: 0 auto; }
 .mdp-pagina canvas { box-shadow: 0 2px 10px rgba(22, 33, 29, .15); }
 .mdp-pagina.desenhando { cursor: crosshair; }
 .mdp-pagina.desenhando .modelos-doc-superficie { z-index: 4; }
@@ -215,3 +216,26 @@
 .mdp-lixeira:disabled { opacity: .4; cursor: default; }
 .mdp, .mdp * { -webkit-user-select: none; user-select: none; }
 .mdp input, .mdp textarea, .mdp [contenteditable='true'] { -webkit-user-select: text; user-select: text; }
+
+/* T38 (25/12): fundo do espaço na barra, "O que aparece aqui" no painel, marca no retângulo */
+.mdp-barra .mdp-fundo { display: inline-flex; flex-shrink: 0; gap: 2px; margin-left: 6px; padding: 2px; border-radius: 8px; background: #f3f5f4; }
+.mdp-barra .mdp-fundo button { height: 26px; padding: 0 9px; font-size: 12px; color: #56655f; }
+.mdp-barra .mdp-fundo button[aria-pressed='true'] { background: #fff; border-color: transparent; box-shadow: 0 1px 2px rgba(22, 33, 29, .1); color: var(--theme-primary, #1f5c4a); font-weight: 600; }
+.mdp-barra .mdp-fundo i { width: 12px; height: 12px; border-radius: 2px; }
+.mdp-barra .mdp-fundo i.transparente { border: 1.5px dashed #8a9a93; }
+.mdp-barra .mdp-fundo i.opaco { border: 1.5px solid currentColor; background: #fff; }
+.mdp-conteudo { display: flex; flex-direction: column; gap: 8px; }
+.mdp-conteudo label { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border: 1px solid #dce3df; border-radius: 10px; font-size: 13px; cursor: pointer; }
+.mdp-conteudo label.marcado { padding: 8px 10px; border: 2px solid var(--theme-primary, #1f5c4a); background: #f4f9f7; }
+.mdp-conteudo input[type='radio'] { margin-top: 2px; accent-color: var(--theme-primary, #1f5c4a); }
+.mdp-conteudo label > span { flex-grow: 1; display: flex; flex-direction: column; gap: 6px; }
+.mdp-conteudo strong { font-weight: 600; }
+.mdp-conteudo small { font-size: 12px; color: #56655f; }
+.mdp-conteudo-regra { display: flex; gap: 6px; }
+.mdp-conteudo-regra select { height: 32px; padding: 0 6px; border: 1px solid #c9d4ce; border-radius: 6px; background: #fff; font: inherit; font-size: 13px; }
+.mdp-conteudo-regra select:last-child { flex-grow: 1; min-width: 0; }
+.mdp-espaco-opaco { margin-left: auto; padding: 1px 6px; border: 1px solid #b9d3c8; border-radius: 4px; background: #fff; font-size: 9px; font-weight: 700; text-transform: uppercase; color: var(--theme-primary, #1f5c4a); }
+.modelos-doc-aviso-pasta p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: #16211d; }
+.modelos-doc-aviso-pasta p:last-child { margin-bottom: 0; color: #56655f; font-size: 13px; }
+.mdp-paginas .mdp-sep { width: 1px; height: 20px; background: #c9d4ce; margin: 0 4px; }
+.mdp-paginas .mdp-zoom { height: 28px; padding: 0 4px; border: 1px solid #c9d4ce; border-radius: 6px; background: #fff; font: inherit; font-size: 13px; }

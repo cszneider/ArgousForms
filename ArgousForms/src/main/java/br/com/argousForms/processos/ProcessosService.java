@@ -259,12 +259,7 @@ public final class ProcessosService {
 
 	public JSONObject consultar( AutenticacaoLocalService.Usuario usuario, UUID idProcesso ) throws Exception {
 
-		boolean participante = false;
-		JSONArray meus = meusProcessos( usuario ).getJSONArray( "processos" );
-		for( int i = 0; i < meus.length(); i++ ) {
-			if( idProcesso.toString().equals( meus.getJSONObject( i ).getString( "id" ) ) ) { participante = true; break; }
-		}
-		if( !participante ) throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não participa deste Processo." );
+		exigirParticipante( usuario, idProcesso );
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			JSONObject processo;
 			UUID idVersaoProtocolo;
@@ -322,6 +317,19 @@ public final class ProcessosService {
 				}
 			}
 			JSONArray documentos = new JSONArray();
+			JSONArray modelosPrevia = new JSONArray();
+			String sqlModelos = "select v.ID_PROTOCOLO_DOCUMENTO_VERSAO, d.CD_DOCUMENTO, d.DS_TITULO, v.TP_MODELO "
+				+ "from Processos.PROTOCOLO_VERSAO_DOCUMENTOS vd "
+				+ "join Processos.PROTOCOLO_DOCUMENTO_VERSOES v on v.ID_PROTOCOLO_DOCUMENTO_VERSAO = vd.ID_PROTOCOLO_DOCUMENTO_VERSAO "
+				+ "join Processos.PROTOCOLO_DOCUMENTOS d on d.ID_PROTOCOLO_DOCUMENTO = vd.ID_PROTOCOLO_DOCUMENTO "
+				+ "where vd.ID_PROTOCOLO_VERSAO = ? and v.TP_MODELO in ('P', 'W') order by d.DS_TITULO";
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlModelos ) ) {
+				consulta.setObject( 1, idVersaoProtocolo );
+				try ( ResultSet linhas = consulta.executeQuery() ) {
+					while( linhas.next() ) modelosPrevia.put( new JSONObject().put( "idModelo", linhas.getString( 1 ) )
+						.put( "codigo", linhas.getString( 2 ) ).put( "titulo", linhas.getString( 3 ) ).put( "tipo", linhas.getString( 4 ) ) );
+				}
+			}
 			String sqlDocumentos = "select d.ID_ARQUIVO_VERSAO, a.ID_ARQUIVO, a.DS_TITULO, a.DS_NOME_ARQUIVO "
 				+ "from Processos.PROCESSO_DOCUMENTO d join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = d.ID_ARQUIVO_VERSAO "
 				+ "join Docs.ARQUIVOS a on a.ID_ARQUIVO = av.ID_ARQUIVO "
@@ -335,8 +343,24 @@ public final class ProcessosService {
 				}
 			}
 			ForumProcessoService forum = new ForumProcessoService();
-			return processo.put( "etapas", etapas ).put( "documentos", documentos ).put( "forum", forum.listar( conexao, idProcesso ) )
+			return processo.put( "etapas", etapas ).put( "documentos", documentos ).put( "modelosPrevia", modelosPrevia ).put( "forum", forum.listar( conexao, idProcesso ) )
 				.put( "podeComentar", forum.podeComentar( conexao, idProcesso, usuario.idUsuario() ) );
+		}
+	}
+
+	public void exigirParticipante( AutenticacaoLocalService.Usuario usuario, UUID idProcesso ) throws Exception {
+
+		String sql = "select 1 from Processos.PROCESSOS p where p.ID_PROCESSO = ? and (p.ID_USUARIO_INICIOU = ? or p.ID_USUARIO_GESTOR = ? "
+			+ "or exists (select 1 from Processos.PROCESSO_ETAPA_RESPONSAVEIS r join Processos.PROCESSO_ETAPAS e on e.ID_PROCESSO_ETAPA = r.ID_PROCESSO_ETAPA where e.ID_PROCESSO = p.ID_PROCESSO and r.ID_USUARIO_SISTEMA = ?) "
+			+ "or exists (select 1 from Processos.PROCESSO_TRANSFERENCIA_GESTAO g where g.ID_PROCESSO = p.ID_PROCESSO and (g.ID_GESTOR_ORIGEM = ? or g.ID_GESTOR_DESTINO = ?)) "
+			+ "or exists (select 1 from Processos.PROCESSO_FORUM m where m.ID_PROCESSO = p.ID_PROCESSO and m.ID_USUARIO_AUTOR = ?) "
+			+ "or exists (select 1 from Processos.PROCESSO_CONVIDADOS c where c.ID_PROCESSO = p.ID_PROCESSO and c.ID_USUARIO_CONVIDADO = ? and c.TP_SITUACAO = 'A'))";
+		try ( Conexao conexao = PoolDeConexoes.getConexao(); PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			for( int i = 2; i <= 8; i++ ) consulta.setObject( i, usuario.idUsuario() );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw new ArgousFormsApiException( 403, "ACESSO_NEGADO", "Você não participa deste Processo." );
+			}
 		}
 	}
 

@@ -52,6 +52,14 @@ export default defineConfig(({ mode }) => {
         `${backend.pathname.replace(/\/$/, '')}/arquivo-conteudo`,
       ),
     },
+    '/ArgousForms/foto-pessoa': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/foto-pessoa/,
+        `${backend.pathname.replace(/\/$/, '')}/foto-pessoa`,
+      ),
+    },
   };
   return {
     base: '/ArgousForms/',

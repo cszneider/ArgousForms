@@ -365,10 +365,12 @@ public final class FluxoProtocolosService {
 				etapa.setTpBloco( bloco );
 				etapa.setIdFormulario( formulario == null ? null : formulario.getIdFormulario() );
 				etapa.setDsTitulo( titulo );
+				if( dados.has( "codigo" ) ) etapa.setCdEtapa( codigoEtapaInformado( dados.getString( "codigo" ) ) );
 				etapa.setNrPosicaoX( dados.getInt( "x" ) );
 				etapa.setNrPosicaoY( dados.getInt( "y" ) );
 				if( temValor( dados, "largura" ) ) { etapa.setVlLargura( dados.getInt( "largura" ) ); etapa.setVlAltura( dados.getInt( "altura" ) ); }
 				new ProtocoloEtapaNegocio( conexao, etapa ).insere();
+				String codigoCriado = codigoEtapa( conexao, etapa.getIdProtocoloEtapa() );
 				if( dados.optBoolean( "ligarInicio" ) ) {
 					if( formulario == null ) throw invalido( "O Início precisa apontar para uma etapa de execução." );
 					ProtocoloVersao versao = ProtocoloVersaoLocalizador.buscaProtocoloVersao( conexao, idVersao );
@@ -381,7 +383,7 @@ public final class FluxoProtocolosService {
 					.put( "idCliente", temValor( dados, "idCliente" ) ? dados.getString( "idCliente" ) : JSONObject.NULL )
 					.put( "formularioId", formulario == null ? JSONObject.NULL : formulario.getIdFormulario().toString() )
 					.put( "etapa", new JSONObject().put( "id", etapa.getIdProtocoloEtapa().toString() ).put( "tipoBloco", bloco )
-					.put( "titulo", titulo ).put( "x", etapa.getNrPosicaoX() ).put( "y", etapa.getNrPosicaoY() )
+					.put( "titulo", titulo ).put( "codigo", codigoCriado ).put( "x", etapa.getNrPosicaoX() ).put( "y", etapa.getNrPosicaoY() )
 					.put( "formularioId", formulario == null ? JSONObject.NULL : formulario.getIdFormulario().toString() )
 					.put( "largura", etapa.getVlLargura() == null ? JSONObject.NULL : etapa.getVlLargura() )
 					.put( "altura", etapa.getVlAltura() == null ? JSONObject.NULL : etapa.getVlAltura() )
@@ -629,7 +631,7 @@ public final class FluxoProtocolosService {
 		if( alteracoes == null || alteracoes.length() == 0 ) throw invalido( "Informe o que deseja alterar na etapa." );
 		for( Iterator<String> chaves = alteracoes.keys(); chaves.hasNext(); ) {
 			String chave = chaves.next();
-			if( !Set.of( "idProtocolo", "idEtapa", "titulo", "descricao", "scriptInicializacao", "scriptFinalizacao", "prazo", "unidadePrazo", "resultadoPadrao", "documentos" ).contains( chave ) ) throw invalido( "Campo não editável nesta operação: " + chave + "." );
+			if( !Set.of( "idProtocolo", "idEtapa", "titulo", "codigo", "descricao", "scriptInicializacao", "scriptFinalizacao", "prazo", "unidadePrazo", "resultadoPadrao", "documentos" ).contains( chave ) ) throw invalido( "Campo não editável nesta operação: " + chave + "." );
 		}
 		if( alteracoes.length() <= 2 ) throw invalido( "Informe um campo para alterar." );
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
@@ -643,6 +645,7 @@ public final class FluxoProtocolosService {
 					if( titulo.isEmpty() || titulo.length() > 255 ) throw invalido( "Título inválido para a etapa." );
 					etapa.setDsTitulo( titulo );
 				}
+				if( alteracoes.has( "codigo" ) ) etapa.setCdEtapa( codigoEtapaInformado( alteracoes.getString( "codigo" ) ) );
 				if( alteracoes.has( "descricao" ) ) etapa.setDsObservacoes( alteracoes.isNull( "descricao" ) ? null : vazioParaNulo( alteracoes.getString( "descricao" ) ) );
 				if( alteracoes.has( "scriptInicializacao" ) ) etapa.setTxScriptInicializacao( alteracoes.isNull( "scriptInicializacao" ) ? null : vazioParaNulo( alteracoes.getString( "scriptInicializacao" ) ) );
 				if( alteracoes.has( "scriptFinalizacao" ) ) etapa.setTxScriptFinalizacao( alteracoes.isNull( "scriptFinalizacao" ) ? null : vazioParaNulo( alteracoes.getString( "scriptFinalizacao" ) ) );
@@ -1117,12 +1120,12 @@ public final class FluxoProtocolosService {
 			String inicio = null;
 			Map<UUID, UUID> encaminhamentos = new HashMap<>();
 			Set<String> destinos = new HashSet<>();
-			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, TP_BLOCO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ? order by DS_TITULO" ) ) {
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA, ID_FORMULARIO, DS_TITULO, DS_OBSERVACOES, NR_POSICAO_X, NR_POSICAO_Y, TX_SCRIPT_INICIALIZACAO, TX_SCRIPT_FINALIZACAO, ID_ENCAMINHAMENTO, JS_GERACAO_DOCUMENTOS, TP_RESULTADO_PADRAO, NR_PRAZO, TP_UNIDADE_PRAZO, TP_BLOCO, VL_LARGURA, VL_ALTURA, NR_POSICAO_FIM_X, NR_POSICAO_FIM_Y, TP_LADO_ENTRADA, TP_LADO_SAIDA, CD_ETAPA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_VERSAO = ? order by DS_TITULO" ) ) {
 				consulta.setObject( 1, idVersao );
 				try ( ResultSet linhas = consulta.executeQuery() ) {
 					while( linhas.next() ) {
 						UUID id = (UUID) linhas.getObject( 1 );
-						JSONObject etapa = new JSONObject().put( "id", id.toString() ).put( "formularioId", linhas.getString( 2 ) ).put( "titulo", linhas.getString( 3 ) )
+						JSONObject etapa = new JSONObject().put( "id", id.toString() ).put( "formularioId", linhas.getString( 2 ) ).put( "titulo", linhas.getString( 3 ) ).put( "codigo", linhas.getString( 21 ) )
 							.put( "descricao", linhas.getString( 4 ) == null ? "" : linhas.getString( 4 ) )
 							.put( "x", linhas.getObject( 5 ) == null ? JSONObject.NULL : linhas.getInt( 5 ) )
 							.put( "y", linhas.getObject( 6 ) == null ? JSONObject.NULL : linhas.getInt( 6 ) )
@@ -1407,6 +1410,7 @@ public final class FluxoProtocolosService {
 			if( !valorComparavel( antiga, chave ).equals( valorComparavel( atual, chave ) ) ) return false;
 		}
 		if( atual.has( "ladoEntrada" ) && !valorComparavel( antiga, "ladoEntrada" ).equals( valorComparavel( atual, "ladoEntrada" ) ) ) return false;
+		if( atual.has( "codigo" ) && !valorComparavel( antiga, "codigo" ).equals( valorComparavel( atual, "codigo" ) ) ) return false;
 		if( atual.has( "ladoSaida" ) && !valorComparavel( antiga, "ladoSaida" ).equals( valorComparavel( atual, "ladoSaida" ) ) ) return false;
 		if( !valorComparavel( antiga, "resultadoPadrao" ).equals( temSaida ? "" : valorComparavel( atual, "resultadoPadrao" ) ) ) return false;
 		JSONArray documentosAntigos = antiga.optJSONArray( "documentos" );
@@ -1438,6 +1442,7 @@ public final class FluxoProtocolosService {
 		etapa.setNrPrazo( prazo > 0 ? prazo : null );
 		etapa.setTpUnidadePrazo( prazo > 0 ? dados.optString( "unidadePrazo" ) : null );
 		etapa.setDsTitulo( dados.getString( "titulo" ).strip() );
+		if( dados.has( "codigo" ) ) etapa.setCdEtapa( codigoEtapaInformado( dados.getString( "codigo" ) ) );
 		etapa.setDsObservacoes( vazioParaNulo( dados.optString( "descricao" ) ) );
 		etapa.setNrPosicaoX( dados.optInt( "x" ) );
 		etapa.setNrPosicaoY( dados.optInt( "y" ) );
@@ -1533,6 +1538,23 @@ public final class FluxoProtocolosService {
 			alteracao.setObject( 2, idVersao );
 			if( alteracao.executeUpdate() != 1 ) throw invalido( "Rascunho indisponível." );
 		}
+	}
+
+	private String codigoEtapa( Conexao conexao, UUID idEtapa ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select CD_ETAPA from Processos.PROTOCOLOS_ETAPAS where ID_PROTOCOLO_ETAPA = ?" ) ) {
+			consulta.setObject( 1, idEtapa );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw invalido( "Etapa recém-criada não foi encontrada." );
+				return linha.getString( 1 );
+			}
+		}
+	}
+
+	private String codigoEtapaInformado( String codigo ) throws ArgousFormsApiException {
+
+		if( codigo == null || !codigo.matches( "[a-z][a-z0-9_]{0,39}" ) ) throw invalido( "O código da etapa deve começar com letra minúscula e conter apenas letras minúsculas, dígitos e _." );
+		return codigo;
 	}
 
 	private UUID exigirRascunho( Conexao conexao, AutenticacaoLocalService.Usuario usuario, UUID idProtocolo ) throws Exception {

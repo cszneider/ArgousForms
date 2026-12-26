@@ -125,6 +125,7 @@ CREATE TABLE Processos.PROTOCOLOS_ETAPAS
 	CONSTRAINT ck_etapa_posicao_fim CHECK ((NR_POSICAO_FIM_X IS NULL) = (NR_POSICAO_FIM_Y IS NULL)),
 	TP_LADO_ENTRADA Char(1) NULL ,
 	TP_LADO_SAIDA Char(1) NULL ,
+	CD_ETAPA Varchar(40) NOT NULL CONSTRAINT ck_etapa_codigo CHECK (CD_ETAPA ~ '^[a-z][a-z0-9_]{0,39}$'),
 	CONSTRAINT ck_etapa_lados CHECK ((TP_LADO_ENTRADA IS NULL AND TP_LADO_SAIDA IS NULL) OR (TP_BLOCO = 'E' AND TP_LADO_ENTRADA IS NOT NULL AND TP_LADO_SAIDA IS NOT NULL AND TP_LADO_ENTRADA IN ('C','D','B','E') AND TP_LADO_SAIDA IN ('C','D','B','E') AND TP_LADO_ENTRADA <> TP_LADO_SAIDA)),
 	-- M-01 (b): prazo e unidade juntos; concentrador não tem prazo.
 	CONSTRAINT ck_etapa_prazo CHECK ((NR_PRAZO IS NULL) = (TP_UNIDADE_PRAZO IS NULL) AND (TP_BLOCO = 'E' OR NR_PRAZO IS NULL)),
@@ -185,6 +186,7 @@ CREATE TABLE Processos.FORMULARIO_VARIAVEIS
 	DS_TEXTO_AJUDA Text NULL ,
 	ID_ELEMENTO_PAI UUID NULL ,
 	TP_LADO Char(1) NULL ,
+	JS_CONDICAO JSONB NULL CONSTRAINT ck_formulario_condicao CHECK (JS_CONDICAO IS NULL OR jsonb_typeof(JS_CONDICAO) = 'object'),
  primary key (ID_FORMULARIO,ID_VARIAVEL),
 	-- M-04 (15/12): campo solto tem ordem; campo num container (ID_ELEMENTO_PAI, FORMULARIO_ELEMENTOS tipo C) não tem ordem própria e diz o lado (E/D).
 	CONSTRAINT ck_formulario_posicao CHECK ((ID_ELEMENTO_PAI IS NULL AND TP_LADO IS NULL AND NR_ORDEM IS NOT NULL)
@@ -378,7 +380,9 @@ CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS
 	VL_ALTURA Numeric(10,2) NOT NULL,
 	JS_APRESENTACAO JSONB NOT NULL,
 	DS_CAMPO_PDF Varchar(255) NULL CONSTRAINT ck_pdf_campo_nome CHECK (DS_CAMPO_PDF IS NULL OR BTRIM(DS_CAMPO_PDF) <> ''),
-	CONSTRAINT ck_pdf_campo_origem CHECK (ID_VARIAVEL IS NULL OR ID_ATRIBUTO IS NULL),
+	ID_ASSINATURA UUID NULL,
+	-- M-18: no máximo uma origem: variável, dado da instituição ou assinatura.
+	CONSTRAINT ck_pdf_campo_origem CHECK (num_nonnulls(ID_VARIAVEL, ID_ATRIBUTO, ID_ASSINATURA) <= 1),
  primary key (ID_PDF_CAMPO)
 );
 
@@ -613,6 +617,8 @@ CREATE TABLE Processos.PROCESSO_DOCUMENTO
 	DT_GERACAO Timestamp with time zone NOT NULL,
 	DT_PUBLICACAO Timestamp with time zone NULL  Check (DT_PUBLICACAO IS NULL OR DT_PUBLICACAO >= DT_GERACAO ),
 	DT_INVALIDACAO Timestamp with time zone NULL  Check (DT_INVALIDACAO IS NULL OR (DT_INVALIDACAO >= DT_GERACAO AND (DT_PUBLICACAO IS NULL OR DT_INVALIDACAO >= DT_PUBLICACAO )) ),
+	JS_ANEXOS_JUNTADOS JSONB NULL,
+	CD_VERIFICACAO Varchar(32) NULL,
  primary key (ID_PROCESSO_DOCUMENTO)
 );
 
@@ -906,6 +912,87 @@ ALTER TABLE Processos.PROTOCOLO_VERSOES ADD CONSTRAINT ck_protocolo_versao_numer
 ALTER TABLE Processos.PROCESSO_ETAPAS ADD CONSTRAINT ck_processo_etapa_passagem CHECK (NR_PASSAGEM > 0);
 ALTER TABLE Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS ADD CONSTRAINT ck_processo_encaminhamento_passagem CHECK (NR_PASSAGEM_DESTINO > 0);
 ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS ADD CONSTRAINT ck_pdf_campo_dimensoes CHECK (VL_LARGURA > 0 AND VL_ALTURA > 0);
+
+-- M-18 (23/12/2026): FORM 1173 — anexos juntados ao documento, assinatura, código da etapa, condição do campo.
+CREATE TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS
+(
+	ID_PROCESSO_ANEXO UUID NOT NULL,
+	ID_PROTOCOLO_DOCUMENTO UUID NOT NULL,
+	NR_ORDEM Smallint NOT NULL CONSTRAINT ck_documento_anexo_ordem CHECK (NR_ORDEM > 0),
+	ID_USUARIO_INCLUSAO UUID NOT NULL,
+	DT_INCLUSAO Timestamp with time zone NOT NULL,
+ primary key (ID_PROCESSO_ANEXO, ID_PROTOCOLO_DOCUMENTO)
+);
+ALTER TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS ADD CONSTRAINT fk_documento_anexo_anexo FOREIGN KEY (ID_PROCESSO_ANEXO) REFERENCES Processos.PROCESSO_ANEXOS (ID_PROCESSO_ANEXO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS ADD CONSTRAINT fk_documento_anexo_documento FOREIGN KEY (ID_PROTOCOLO_DOCUMENTO) REFERENCES Processos.PROTOCOLO_DOCUMENTOS (ID_PROTOCOLO_DOCUMENTO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS ADD CONSTRAINT fk_documento_anexo_usuario FOREIGN KEY (ID_USUARIO_INCLUSAO) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+COMMENT ON TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS IS 'M-18: anexo do fórum (PDF ou imagem, conferido pela aplicação) que será juntado ao fim do documento na emissão, na ordem NR_ORDEM. O original continua no fórum, na pasta Anexos.';
+CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS
+(
+	ID_ASSINATURA UUID NOT NULL,
+	ID_PROTOCOLO_DOCUMENTO_VERSAO UUID NOT NULL,
+	DS_ROTULO Varchar(60) NOT NULL CONSTRAINT ck_documento_assinatura_rotulo CHECK (BTRIM(DS_ROTULO) <> ''),
+	NR_ORDEM Smallint NOT NULL CONSTRAINT ck_documento_assinatura_ordem CHECK (NR_ORDEM > 0),
+	TP_NIVEL Char(1) NOT NULL CONSTRAINT ck_documento_assinatura_nivel CHECK (TP_NIVEL IN ('S', 'T')),
+	TP_CONFIRMACAO Char(1) NOT NULL CONSTRAINT ck_documento_assinatura_confirmacao CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')),
+ primary key (ID_ASSINATURA)
+);
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS ADD CONSTRAINT fk_documento_assinatura_versao FOREIGN KEY (ID_PROTOCOLO_DOCUMENTO_VERSAO) REFERENCES Processos.PROTOCOLO_DOCUMENTO_VERSOES (ID_PROTOCOLO_DOCUMENTO_VERSAO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+COMMENT ON TABLE Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS IS 'M-18: assinaturas previstas no modelo do documento ("Gerente", "Direção"). NR_ORDEM: ordem na página de registro. TP_NIVEL S simples, T carimbo de tempo (OpenTimestamps). TP_CONFIRMACAO L vale o login, S senha sempre, D senha uma vez por dia.';
+
+CREATE TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS
+(
+	ID_PROTOCOLO_ETAPA UUID NOT NULL,
+	ID_ASSINATURA UUID NOT NULL,
+ primary key (ID_PROTOCOLO_ETAPA, ID_ASSINATURA)
+);
+ALTER TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS ADD CONSTRAINT fk_etapa_assinatura_etapa FOREIGN KEY (ID_PROTOCOLO_ETAPA) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS ADD CONSTRAINT fk_etapa_assinatura_assinatura FOREIGN KEY (ID_ASSINATURA) REFERENCES Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS (ID_ASSINATURA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+COMMENT ON TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS IS 'M-18: qual etapa assina cada assinatura prevista. Assina quem conclui a etapa. A publicação exige exatamente uma etapa por assinatura dos documentos da versão.';
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS ADD CONSTRAINT fk_pdf_campo_assinatura FOREIGN KEY (ID_ASSINATURA) REFERENCES Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS (ID_ASSINATURA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+CREATE TABLE Processos.PROCESSO_ASSINATURAS
+(
+	ID_PROCESSO_ASSINATURA UUID NOT NULL,
+	ID_PROCESSO UUID NOT NULL,
+	ID_PROCESSO_ETAPA UUID NOT NULL,
+	ID_PESSOA UUID NOT NULL,
+	ID_USUARIO_SISTEMA UUID NULL,
+	ID_ASSINATURA UUID NOT NULL,
+	DT_ASSINATURA Timestamp with time zone NOT NULL,
+	DS_IP Varchar(45) NOT NULL,
+	DS_AGENTE Text NOT NULL,
+	TP_NIVEL Char(1) NOT NULL CONSTRAINT ck_processo_assinatura_nivel CHECK (TP_NIVEL IN ('S', 'T')),
+	TP_CONFIRMACAO Char(1) NOT NULL CONSTRAINT ck_processo_assinatura_confirmacao CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')),
+	DS_NOME_ASSINANTE Varchar(200) NOT NULL,
+	DS_EXTENSO Varchar(120) NOT NULL,
+	DS_RUBRICA Varchar(12) NOT NULL,
+	CD_FONTE Varchar(40) NOT NULL,
+	JS_DADOS JSONB NOT NULL,
+	CD_HASH Char(64) NOT NULL,
+	BL_CARIMBO Bytea NULL,
+	DT_CONFIRMACAO_CARIMBO Timestamp with time zone NULL,
+	TP_SITUACAO_CARIMBO Char(1) NULL CONSTRAINT ck_processo_assinatura_situacao_carimbo CHECK (TP_SITUACAO_CARIMBO IS NULL OR TP_SITUACAO_CARIMBO IN ('P', 'C', 'E')),
+	DT_INVALIDACAO Timestamp with time zone NULL,
+ primary key (ID_PROCESSO_ASSINATURA)
+);
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT ck_assinatura_carimbo CHECK ((TP_NIVEL = 'S' AND TP_SITUACAO_CARIMBO IS NULL) OR (TP_NIVEL = 'T' AND TP_SITUACAO_CARIMBO IS NOT NULL));
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_processo FOREIGN KEY (ID_PROCESSO) REFERENCES Processos.PROCESSOS (ID_PROCESSO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_etapa FOREIGN KEY (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_etapa_processo FOREIGN KEY (ID_PROCESSO_ETAPA, ID_PROCESSO) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA, ID_PROCESSO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_pessoa FOREIGN KEY (ID_PESSOA) REFERENCES Cadastro.PESSOAS (ID_PESSOA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_usuario FOREIGN KEY (ID_USUARIO_SISTEMA) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_ASSINATURAS ADD CONSTRAINT fk_processo_assinatura_assinatura FOREIGN KEY (ID_ASSINATURA) REFERENCES Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS (ID_ASSINATURA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+CREATE UNIQUE INDEX AssinaturaValidaPorProcesso ON Processos.PROCESSO_ASSINATURAS (ID_PROCESSO, ID_ASSINATURA) WHERE DT_INVALIDACAO IS NULL;
+COMMENT ON TABLE Processos.PROCESSO_ASSINATURAS IS 'M-18: registro de cada assinatura no processo. Imutável, salvo o carimbo (BL_CARIMBO, TP_SITUACAO_CARIMBO, DT_CONFIRMACAO_CARIMBO) e a invalidação (DT_INVALIDACAO, p. ex. a etapa voltou). Uma válida por assinatura prevista e processo. Nome, extenso, rubrica e fonte: cópia do momento. JS_DADOS: campos e valores daquele documento, forma canônica; CD_HASH: SHA-256 de JS_DADOS + assinante + data.';
+COMMENT ON COLUMN Processos.PROCESSO_ASSINATURAS.ID_USUARIO_SISTEMA IS 'Usuário que assinou, quando a pessoa é usuário (sempre, por enquanto). A pessoa do usuário é ID_PESSOA.';
+COMMENT ON COLUMN Processos.PROCESSO_ASSINATURAS.TP_SITUACAO_CARIMBO IS 'Só no nível T: P pendente, C confirmado, E erro.';
+CREATE UNIQUE INDEX DocumentoPorVerificacao ON Processos.PROCESSO_DOCUMENTO (CD_VERIFICACAO);
+CREATE UNIQUE INDEX EtapaPorCodigo ON Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_VERSAO, CD_ETAPA);
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.JS_CONDICAO IS 'M-18: condição para mostrar o campo. {"modo":"T|Q","regras":[{"idVariavel":"<uuid>","operador":"E|N|C","valor":"S|N|<código da opção>"}]}. T todas, Q qualquer. E é, N não é (Sim/Não e Lista); C contém (Múltipla escolha). Nulo: sempre aparece. Ferramenta permanente; o script, quando houver motor, soma-se a ela.';
+COMMENT ON COLUMN Processos.PROCESSO_DOCUMENTO.JS_ANEXOS_JUNTADOS IS 'M-18: o que entrou de fato na emissão: [{"idAnexo","ordem","hash"}].';
+COMMENT ON COLUMN Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS.ID_ASSINATURA IS 'M-18: o espaço mostra uma assinatura do mesmo modelo. No máximo uma origem: variável, dado da instituição ou assinatura. JS_APRESENTACAO: {"forma":"extenso|rubrica","data":true,"nome":true}.';
+COMMENT ON COLUMN Processos.PROCESSO_DOCUMENTO.CD_VERIFICACAO IS 'M-18: código da verificação pública do documento emitido (QR code da página de registro).';
+COMMENT ON COLUMN Processos.PROTOCOLOS_ETAPAS.CD_ETAPA IS 'M-18: código estável da etapa, único na versão. Gerado do título ao criar (se a aplicação não enviar), copiado ao criar nova versão, não muda quando a etapa é renomeada. Usado pela data automática "conclusão da etapa" e para ligar as versões.';
 
 -- O usuário da aplicação manipula dados; a estrutura pertence a outro papel.
 REVOKE CREATE ON SCHEMA Processos FROM PUBLIC;

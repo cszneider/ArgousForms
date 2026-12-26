@@ -66,19 +66,26 @@ export default function SeletorPasta({ aberto, pastaAtual, permitirCriacao = fal
     setIdPasta(pasta);
   }
 
-  async function criarPasta() {
-    if (!dados?.pasta?.gestor || !nome.trim()) return;
+  // 25/12: na variante do Protocolo, a nova pasta nasce dentro da pasta selecionada (ou da atual) e pode já ser usada.
+  async function criarPasta(usar = false) {
+    const pai = protocolo ? destinoNova : dados?.pasta;
+    if (!pai || (!protocolo && !dados?.pasta?.gestor) || !nome.trim()) return;
     setSalvando(true);
     setErro('');
     try {
+      const nomeNova = nome.trim();
       const criada = await executar('CRIAR_PASTA', {
-        idPastaPai: dados.pasta.idPasta,
-        nome: nome.trim(),
+        idPastaPai: pai.idPasta,
+        nome: nomeNova,
         descricao: descricao.trim(),
       });
       setNovaPasta(false);
       setNome('');
       setDescricao('');
+      if (usar) {
+        aoEscolher({ idPasta: criada.idPasta, nome: nomeNova, caminho: `${pai.caminho || caminho} / ${nomeNova}` });
+        return;
+      }
       navegar(criada.idPasta);
     } catch (falha) {
       setErro(falha.message);
@@ -99,6 +106,7 @@ export default function SeletorPasta({ aberto, pastaAtual, permitirCriacao = fal
   }, [dados, idSelecionada, caminho]);
 
   const podeConfirmar = Boolean(pastaSelecionadaMeta?.podeIncluir);
+  const destinoNova = pastaSelecionadaMeta || (dados?.pasta ? { ...dados.pasta, caminho } : null);
 
   const pastasFiltradas = useMemo(() => {
     const lista = dados?.pastas || [];
@@ -147,7 +155,7 @@ export default function SeletorPasta({ aberto, pastaAtual, permitirCriacao = fal
           onChange={(evento) => setDescricao(evento.target.value)} />
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button onClick={() => setNovaPasta(false)} disabled={salvando}>{t('Cancelar')}</Button>
-          <Button variant="contained" onClick={criarPasta} disabled={salvando || !nome.trim()}>{t('Criar pasta')}</Button>
+          <Button variant="contained" onClick={() => criarPasta(false)} disabled={salvando || !nome.trim()}>{t('Criar pasta')}</Button>
         </Box>
       </Box>}
     </>}
@@ -201,16 +209,17 @@ export default function SeletorPasta({ aberto, pastaAtual, permitirCriacao = fal
           </tbody>
         </table>
       </div>
-      {permitirCriacao && dados.pasta.gestor && !novaPasta && <Button variant="outlined" size="small" startIcon={<Plus size={16} />}
-        onClick={() => setNovaPasta(true)}>{t('Nova pasta aqui')}</Button>}
-      {novaPasta && <Box sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
-        <TextField label={t('Nome da pasta')} value={nome} inputProps={{ maxLength: 255 }}
+      {permitirCriacao && (dados.pasta.gestor || destinoNova?.gestor) && !novaPasta && <Button variant="outlined" size="small" startIcon={<Plus size={16} />}
+        onClick={() => setNovaPasta(true)}>{t('Nova pasta dentro de')} “{destinoNova?.nome}”</Button>}
+      {novaPasta && <Box className="seletor-pasta-nova" sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
+        <Typography variant="body2"><strong>{t('Nova pasta dentro de')} “{destinoNova?.nome}”</strong></Typography>
+        <TextField label={t('Nome da pasta')} value={nome} inputProps={{ maxLength: 255 }} autoFocus
           onChange={(evento) => setNome(evento.target.value)} />
         <TextField label={t('Descrição')} value={descricao} multiline minRows={2}
           onChange={(evento) => setDescricao(evento.target.value)} />
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button onClick={() => setNovaPasta(false)} disabled={salvando}>{t('Cancelar')}</Button>
-          <Button variant="contained" onClick={criarPasta} disabled={salvando || !nome.trim()}>{t('Criar pasta')}</Button>
+          <Button variant="outlined" onClick={() => criarPasta(false)} disabled={salvando || !nome.trim()}>{t('Só criar')}</Button>
         </Box>
       </Box>}
     </>}
@@ -225,9 +234,9 @@ export default function SeletorPasta({ aberto, pastaAtual, permitirCriacao = fal
       <DialogActions>
         {protocolo ? <>
           <Button onClick={aoFechar} disabled={salvando}>{t('Cancelar')}</Button>
-          <Button variant="contained" disabled={!podeConfirmar || salvando} onClick={confirmarEscolha}>
-            {t('Usar esta pasta')}
-          </Button>
+          {novaPasta
+            ? <Button variant="contained" disabled={salvando || !nome.trim()} onClick={() => criarPasta(true)}>{t('Criar e usar esta pasta')}</Button>
+            : <Button variant="contained" disabled={!podeConfirmar || salvando} onClick={confirmarEscolha}>{t('Usar esta pasta')}</Button>}
         </> : <>
           <Button onClick={aoFechar} disabled={salvando}>{t('Fechar')}</Button>
           <Button variant="contained" disabled={!podeEscolherAtual || salvando}

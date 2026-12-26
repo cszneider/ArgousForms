@@ -167,6 +167,8 @@ function LadosEtapa({ etapa, editavel, aoAtualizar }) {
 
 function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos, aoAtualizar, aoAtualizarLados, aoAbrirFormulario, aoRemover }) {
   const [titulo, setTitulo] = useState(etapa.titulo);
+  const [codigo, setCodigo] = useState(etapa.codigo || '');
+  const codigoValido = /^[a-z][a-z0-9_]{0,39}$/.test(codigo);
   const [prazoDigitado, setPrazoDigitado] = useState(etapa.prazo || '');
   const [scriptsAbertos, setScriptsAbertos] = useState(false);
   const regras = etapa.destinatarios || [];
@@ -180,6 +182,15 @@ function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos
     <div className="painel-bloco-topo"><span>{inicial ? 'INÍCIO' : 'ETAPA'}</span></div>
     <TextField className="painel-bloco-titulo" size="small" fullWidth value={titulo} disabled={!editavel} slotProps={{ htmlInput: { 'aria-label': 'Título da etapa' } }}
       onChange={(evento) => setTitulo(evento.target.value)} onBlur={() => { if (titulo.trim() && titulo !== etapa.titulo) aoAtualizar(etapa.id, { titulo: titulo.trim() }); }} />
+    {/* T43: código estável da etapa; gerado pelo banco a partir do título, não muda ao renomear. */}
+    {(etapa.codigo || editavel) && <div className="painel-bloco-codigo">
+      <label>Código
+        <input value={codigo} disabled={!editavel} spellCheck={false} aria-invalid={!codigoValido} maxLength={40}
+          onChange={(evento) => setCodigo(evento.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
+          onBlur={() => { if (codigoValido && codigo !== (etapa.codigo || '')) aoAtualizar(etapa.id, { codigo }); else if (!codigoValido) setCodigo(etapa.codigo || ''); }} />
+      </label>
+      <small>{codigoValido || !codigo ? 'Usado por datas automáticas e relatórios; não muda se renomear a etapa.' : 'Letras minúsculas, números e _, começando por letra.'}</small>
+    </div>}
     <section className="painel-bloco-secao"><h3>{inicial ? 'Quem pode abrir este processo?' : 'Quem executa'}</h3>
       {!inicial && <p>Todos nas regras veem a etapa em “Para assumir”; quem assumir primeiro fica com ela.</p>}
       {!responsaveis.length && <Alert severity="warning">Sem responsável.</Alert>}

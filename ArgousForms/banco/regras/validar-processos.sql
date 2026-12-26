@@ -62,11 +62,46 @@ BEGIN
         -- M-17: todo espaço do PDF e toda marca do Word dos documentos desta versão ligados a um campo.
         IF EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
                      JOIN Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS c USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
-                    WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND c.ID_VARIAVEL IS NULL AND c.ID_ATRIBUTO IS NULL)
+                    WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND c.ID_VARIAVEL IS NULL AND c.ID_ATRIBUTO IS NULL
+                      AND c.ID_ASSINATURA IS NULL)
            OR EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
                      JOIN Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS c USING (ID_PROTOCOLO_DOCUMENTO_VERSAO)
                     WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND c.ID_VARIAVEL IS NULL AND c.ID_ATRIBUTO IS NULL) THEN
             RAISE EXCEPTION 'Há espaço de documento (PDF ou Word) sem campo ligado. Ligue antes de publicar.';
+        END IF;
+
+        -- M-18: condições dos campos válidas (o campo da condição pode ter mudado depois de ela ser gravada).
+        FOR no_fluxo IN SELECT fv.ID_FORMULARIO, fv.ID_VARIAVEL, fv.JS_CONDICAO, v.CD_VARIAVEL
+                          FROM Processos.FORMULARIO_VARIAVEIS fv
+                          JOIN Processos.FORMULARIOS f ON f.ID_FORMULARIO = fv.ID_FORMULARIO
+                          JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_VARIAVEL = fv.ID_VARIAVEL
+                         WHERE f.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND fv.JS_CONDICAO IS NOT NULL LOOP
+            sem_fim := Processos.erro_condicao_campo(no_fluxo.ID_FORMULARIO, no_fluxo.ID_VARIAVEL, no_fluxo.JS_CONDICAO);
+            IF sem_fim IS NOT NULL THEN
+                RAISE EXCEPTION 'Condição do campo "%": %', no_fluxo.CD_VARIAVEL, sem_fim;
+            END IF;
+        END LOOP;
+
+        -- M-18: cada assinatura prevista nos documentos da versão é dada por exatamente uma etapa da versão;
+        -- e as etapas só assinam assinaturas dos documentos selecionados na versão.
+        SELECT string_agg(a.DS_ROTULO, ', ' ORDER BY a.DS_ROTULO) INTO sem_fim
+          FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
+          JOIN Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS a ON a.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO
+         WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
+           AND (SELECT count(*) FROM Processos.PROTOCOLO_ETAPA_ASSINATURAS ea
+                  JOIN Processos.PROTOCOLOS_ETAPAS e ON e.ID_PROTOCOLO_ETAPA = ea.ID_PROTOCOLO_ETAPA
+                 WHERE ea.ID_ASSINATURA = a.ID_ASSINATURA AND e.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO) <> 1;
+        IF sem_fim IS NOT NULL THEN
+            RAISE EXCEPTION 'Cada assinatura precisa de exatamente uma etapa que assina: %.', sem_fim;
+        END IF;
+        IF EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_ASSINATURAS ea
+                     JOIN Processos.PROTOCOLOS_ETAPAS e ON e.ID_PROTOCOLO_ETAPA = ea.ID_PROTOCOLO_ETAPA
+                     JOIN Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS a ON a.ID_ASSINATURA = ea.ID_ASSINATURA
+                    WHERE e.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
+                      AND NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLO_VERSAO_DOCUMENTOS x
+                                       WHERE x.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO
+                                         AND x.ID_PROTOCOLO_DOCUMENTO_VERSAO = a.ID_PROTOCOLO_DOCUMENTO_VERSAO)) THEN
+            RAISE EXCEPTION 'Há etapa assinando documento que não está nesta versão do Protocolo.';
         END IF;
 
         -- M-01 (T16): o Fim é um marcador colocado pelo modelador; etapa sem saída e sem Fim não leva a lugar nenhum.
@@ -334,6 +369,8 @@ CREATE TRIGGER trg_validar_versao_variavel BEFORE INSERT OR UPDATE ON Processos.
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_versao_variavel();
 
 CREATE OR REPLACE FUNCTION Processos.validar_formulario_variavel() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    erro text;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM Processos.FORMULARIOS f JOIN Processos.PROTOCOLO_VERSAO_VARIAVEIS v
                    ON v.ID_PROTOCOLO_VERSAO = f.ID_PROTOCOLO_VERSAO WHERE f.ID_FORMULARIO = NEW.ID_FORMULARIO
@@ -344,6 +381,9 @@ BEGIN
                    WHERE e.ID_ELEMENTO = NEW.ID_ELEMENTO_PAI AND e.ID_FORMULARIO = NEW.ID_FORMULARIO AND e.TP_ELEMENTO = 'C') THEN
         RAISE EXCEPTION 'O campo só pode ficar num container do mesmo formulário.';
     END IF;
+    -- M-18: condição simples.
+    erro := Processos.erro_condicao_campo(NEW.ID_FORMULARIO, NEW.ID_VARIAVEL, NEW.JS_CONDICAO);
+    IF erro IS NOT NULL THEN RAISE EXCEPTION '%', erro; END IF;
     RETURN NEW;
 END;
 $$;
@@ -566,6 +606,14 @@ FOR EACH ROW EXECUTE FUNCTION Processos.validar_pdf_protocolo();
 
 CREATE OR REPLACE FUNCTION Processos.validar_pdf_campo() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- M-18: espaço de assinatura: assinatura prevista no mesmo modelo.
+    IF NEW.ID_ASSINATURA IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS
+                        WHERE ID_ASSINATURA = NEW.ID_ASSINATURA AND ID_PROTOCOLO_DOCUMENTO_VERSAO = NEW.ID_PROTOCOLO_DOCUMENTO_VERSAO) THEN
+            RAISE EXCEPTION 'O espaço só mostra assinatura prevista no mesmo modelo do documento.';
+        END IF;
+        RETURN NEW;
+    END IF;
     -- M-17: sem variável e sem atributo (ainda não ligado) só no rascunho; a publicação recusa.
     IF NEW.ID_ATRIBUTO IS NOT NULL OR NEW.ID_VARIAVEL IS NULL THEN
         RETURN NEW;
@@ -953,5 +1001,191 @@ $$;
 DROP TRIGGER IF EXISTS trg_validar_opcao_multipla ON Processos.PROCESSO_VARIAVEL_OPCOES;
 CREATE TRIGGER trg_validar_opcao_multipla BEFORE INSERT OR UPDATE ON Processos.PROCESSO_VARIAVEL_OPCOES
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_opcao_multipla();
+
+
+-- M-18 (23/12/2026): FORM 1173 — código da etapa, condição simples, anexos juntados, assinatura.
+CREATE OR REPLACE FUNCTION Processos.gerar_codigo_etapa(titulo text, versao uuid, propria uuid) RETURNS varchar LANGUAGE plpgsql AS $$
+DECLARE
+    base text;
+    codigo text;
+    n integer := 1;
+BEGIN
+    base := lower(translate(COALESCE(titulo, ''),
+        'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ',
+        'AAAAAEEEEIIIIOOOOOUUUUCNaaaaaeeeeiiiiooooouuuucn'));
+    base := btrim(regexp_replace(base, '[^a-z0-9]+', '_', 'g'), '_');
+    IF base = '' THEN
+        base := 'etapa';
+    ELSIF base !~ '^[a-z]' THEN
+        base := 'etapa_' || base;
+    END IF;
+    base := rtrim(left(base, 34), '_');
+    codigo := base;
+    WHILE EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS
+                   WHERE ID_PROTOCOLO_VERSAO = versao AND CD_ETAPA = codigo AND ID_PROTOCOLO_ETAPA IS DISTINCT FROM propria) LOOP
+        n := n + 1;
+        codigo := base || '_' || n;
+    END LOOP;
+    RETURN codigo;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION Processos.definir_codigo_etapa() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.CD_ETAPA IS NULL THEN
+        NEW.CD_ETAPA := Processos.gerar_codigo_etapa(NEW.DS_TITULO, NEW.ID_PROTOCOLO_VERSAO, NEW.ID_PROTOCOLO_ETAPA);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_definir_codigo_etapa ON Processos.PROTOCOLOS_ETAPAS;
+CREATE TRIGGER trg_definir_codigo_etapa BEFORE INSERT ON Processos.PROTOCOLOS_ETAPAS
+FOR EACH ROW EXECUTE FUNCTION Processos.definir_codigo_etapa();
+
+-- a) Validação da condição (usada no campo e na publicação).
+CREATE OR REPLACE FUNCTION Processos.erro_condicao_campo(formulario uuid, campo uuid, condicao jsonb) RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    regra jsonb;
+    alvo uuid;
+    tipo char(1);
+    definicao jsonb;
+    operador text;
+    valor text;
+BEGIN
+    IF condicao IS NULL THEN RETURN NULL; END IF;
+    IF jsonb_typeof(condicao) <> 'object' OR COALESCE(condicao ->> 'modo', '') NOT IN ('T', 'Q')
+       OR jsonb_typeof(condicao -> 'regras') IS DISTINCT FROM 'array' OR jsonb_array_length(condicao -> 'regras') = 0 THEN
+        RETURN 'Condição do campo mal formada: esperado {"modo":"T|Q","regras":[...]} com ao menos uma regra.';
+    END IF;
+    FOR regra IN SELECT r FROM jsonb_array_elements(condicao -> 'regras') r LOOP
+        IF jsonb_typeof(regra) <> 'object'
+           OR COALESCE(regra ->> 'idVariavel', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+            RETURN 'Regra da condição sem idVariavel válido.';
+        END IF;
+        alvo := (regra ->> 'idVariavel')::uuid;
+        operador := COALESCE(regra ->> 'operador', '');
+        valor := COALESCE(regra ->> 'valor', '');
+        IF alvo = campo THEN RETURN 'A condição não pode depender do próprio campo.'; END IF;
+        SELECT v.TP_DADO, vv.JS_DEFINICAO INTO tipo, definicao
+          FROM Processos.FORMULARIOS f
+          JOIN Processos.PROTOCOLO_VERSAO_VARIAVEIS x ON x.ID_PROTOCOLO_VERSAO = f.ID_PROTOCOLO_VERSAO AND x.ID_VARIAVEL = alvo
+          JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_VARIAVEL = alvo
+          JOIN Processos.PROTOCOLO_VARIAVEL_VERSOES vv ON vv.ID_VARIAVEL = alvo AND vv.NR_VERSAO = x.NR_VERSAO
+         WHERE f.ID_FORMULARIO = formulario;
+        IF NOT FOUND THEN RETURN 'A condição usa um campo que não está nesta versão do Protocolo.'; END IF;
+        IF tipo NOT IN ('B', 'O', 'C') THEN
+            RETURN 'A condição só usa campos Sim/Não, Lista ou Múltipla escolha.';
+        END IF;
+        IF (tipo IN ('B', 'O') AND operador NOT IN ('E', 'N')) OR (tipo = 'C' AND operador <> 'C') THEN
+            RETURN 'Operador da condição não serve para o tipo do campo (Sim/Não e Lista: E ou N; Múltipla escolha: C).';
+        END IF;
+        IF tipo = 'B' AND valor NOT IN ('S', 'N') THEN
+            RETURN 'Em campo Sim/Não o valor da condição é S ou N.';
+        END IF;
+        IF tipo IN ('O', 'C') AND NOT EXISTS (
+               SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(definicao -> 'opcoes') = 'array'
+                                                       THEN definicao -> 'opcoes' ELSE '[]'::jsonb END) o
+                WHERE o ->> 'codigo' = valor) THEN
+            RETURN format('A opção "%s" não existe no campo da condição.', valor);
+        END IF;
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
+
+
+-- c) O anexo é de um processo cujo Protocolo tem o documento; a ordem não repete por processo e documento.
+CREATE OR REPLACE FUNCTION Processos.validar_documento_anexo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Processos.PROCESSO_ANEXOS a
+                     JOIN Processos.PROCESSO_FORUM f ON f.ID_MENSAGEM = a.ID_MENSAGEM
+                     JOIN Processos.PROCESSOS p ON p.ID_PROCESSO = f.ID_PROCESSO
+                     JOIN Processos.PROTOCOLO_VERSAO_DOCUMENTOS d ON d.ID_PROTOCOLO_VERSAO = p.ID_PROTOCOLO_VERSAO
+                    WHERE a.ID_PROCESSO_ANEXO = NEW.ID_PROCESSO_ANEXO AND d.ID_PROTOCOLO_DOCUMENTO = NEW.ID_PROTOCOLO_DOCUMENTO) THEN
+        RAISE EXCEPTION 'O anexo só pode ser juntado a um documento do Protocolo do mesmo processo.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_documento_anexo ON Processos.PROCESSO_DOCUMENTO_ANEXOS;
+CREATE TRIGGER trg_validar_documento_anexo BEFORE INSERT OR UPDATE ON Processos.PROCESSO_DOCUMENTO_ANEXOS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_documento_anexo();
+
+CREATE OR REPLACE FUNCTION Processos.validar_ordem_anexos() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    processo uuid;
+    repetida smallint;
+BEGIN
+    SELECT f.ID_PROCESSO INTO processo FROM Processos.PROCESSO_ANEXOS a
+      JOIN Processos.PROCESSO_FORUM f ON f.ID_MENSAGEM = a.ID_MENSAGEM WHERE a.ID_PROCESSO_ANEXO = NEW.ID_PROCESSO_ANEXO;
+    SELECT x.NR_ORDEM INTO repetida FROM Processos.PROCESSO_DOCUMENTO_ANEXOS x
+      JOIN Processos.PROCESSO_ANEXOS a ON a.ID_PROCESSO_ANEXO = x.ID_PROCESSO_ANEXO
+      JOIN Processos.PROCESSO_FORUM f ON f.ID_MENSAGEM = a.ID_MENSAGEM
+     WHERE f.ID_PROCESSO = processo AND x.ID_PROTOCOLO_DOCUMENTO = NEW.ID_PROTOCOLO_DOCUMENTO
+     GROUP BY x.NR_ORDEM HAVING count(*) > 1 LIMIT 1;
+    IF repetida IS NOT NULL THEN
+        RAISE EXCEPTION 'Dois anexos do mesmo documento estão na mesma posição (%).', repetida;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_ordem_anexos ON Processos.PROCESSO_DOCUMENTO_ANEXOS;
+CREATE CONSTRAINT TRIGGER trg_validar_ordem_anexos AFTER INSERT OR UPDATE ON Processos.PROCESSO_DOCUMENTO_ANEXOS
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION Processos.validar_ordem_anexos();
+
+-- d) Etapa que assina: etapa (não concentrador) e assinatura de documento do mesmo Protocolo.
+CREATE OR REPLACE FUNCTION Processos.validar_etapa_assinatura() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS e
+                     JOIN Processos.PROTOCOLO_VERSOES v ON v.ID_PROTOCOLO_VERSAO = e.ID_PROTOCOLO_VERSAO
+                     JOIN Processos.PROTOCOLO_DOCUMENTOS d ON d.ID_PROTOCOLO = v.ID_PROTOCOLO
+                     JOIN Processos.PROTOCOLO_DOCUMENTO_VERSOES dv ON dv.ID_PROTOCOLO_DOCUMENTO = d.ID_PROTOCOLO_DOCUMENTO
+                     JOIN Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS a ON a.ID_PROTOCOLO_DOCUMENTO_VERSAO = dv.ID_PROTOCOLO_DOCUMENTO_VERSAO
+                    WHERE e.ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA AND e.TP_BLOCO = 'E' AND a.ID_ASSINATURA = NEW.ID_ASSINATURA) THEN
+        RAISE EXCEPTION 'A assinatura só pode ser dada por uma etapa (não concentrador) do mesmo Protocolo do documento.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_etapa_assinatura ON Processos.PROTOCOLO_ETAPA_ASSINATURAS;
+CREATE TRIGGER trg_validar_etapa_assinatura BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_ETAPA_ASSINATURAS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_etapa_assinatura();
+
+DROP TRIGGER IF EXISTS trg_documento_assinaturas_publicadas ON Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS;
+CREATE TRIGGER trg_documento_assinaturas_publicadas BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('documento');
+DROP TRIGGER IF EXISTS trg_etapa_assinaturas_publicadas ON Processos.PROTOCOLO_ETAPA_ASSINATURAS;
+CREATE TRIGGER trg_etapa_assinaturas_publicadas BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROTOCOLO_ETAPA_ASSINATURAS FOR EACH ROW EXECUTE FUNCTION Processos.bloquear_definicao_publicada('etapa');
+
+-- d) Registro da assinatura no processo.
+CREATE OR REPLACE FUNCTION Processos.validar_processo_assinatura() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'Registro de assinatura não pode ser excluído; use DT_INVALIDACAO.';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF to_jsonb(NEW) - ARRAY['bl_carimbo', 'tp_situacao_carimbo', 'dt_confirmacao_carimbo', 'dt_invalidacao']
+           <> to_jsonb(OLD) - ARRAY['bl_carimbo', 'tp_situacao_carimbo', 'dt_confirmacao_carimbo', 'dt_invalidacao'] THEN
+            RAISE EXCEPTION 'Registro de assinatura é imutável (só o carimbo e a invalidação mudam).';
+        END IF;
+        IF OLD.DT_INVALIDACAO IS NOT NULL AND NEW.DT_INVALIDACAO IS DISTINCT FROM OLD.DT_INVALIDACAO THEN
+            RAISE EXCEPTION 'Assinatura invalidada não volta a valer.';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM Processos.PROCESSO_ETAPAS pe
+                     JOIN Processos.PROTOCOLO_ETAPA_ASSINATURAS ea ON ea.ID_PROTOCOLO_ETAPA = pe.ID_PROTOCOLO_ETAPA
+                    WHERE pe.ID_PROCESSO_ETAPA = NEW.ID_PROCESSO_ETAPA AND ea.ID_ASSINATURA = NEW.ID_ASSINATURA) THEN
+        RAISE EXCEPTION 'Esta etapa não assina esta assinatura no modelo do Protocolo.';
+    END IF;
+    IF NEW.ID_USUARIO_SISTEMA IS NOT NULL AND NOT EXISTS (SELECT 1 FROM Cadastro.USUARIOS_SISTEMA
+                    WHERE ID_USUARIO_SISTEMA = NEW.ID_USUARIO_SISTEMA AND ID_PESSOA = NEW.ID_PESSOA) THEN
+        RAISE EXCEPTION 'O usuário que assinou não é a pessoa informada.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_processo_assinatura ON Processos.PROCESSO_ASSINATURAS;
+CREATE TRIGGER trg_validar_processo_assinatura BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROCESSO_ASSINATURAS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_processo_assinatura();
 
 COMMIT;

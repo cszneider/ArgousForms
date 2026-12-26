@@ -19,7 +19,7 @@ import quatro.util.QtData;
 /** Comentários e registros de ações do Processo. */
 public final class ForumProcessoService {
 
-	public static void registrar( Conexao conexao, UUID idProcesso, UUID idAutor, String tipo, String conteudo, JSONObject dados ) throws Exception {
+	public static UUID registrar( Conexao conexao, UUID idProcesso, UUID idAutor, String tipo, String conteudo, JSONObject dados ) throws Exception {
 
 		ProcessoForum registro = new ProcessoForum();
 		registro.setIdMensagem( UUID.randomUUID() );
@@ -30,6 +30,7 @@ public final class ForumProcessoService {
 		registro.setJsDados( dados == null ? null : dados.toString() );
 		registro.setDtInclusao( new QtData( Instant.now().toEpochMilli() ) );
 		new ProcessoForumNegocio( conexao, registro ).insere();
+		return registro.getIdMensagem();
 	}
 
 	public JSONObject comentar( AutenticacaoLocalService.Usuario usuario, UUID idProcesso, String conteudo ) throws Exception {
@@ -70,6 +71,19 @@ public final class ForumProcessoService {
 	public JSONArray listar( Conexao conexao, UUID idProcesso ) throws Exception {
 
 		JSONArray registros = new JSONArray();
+		java.util.Map<String, JSONArray> anexos = new java.util.HashMap<>();
+		String sqlAnexos = "select pa.ID_MENSAGEM, pa.ID_PROCESSO_ANEXO, pa.ID_ARQUIVO_VERSAO, a.DS_NOME_ARQUIVO, a.CD_CONTENT_TYPE "
+			+ "from Processos.PROCESSO_ANEXOS pa join Processos.PROCESSO_FORUM m on m.ID_MENSAGEM = pa.ID_MENSAGEM "
+			+ "join Docs.ARQUIVO_VERSOES av on av.ID_ARQUIVO_VERSAO = pa.ID_ARQUIVO_VERSAO "
+			+ "join Docs.ARQUIVOS a on a.ID_ARQUIVO = av.ID_ARQUIVO where m.ID_PROCESSO = ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlAnexos ) ) {
+			consulta.setObject( 1, idProcesso );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) anexos.computeIfAbsent( linhas.getString( 1 ), id -> new JSONArray() )
+					.put( new JSONObject().put( "idAnexo", linhas.getString( 2 ) ).put( "idArquivoVersao", linhas.getString( 3 ) )
+						.put( "nome", linhas.getString( 4 ) ).put( "tipo", linhas.getString( 5 ) ) );
+			}
+		}
 		String sql = "select m.ID_MENSAGEM, m.ID_USUARIO_AUTOR, coalesce(nullif(btrim(pessoa.DS_NOME_SOCIAL), ''), pessoa.DS_NOME_PESSOA) as DS_NOME, m.TP_REGISTRO, m.TX_CONTEUDO, m.DT_INCLUSAO "
 			+ "from Processos.PROCESSO_FORUM m left join Cadastro.USUARIOS_SISTEMA u on u.ID_USUARIO_SISTEMA = m.ID_USUARIO_AUTOR left join Cadastro.PESSOAS pessoa on pessoa.ID_PESSOA = u.ID_PESSOA "
 			+ "where m.ID_PROCESSO = ? order by m.DT_INCLUSAO, m.ID_MENSAGEM";
@@ -80,7 +94,8 @@ public final class ForumProcessoService {
 					.put( "id", linhas.getString( "ID_MENSAGEM" ) ).put( "autor", linhas.getString( "DS_NOME" ) == null ? "Sistema" : linhas.getString( "DS_NOME" ) )
 					.put( "idAutor", linhas.getString( "ID_USUARIO_AUTOR" ) == null ? JSONObject.NULL : linhas.getString( "ID_USUARIO_AUTOR" ) )
 					.put( "tipo", linhas.getString( "TP_REGISTRO" ) ).put( "conteudo", linhas.getString( "TX_CONTEUDO" ) == null ? "" : linhas.getString( "TX_CONTEUDO" ) )
-					.put( "data", linhas.getTimestamp( "DT_INCLUSAO" ).toInstant().toString() ) );
+					.put( "data", linhas.getTimestamp( "DT_INCLUSAO" ).toInstant().toString() )
+					.put( "anexos", anexos.getOrDefault( linhas.getString( "ID_MENSAGEM" ), new JSONArray() ) ) );
 			}
 		}
 		return registros;

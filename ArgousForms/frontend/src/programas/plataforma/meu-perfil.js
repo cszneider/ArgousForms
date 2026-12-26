@@ -9,6 +9,11 @@ import CabecalhoConta from '../../interface/argous/cabecalho-conta.js';
 import { LanguageSelect } from '../../components/i18n/i18n.js';
 
 const fotoUrl = '/ArgousForms/foto-pessoa';
+
+// Resposta do servlet da foto: JSON; vazia ou HTML (proxy, servidor fora) vira objeto vazio para a mensagem com o código HTTP.
+async function lerRespostaFoto(resposta) {
+  try { return JSON.parse(await resposta.text()); } catch { return {}; }
+}
 export default function MeuPerfil({ usuario, aoSeguranca }) {
   const [dados, setDados] = useState(null);
   const [catalogo, setCatalogo] = useState(null);
@@ -77,8 +82,8 @@ export default function MeuPerfil({ usuario, aoSeguranca }) {
     setSalvando(true);
     try {
       const resposta = await fetch(fotoUrl, { method: 'POST', body: corpo, credentials: 'same-origin' });
-      const resultado = await resposta.json();
-      if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || 'Não foi possível enviar a foto.');
+      const resultado = await lerRespostaFoto(resposta);
+      if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || `Não foi possível enviar a foto (HTTP ${resposta.status}).`);
       window.dispatchEvent(new Event('foto-perfil-alterada'));
       setAviso('Foto atualizada.');
       await carregar();
@@ -91,8 +96,8 @@ export default function MeuPerfil({ usuario, aoSeguranca }) {
     setErro('');
     try {
       const resposta = await fetch(fotoUrl, { method: 'DELETE', credentials: 'same-origin' });
-      const resultado = await resposta.json();
-      if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || 'Não foi possível remover a foto.');
+      const resultado = await lerRespostaFoto(resposta);
+      if (!resposta.ok || resultado.status !== 'ok') throw Error(resultado.mensagem || `Não foi possível remover a foto (HTTP ${resposta.status}).`);
       window.dispatchEvent(new Event('foto-perfil-alterada'));
       await carregar();
       setAviso('Foto removida.');

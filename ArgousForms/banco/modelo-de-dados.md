@@ -1,6 +1,6 @@
 # ArgousDocs — Modelo de dados: avaliação e plano de evolução
 
-**Versão 1.20 · 15/12/2026**
+**Versão 1.22 · 23/12/2026**
 **Base analisada:** `estrutura-inicial.sql` (Cadastro), `estrutura-docs.sql` (Docs), `estrutura-processos.sql` (Processos), `estrutura-notificacoes.sql` (Notificacoes) e os scripts de validação listados em `tabela.txt`.
 Também analisado: `ajuste-instituicao-processos-2026-10-29.sql` (recebido na versão 1.1).
 
@@ -554,6 +554,142 @@ Casos: pedido de orçamento, pedido de compra, denúncia a comitê de conduta. Q
 
 **Versão 2:** tabelas que repetem linhas no Word; leitura do texto ao lado do retângulo em PDF escaneado para sugerir o nome do campo.
 
+### M-18 · Primeiro documento real (FORM 1173 — Solicitação de Desligamento) — APROVADO (Carlos, 23/12/2026, conferido no CASE); `ajustes/2026-12-23-adequar-form1173.sql` aplicado na base (25/12/2026)
+
+**Revisão de 23/12 (CASE):** a assinatura do perfil é por **pessoa**: `Cadastro.PESSOAS_ASSINATURAS` (chave `ID_PESSOA`, rubrica `Varchar(12)`, com `DT_INCLUSAO`), para no futuro aceitar quem não é usuário. `PROCESSO_ASSINATURAS` guarda `ID_PESSOA` (obrigatório) e `ID_USUARIO_SISTEMA` (opcional, a pessoa do usuário tem de ser a mesma), `DS_AGENTE` obrigatório e a cópia de `DS_EXTENSO` e `DS_RUBRICA` (no lugar de `DS_TEXTO_ASSINATURA`). `CD_ETAPA` é `NOT NULL`; quando a aplicação não envia o código, o banco gera pelo título. Os blocos abaixo mostram a proposta de 22/12; o que vale é `estrutura/` e o ajuste. O que fica só nos scripts está em `DDL.md`.
+
+**Confirmado pelo Carlos (25/12/2026):** (1) o banco gera `CD_ETAPA` pelo título quando o back não envia; o back copia o código ao criar nova versão; (2) a gravação da assinatura confere etapa do processo, etapa que assina e usuário = pessoa; (3) registro de assinatura sem exclusão, imutável salvo carimbo e invalidação, invalidação definitiva; (4) `NR_ORDEM > 0` também no CASE; (5) condição: Sim/Não e Lista com é/não é, Múltipla escolha só com contém ("não contém" só se fizer falta).
+
+Decisões tomadas com o Carlos em 22/12/2026. Itens **sem banco** ficam anotados ao final.
+
+**a) Condição simples para mostrar um campo do formulário** (revê a decisão de 05/12 em M-04: a condição simples é ferramenta permanente; o script, quando houver motor, soma-se a ela — o campo aparece só se a condição permitir **e** o script não esconder).
+
+```sql
+ALTER TABLE Processos.FORMULARIO_VARIAVEIS ADD JS_CONDICAO JSONB NULL;
+-- {"modo":"T","regras":[{"idVariavel":"<uuid>","operador":"E|N|C","valor":"S|N|<CD_OPCAO>"}]}
+-- modo: T = todas, Q = qualquer uma (a tela oferece uma regra só, por enquanto)
+-- operador: E = é, N = não é, C = contém (múltipla escolha). valor: S/N para Sim/Não; código da opção para Lista e Múltipla escolha
+CONSTRAINT ck_formulario_condicao CHECK (JS_CONDICAO IS NULL OR jsonb_typeof(JS_CONDICAO) = 'object')
+```
+Regra (trigger): a variável da regra está na mesma versão do Protocolo, é do tipo B, O ou C, não é o próprio campo, e o valor existe (S/N ou opção da definição). Na gravação do processo, o back confere: campo escondido não é exigido e tem o valor apagado.
+
+**b) Formato de data da empresa** (digitação e impressão)
+
+```sql
+ALTER TABLE Cadastro.INSTITUICAO ADD TP_FORMATO_DATA Char(1) NOT NULL DEFAULT 'B'
+  CONSTRAINT ck_instituicao_formato_data CHECK (TP_FORMATO_DATA IN ('B', 'U', 'I'));
+-- B dd/mm/aaaa · U mm/dd/aaaa · I aaaa-mm-dd
+```
+
+**c) Anexos do fórum juntados ao documento** (`PROCESSO_ANEXOS` já existe; arquivos na subpasta "Anexos" do processo)
+
+```sql
+CREATE TABLE Processos.PROCESSO_DOCUMENTO_ANEXOS
+(
+  ID_PROCESSO_ANEXO UUID NOT NULL,          -- anexo do fórum (só PDF e imagem; conferido pela aplicação)
+  ID_PROTOCOLO_DOCUMENTO UUID NOT NULL,     -- documento ao qual será juntado na emissão
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),
+  ID_USUARIO_INCLUSAO UUID NOT NULL,
+  DT_INCLUSAO Timestamp with time zone NOT NULL,
+  PRIMARY KEY (ID_PROCESSO_ANEXO, ID_PROTOCOLO_DOCUMENTO)
+);
+ALTER TABLE Processos.PROCESSO_DOCUMENTO ADD JS_ANEXOS_JUNTADOS JSONB NULL;  -- o que entrou de fato na emissão (id do anexo, ordem, hash do arquivo)
+```
+Regras (trigger): o anexo é do mesmo processo do documento; a ordem não repete por processo e documento (conferida ao fim da transação, como a ordem do formulário).
+
+**d) Assinatura (níveis 2.1 simples e 2.2 carimbo de tempo OpenTimestamps; 2.3 ICP-Brasil depois)**
+
+Camadas: o **modelo do documento** declara as assinaturas ("Gerente", "Direção"…); o **fluxo** diz qual etapa assina cada uma; o **espaço** do PDF mostra a assinatura; o **processo** guarda o registro de cada assinatura.
+
+```sql
+-- Assinatura do usuário (perfil pessoal)
+CREATE TABLE Cadastro.USUARIO_ASSINATURAS
+(
+  ID_USUARIO_SISTEMA UUID NOT NULL,
+  DS_EXTENSO Varchar(120) NOT NULL CHECK (BTRIM(DS_EXTENSO) <> ''),
+  DS_RUBRICA Varchar(40) NOT NULL CHECK (BTRIM(DS_RUBRICA) <> ''),
+  CD_FONTE Varchar(40) NOT NULL,                 -- fonte manuscrita do catálogo do sistema
+  DT_ALTERACAO Timestamp with time zone NOT NULL,
+  DT_ULTIMA_SENHA Timestamp with time zone NULL, -- para a confirmação "senha uma vez por dia"
+  PRIMARY KEY (ID_USUARIO_SISTEMA)
+);
+
+-- Assinaturas previstas no modelo do documento
+CREATE TABLE Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS
+(
+  ID_ASSINATURA UUID NOT NULL,
+  ID_PROTOCOLO_DOCUMENTO_VERSAO UUID NOT NULL,
+  DS_ROTULO Varchar(60) NOT NULL CHECK (BTRIM(DS_ROTULO) <> ''),   -- "Gerente"
+  NR_ORDEM Smallint NOT NULL CHECK (NR_ORDEM > 0),                -- ordem na página de registro
+  TP_NIVEL Char(1) NOT NULL CHECK (TP_NIVEL IN ('S', 'T')),       -- S simples; T carimbo de tempo (Q qualificada, no futuro)
+  TP_CONFIRMACAO Char(1) NOT NULL CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')), -- L vale o login; S senha sempre; D senha uma vez por dia
+  PRIMARY KEY (ID_ASSINATURA)
+);
+
+-- Qual etapa assina cada assinatura (por versão do Protocolo)
+CREATE TABLE Processos.PROTOCOLO_ETAPA_ASSINATURAS
+(
+  ID_PROTOCOLO_ETAPA UUID NOT NULL,
+  ID_ASSINATURA UUID NOT NULL,
+  PRIMARY KEY (ID_PROTOCOLO_ETAPA, ID_ASSINATURA)
+);
+-- Publicação: cada assinatura dos documentos da versão é atribuída a exatamente uma etapa E.
+
+-- O espaço do PDF pode mostrar uma assinatura
+ALTER TABLE Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS ADD ID_ASSINATURA UUID NULL;
+-- ck_pdf_campo_origem passa a: no máximo um entre ID_VARIAVEL, ID_ATRIBUTO e ID_ASSINATURA
+-- JS_APRESENTACAO do espaço de assinatura: {"forma":"extenso|rubrica","data":true,"nome":true}
+
+-- Registro de cada assinatura no processo (imutável, salvo o carimbo e a invalidação)
+CREATE TABLE Processos.PROCESSO_ASSINATURAS
+(
+  ID_PROCESSO_ASSINATURA UUID NOT NULL,
+  ID_PROCESSO UUID NOT NULL,
+  ID_PROCESSO_ETAPA UUID NOT NULL,
+  ID_ASSINATURA UUID NOT NULL,
+  ID_USUARIO_SISTEMA UUID NOT NULL,
+  DT_ASSINATURA Timestamp with time zone NOT NULL,
+  DS_IP Varchar(45) NOT NULL,
+  DS_AGENTE Text NULL,
+  TP_NIVEL Char(1) NOT NULL CHECK (TP_NIVEL IN ('S', 'T')),
+  TP_CONFIRMACAO Char(1) NOT NULL CHECK (TP_CONFIRMACAO IN ('L', 'S', 'D')),
+  DS_NOME_ASSINANTE Varchar(200) NOT NULL,      -- cópia do momento
+  DS_TEXTO_ASSINATURA Varchar(120) NOT NULL,    -- extenso ou rubrica usado
+  CD_FONTE Varchar(40) NOT NULL,
+  JS_DADOS JSONB NOT NULL,                      -- campos e valores DAQUELE documento, forma canônica
+  CD_HASH Char(64) NOT NULL,                    -- SHA-256 de JS_DADOS canônico + assinante + data
+  BL_CARIMBO Bytea NULL,                        -- prova OpenTimestamps (.ots)
+  TP_SITUACAO_CARIMBO Char(1) NULL CHECK (TP_SITUACAO_CARIMBO IS NULL OR TP_SITUACAO_CARIMBO IN ('P', 'C', 'E')), -- pendente, confirmado, erro
+  DT_CONFIRMACAO_CARIMBO Timestamp with time zone NULL,
+  DT_INVALIDACAO Timestamp with time zone NULL, -- p. ex. a etapa voltou e foi refeita
+  PRIMARY KEY (ID_PROCESSO_ASSINATURA),
+  CONSTRAINT ck_assinatura_carimbo CHECK ((TP_NIVEL = 'S' AND TP_SITUACAO_CARIMBO IS NULL) OR (TP_NIVEL = 'T' AND TP_SITUACAO_CARIMBO IS NOT NULL))
+);
+CREATE UNIQUE INDEX AssinaturaValidaPorProcesso ON Processos.PROCESSO_ASSINATURAS (ID_PROCESSO, ID_ASSINATURA) WHERE DT_INVALIDACAO IS NULL;
+
+-- Verificação pública do documento emitido (QR code da página de registro)
+ALTER TABLE Processos.PROCESSO_DOCUMENTO ADD CD_VERIFICACAO Varchar(32) NULL UNIQUE;
+```
+
+**Sem banco (JSON ou aplicação):** regra do X no espaço (`JS_APRESENTACAO`: mostrar valor ou marcar X quando é/contém opção; função única no back para PDF, HTML e Word); fundo opaco do espaço (`JS_APRESENTACAO`); tipo Data liberado na tela do PDF; data automática na definição da variável (`JS_DEFINICAO`); prévia do processo com marca d'água "PRÉVIA — documento em preenchimento" (não grava); fontes manuscritas embutidas no PDF.
+
+**Regra fixada (Carlos, 22/12/2026):** o acesso aos processos vem só de participar (iniciar, executar, gestor, convidado) e o documento emitido, das permissões da pasta. **Ser autor do Protocolo não dá acesso aos dados dos processos.** O modelador decide o que é sensível; o sistema dá as ferramentas.
+
+**Depois (fora do FORM 1173):** etapa reservada (sem prévia, fórum e anexos); pasta por documento; juntar um documento a outro; visibilidade de anexos; "Substituir PDF" mantendo os espaços; código e revisão no modelo do documento; nível 2.3 (ICP-Brasil).
+
+**e) Código estável da etapa** (Carlos, 22/12/2026) — permite à data automática apontar para "a conclusão da etapa `gerente`" através das versões, e liga as versões entre si para relatórios por etapa.
+
+```sql
+ALTER TABLE Processos.PROTOCOLOS_ETAPAS ADD CD_ETAPA Varchar(40) NULL;   -- o ajuste preenche e depois torna NOT NULL
+-- mesmo padrão que a tela usa para o código das variáveis (minúsculas, dígitos e _), começando por letra
+CONSTRAINT ck_etapa_codigo CHECK (CD_ETAPA ~ '^[a-z][a-z0-9_]{0,39}$')
+CREATE UNIQUE INDEX EtapaPorCodigo ON Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_VERSAO, CD_ETAPA);
+```
+- Preenchimento das etapas existentes: a partir do título, sem acento, em minúsculas, com `_`. Se repetir na mesma versão, numera (`gerente_2`).
+- Gerado ao criar a etapa e **copiado** ao criar uma nova versão. **Não muda** quando a etapa é renomeada; o modelador pode editá-lo no rascunho.
+- Data automática: bases "data atual", "abertura do processo" e "conclusão da etapa `<CD_ETAPA>`", mais N dias corridos (em `JS_DEFINICAO`). Na execução, a etapa é procurada pelo código dentro da versão do processo. Se não existir nessa versão, o campo fica vazio. Se a etapa ainda não foi concluída, também.
+- Publicação: uma data automática que aponta para um código inexistente na versão é recusada.
+
 ## 6. Ordem sugerida das migrações
 
 | Etapa | Mudanças | Por quê nesta ordem |
@@ -615,3 +751,5 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.18 | 12/12/2026 | M-17 decidido e no banco (PDF: `DS_CAMPO_PDF`, espaço sem campo no rascunho; Word: `PROTOCOLO_DOCUMENTO_DOCX`, `PROTOCOLO_DOCUMENTO_DOCX_CAMPOS`; `TP_MODELO` H/P/W). M-01: lados da etapa (`PROTOCOLOS_ETAPAS.TP_LADO_ENTRADA`, `TP_LADO_SAIDA`). |
 | 1.19 | 14/12/2026 | Integração com o ERP (MVP): consulta = código + uma chave → JSON; cache em `Cadastro.INTEGRACAO_CACHE` (PostgreSQL, antes MongoDB), validade definida pelo ERP; campo preenchido pelo ERP configurado em `JS_DEFINICAO`. |
 | 1.20 | 15/12/2026 | M-04: container no formulário (`FORMULARIO_ELEMENTOS` tipo C com `TP_DIVISAO`; `FORMULARIO_VARIAVEIS.ID_ELEMENTO_PAI` e `TP_LADO`, `NR_ORDEM` nulo no container). Painel e Texto são os nomes na tela para S e T. |
+| 1.21 | 22/12/2026 | M-18 proposto: condição simples no campo do formulário, formato de data da empresa, anexos juntados ao documento, assinatura (perfil, previstas no modelo, etapa que assina, espaço, registro com hash e carimbo OpenTimestamps), código de verificação do documento, código estável da etapa (`CD_ETAPA`). Regra: autor do Protocolo não acessa dados dos processos. |
+| 1.22 | 23/12/2026 | M-18 aprovado e conferido com o CASE: `PESSOAS_ASSINATURAS` por pessoa; `PROCESSO_ASSINATURAS` com `ID_PESSOA`, extenso e rubrica; `CD_ETAPA` NOT NULL com geração pelo título. Scripts oficiais, `ajustes/2026-12-23-adequar-form1173.sql` e `testes/testar-form1173.sql` (57/57). |

@@ -75,6 +75,15 @@ public final class PdfProcessoRenderer {
 			throw new ArgousFormsApiException( 409, "CAMPO_MODELO_INVALIDO", "Um campo do modelo não cabe na página PDF." );
 		}
 		String valor = campo.valor() == null ? "" : campo.valor();
+		if( "O".equals( estilo.optString( "fundo", "T" ) ) ) {
+			float xFundo = area.getLowerLeftX() + campo.x();
+			float yFundo = area.getUpperRightY() - campo.y() - campo.altura();
+			try ( PDPageContentStream fundo = new PDPageContentStream( documento, pagina, PDPageContentStream.AppendMode.APPEND, true, true ) ) {
+				fundo.setNonStrokingColor( 1f, 1f, 1f );
+				fundo.addRect( xFundo, yFundo, campo.largura(), campo.altura() );
+				fundo.fill();
+			}
+		}
 		if( valor.isEmpty() ) return;
 		PDType1Font fonte = fonte( estilo );
 		String excesso = estilo.optString( "excesso", "REDUZIR" );

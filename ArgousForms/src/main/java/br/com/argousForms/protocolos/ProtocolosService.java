@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.text.Normalizer;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Logger;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,6 +29,7 @@ import br.com.argousForms.auth.AutenticacaoLocalService;
 import br.com.argousForms.documentos.DocumentosService;
 import br.com.argousForms.documentos.MongoArmazenamento;
 import br.com.argousForms.processos.FontesWord;
+import br.com.argousForms.processos.ConteudoEspacoDocumento;
 import br.com.argousForms.model.negocio.docs.PastaNegocio;
 import br.com.argousForms.model.negocio.processos.EncaminhamentoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioNegocio;
@@ -100,6 +103,8 @@ import quatro.util.QtData;
 
 public final class ProtocolosService {
 
+	private static final Logger LOG = Logger.getLogger( ProtocolosService.class.getName() );
+
 	private final DocumentosService documentos = new DocumentosService();
 
 	public JSONObject publicar( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo ) throws Exception {
@@ -123,6 +128,7 @@ public final class ProtocolosService {
 				if( numero > Short.MAX_VALUE ) throw new ArgousFormsApiException( 409, "LIMITE_VERSOES", "O Protocolo atingiu o limite de versões." );
 				validarFluxoPublicavel( conexao, idVersao );
 				validarOpcoesPublicaveis( conexao, idVersao );
+				validarDatasConclusaoPublicaveis( conexao, idVersao );
 				if( !existeSql( conexao, "select 1 from Processos.PROTOCOLOS where ID_PROTOCOLO = ? and ID_PASTA is not null", idProtocolo ) ) {
 					throw new ArgousFormsApiException( 409, "PASTA_OBRIGATORIA", "Escolha a pasta do Protocolo antes de publicar." );
 				}
@@ -996,12 +1002,30 @@ public final class ProtocolosService {
 					String foco = itens == null ? vinculo.getTxScriptOnFocus() : textoOpcional( campo.optString( "scriptAoEntrar", "" ) );
 					String mudanca = itens == null ? vinculo.getTxScriptOnChange() : textoOpcional( campo.optString( "scriptAoMudar", "" ) );
 					String saida = itens == null ? vinculo.getTxScriptOnBlur() : textoOpcional( campo.optString( "scriptAoSair", "" ) );
+					String condicao = vinculo.getJsCondicao();
+					if( campo.has( "condicao" ) ) {
+						if( campo.isNull( "condicao" ) ) condicao = null;
+						else if( campo.optJSONObject( "condicao" ) != null ) condicao = campo.getJSONObject( "condicao" ).toString();
+						else throw new ArgousFormsApiException( 400, "CONDICAO_INVALIDA", "A condição do campo deve ser um objeto ou nula." );
+					}
+					if( condicao != null ) {
+						try ( PreparedStatement verificacao = conexao.getConnection().prepareStatement( "select Processos.erro_condicao_campo(?, ?, ?::jsonb)" ) ) {
+							verificacao.setObject( 1, formulario.getIdFormulario() );
+							verificacao.setObject( 2, idVariavel );
+							verificacao.setString( 3, condicao );
+							try ( ResultSet resultado = verificacao.executeQuery() ) {
+								resultado.next();
+								if( resultado.getString( 1 ) != null ) throw new ArgousFormsApiException( 400, "CONDICAO_INVALIDA", resultado.getString( 1 ) );
+							}
+						}
+					}
 					boolean campoAlterado = novoVinculo || !Objects.equals( vinculo.getTpAcesso(), acesso )
 						|| !Objects.equals( vinculo.getTpApresentacao(), apresentacao ) || !Objects.equals( vinculo.isSnObrigatoria(), campo.optBoolean( "obrigatorio", false ) )
 						|| !Objects.equals( vinculo.getDsNomeAlternativo(), novoNome ) || !Objects.equals( vinculo.getDsTextoAjuda(), novaAjuda )
 						|| !Objects.equals( vinculo.getNrOrdem(), novaOrdem ) || !Objects.equals( vinculo.getIdElementoPai(), novoPai )
 						|| !Objects.equals( vinculo.getTpLado(), novoLado ) || !Objects.equals( vinculo.getTxScriptOnFocus(), foco )
-						|| !Objects.equals( vinculo.getTxScriptOnChange(), mudanca ) || !Objects.equals( vinculo.getTxScriptOnBlur(), saida );
+						|| !Objects.equals( vinculo.getTxScriptOnChange(), mudanca ) || !Objects.equals( vinculo.getTxScriptOnBlur(), saida )
+						|| !Objects.equals( vinculo.getJsCondicao(), condicao );
 					vinculo.setTpAcesso( acesso );
 					vinculo.setTpApresentacao( apresentacao );
 					vinculo.setSnObrigatoria( campo.optBoolean( "obrigatorio", false ) );
@@ -1010,6 +1034,7 @@ public final class ProtocolosService {
 					vinculo.setNrOrdem( novaOrdem );
 					vinculo.setIdElementoPai( novoPai );
 					vinculo.setTpLado( novoLado );
+					vinculo.setJsCondicao( condicao );
 					if( itens != null ) {
 						vinculo.setTxScriptOnFocus( foco );
 						vinculo.setTxScriptOnChange( mudanca );
@@ -1651,6 +1676,182 @@ public final class ProtocolosService {
 		}
 	}
 
+	public JSONObject atualizarGeometriaEspacosPdf( String hashSessao, UUID idProtocolo, UUID idVersao, UUID idModelo,
+		UUID idModeloVersao, JSONArray campos ) throws Exception {
+
+		if( campos == null || campos.length() == 0 || campos.length() > 500 ) throw new ArgousFormsApiException( 400, "CAMPOS_INVALIDOS", "Informe de 1 a 500 espaços PDF." );
+		long inicio = System.nanoTime();
+		JSONArray gravados = new JSONArray();
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				confirmarEdicaoRapidaPdf( conexao, hashSessao, idProtocolo, idVersao, idModelo, idModeloVersao );
+				long autorizado = System.nanoTime();
+				Set<UUID> recebidos = new HashSet<>();
+				for( int indice = 0; indice < campos.length(); indice++ ) {
+					JSONObject campo = campos.optJSONObject( indice );
+					if( campo == null ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "Informe um espaço PDF válido." );
+					UUID idCampo;
+					try { idCampo = UUID.fromString( campo.getString( "idCampo" ) ); }
+					catch ( Exception e ) { throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "Informe o identificador do espaço PDF." ); }
+					if( !recebidos.add( idCampo ) ) throw new ArgousFormsApiException( 400, "CAMPO_REPETIDO", "O mesmo espaço foi informado duas vezes." );
+					for( Iterator<?> chaves = campo.keys(); chaves.hasNext(); ) if( !Set.of( "idCampo", "x", "y", "largura", "altura" ).contains( chaves.next() ) ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "A gravação rápida aceita apenas posição e tamanho." );
+					boolean posicao = campo.has( "x" ) && campo.has( "y" );
+					boolean tamanho = campo.has( "largura" ) && campo.has( "altura" );
+					if( campo.has( "x" ) != campo.has( "y" ) || campo.has( "largura" ) != campo.has( "altura" ) || !posicao && !tamanho ) throw new ArgousFormsApiException( 400, "DIMENSAO_INVALIDA", "Informe posição ou tamanho em pares." );
+					String atualizacao = posicao && tamanho ? "VL_POS_X = ?, VL_POS_Y = ?, VL_LARGURA = ?, VL_ALTURA = ?"
+						: posicao ? "VL_POS_X = ?, VL_POS_Y = ?" : "VL_LARGURA = ?, VL_ALTURA = ?";
+					String sql = "update Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS set " + atualizacao
+						+ " where ID_PDF_CAMPO = ? and ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and DS_CAMPO_PDF is null "
+						+ "returning VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA";
+					try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( sql ) ) {
+						int parametro = 1;
+						if( posicao ) { alteracao.setBigDecimal( parametro++, numeroCampoPdf( campo, "x", false ) ); alteracao.setBigDecimal( parametro++, numeroCampoPdf( campo, "y", false ) ); }
+						if( tamanho ) { alteracao.setBigDecimal( parametro++, numeroCampoPdf( campo, "largura", true ) ); alteracao.setBigDecimal( parametro++, numeroCampoPdf( campo, "altura", true ) ); }
+						alteracao.setObject( parametro++, idCampo );
+						alteracao.setObject( parametro, idModeloVersao );
+						try ( ResultSet linha = alteracao.executeQuery() ) {
+							if( !linha.next() ) throw new ArgousFormsApiException( 404, "CAMPO_NAO_ENCONTRADO", "Espaço PDF indisponível para edição." );
+							gravados.put( new JSONObject().put( "id", idCampo.toString() ).put( "x", linha.getBigDecimal( 1 ) )
+								.put( "y", linha.getBigDecimal( 2 ) ).put( "largura", linha.getBigDecimal( 3 ) ).put( "altura", linha.getBigDecimal( 4 ) ) );
+						}
+					}
+				}
+				long alterado = System.nanoTime();
+				conexao.commit();
+				LOG.info( "SALVAR_GEOMETRIA_ESPACOS_PDF: autorizacao=" + ( autorizado - inicio ) / 1_000_000
+					+ " ms, gravacao=" + ( alterado - autorizado ) / 1_000_000 + " ms, commit="
+					+ ( System.nanoTime() - alterado ) / 1_000_000 + " ms, elementos=" + campos.length() );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+		return new JSONObject().put( "idModelo", idModelo.toString() ).put( "campos", gravados );
+	}
+
+	public JSONObject incluirEspacoPdf( String hashSessao, UUID idProtocolo, UUID idVersao, UUID idModelo,
+		UUID idModeloVersao, JSONObject informado ) throws Exception {
+
+		if( informado == null ) throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "Informe o espaço PDF." );
+		for( Iterator<?> chaves = informado.keys(); chaves.hasNext(); ) {
+			if( !Set.of( "pagina", "x", "y", "largura", "altura", "apresentacao", "idVariavel", "idAtributo", "campoPdf" ).contains( chaves.next() ) ) {
+				throw new ArgousFormsApiException( 400, "CAMPO_INVALIDO", "O espaço PDF contém um atributo não aceito nesta operação." );
+			}
+		}
+		long inicio = System.nanoTime();
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				confirmarEdicaoRapidaPdf( conexao, hashSessao, idProtocolo, idVersao, idModelo, idModeloVersao );
+				long autorizado = System.nanoTime();
+				if( informado.has( "campoPdf" ) && !informado.isNull( "campoPdf" ) ) throw new ArgousFormsApiException( 400, "CAMPO_PDF_NATIVO", "Não é possível criar um campo nativo do PDF nesta operação." );
+				int pagina = informado.optInt( "pagina" );
+				if( pagina < 1 || pagina > Short.MAX_VALUE ) throw new ArgousFormsApiException( 400, "PAGINA_INVALIDA", "Informe uma página válida." );
+				UUID idVariavel = null;
+				if( informado.has( "idVariavel" ) && !informado.isNull( "idVariavel" ) ) {
+					try { idVariavel = UUID.fromString( informado.getString( "idVariavel" ) ); }
+					catch ( Exception e ) { throw new ArgousFormsApiException( 400, "VARIAVEL_INVALIDA", "Escolha uma variável válida." ); }
+				}
+				Integer idAtributo = null;
+				if( informado.has( "idAtributo" ) && !informado.isNull( "idAtributo" ) ) {
+					Object valor = informado.opt( "idAtributo" );
+					if( !( valor instanceof Integer numero ) || numero <= 0 ) throw new ArgousFormsApiException( 400, "ATRIBUTO_INVALIDO", "Escolha um dado da instituição válido." );
+					idAtributo = numero;
+				}
+				if( idVariavel != null && idAtributo != null ) throw new ArgousFormsApiException( 400, "REFERENCIA_INVALIDA", "Escolha uma única origem para o espaço." );
+				if( idVariavel != null && !variavelDaVersao( conexao, idVersao.toString(), idVariavel ) ) throw new ArgousFormsApiException( 400, "VARIAVEL_INVALIDA", "A variável não pertence ao rascunho." );
+				if( idAtributo != null && !variavelInstituicaoAtiva( conexao, idAtributo ) ) throw new ArgousFormsApiException( 400, "ATRIBUTO_INATIVO", "O dado da instituição está indisponível." );
+				ProtocoloDocumentoPdfCampo campo = new ProtocoloDocumentoPdfCampo();
+				campo.setIdProtocoloDocumentoVersao( idModeloVersao );
+				campo.setIdVariavel( idVariavel );
+				campo.setIdAtributo( idAtributo );
+				campo.setNrPagina( pagina );
+				campo.setVlPosX( numeroCampoPdf( informado, "x", false ) );
+				campo.setVlPosY( numeroCampoPdf( informado, "y", false ) );
+				campo.setVlLargura( numeroCampoPdf( informado, "largura", true ) );
+				campo.setVlAltura( numeroCampoPdf( informado, "altura", true ) );
+				campo.setJsApresentacao( apresentacaoCampoPdf( informado ) );
+				validarConteudoCampoPdf( conexao, idVersao, campo );
+				new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).insere();
+				long gravado = System.nanoTime();
+				conexao.commit();
+				LOG.info( "INCLUIR_ESPACO_PDF: autorizacao=" + ( autorizado - inicio ) / 1_000_000
+					+ " ms, gravacao=" + ( gravado - autorizado ) / 1_000_000 + " ms, commit="
+					+ ( System.nanoTime() - gravado ) / 1_000_000 + " ms" );
+				return new JSONObject().put( "campo", new JSONObject().put( "id", campo.getIdPdfCampo().toString() )
+					.put( "idVariavel", idVariavel == null ? JSONObject.NULL : idVariavel.toString() )
+					.put( "idAtributo", idAtributo == null ? JSONObject.NULL : idAtributo ).put( "pagina", pagina )
+					.put( "x", campo.getVlPosX() ).put( "y", campo.getVlPosY() ).put( "largura", campo.getVlLargura() )
+					.put( "altura", campo.getVlAltura() ).put( "campoPdf", JSONObject.NULL )
+					.put( "apresentacao", new JSONObject( campo.getJsApresentacao() ) ) );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	public JSONObject excluirEspacoPdf( String hashSessao, UUID idProtocolo, UUID idVersao, UUID idModelo,
+		UUID idModeloVersao, UUID idCampo ) throws Exception {
+
+		long inicio = System.nanoTime();
+		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
+			conexao.beginTransaction();
+			try {
+				confirmarEdicaoRapidaPdf( conexao, hashSessao, idProtocolo, idVersao, idModelo, idModeloVersao );
+				long autorizado = System.nanoTime();
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select 1 from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PDF_CAMPO = ? and ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and DS_CAMPO_PDF is null" ) ) {
+					consulta.setObject( 1, idCampo );
+					consulta.setObject( 2, idModeloVersao );
+					try ( ResultSet linha = consulta.executeQuery() ) { if( !linha.next() ) throw new ArgousFormsApiException( 404, "CAMPO_NAO_ENCONTRADO", "Espaço PDF indisponível para exclusão." ); }
+				}
+				ProtocoloDocumentoPdfCampo campo = new ProtocoloDocumentoPdfCampo();
+				campo.setIdPdfCampo( idCampo );
+				new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).exclui();
+				long excluido = System.nanoTime();
+				conexao.commit();
+				LOG.info( "EXCLUIR_ESPACO_PDF: autorizacao=" + ( autorizado - inicio ) / 1_000_000
+					+ " ms, gravacao=" + ( excluido - autorizado ) / 1_000_000 + " ms, commit="
+					+ ( System.nanoTime() - excluido ) / 1_000_000 + " ms" );
+				return new JSONObject().put( "idCampo", idCampo.toString() );
+			} catch ( Exception e ) {
+				if( conexao.inTransaction() ) conexao.rollback();
+				throw e;
+			}
+		}
+	}
+
+	private void confirmarEdicaoRapidaPdf( Conexao conexao, String hashSessao, UUID idProtocolo, UUID idVersao,
+		UUID idModelo, UUID idModeloVersao ) throws Exception {
+
+		String sql = "update Processos.PROTOCOLO_VERSOES v set DT_ALTERACAO = ? "
+			+ "from Processos.PROTOCOLOS p, Cadastro.HISTORICO_LOGINS h "
+			+ "join Cadastro.USUARIO_ORIGENS_LOGIN origem on origem.ID_USUARIO_ORIGEM_LOGIN = h.ID_USUARIO_ORIGEM_LOGIN "
+			+ "join Cadastro.USUARIOS_SISTEMA usuario on usuario.ID_USUARIO_SISTEMA = origem.ID_USUARIO_SISTEMA "
+			+ "join Cadastro.ORIGENS_LOGIN tipo on tipo.ID_ORIGEM_LOGIN = origem.ID_ORIGEM_LOGIN "
+			+ "where v.ID_PROTOCOLO_VERSAO = ? and v.ID_PROTOCOLO = ? and p.ID_PROTOCOLO = v.ID_PROTOCOLO "
+			+ "and p.ID_USUARIO_CRIADOR = usuario.ID_USUARIO_SISTEMA and v.ID_USUARIO_RESPONSAVEL = usuario.ID_USUARIO_SISTEMA "
+			+ "and v.NR_VERSAO = -1 and v.TP_SITUACAO = 'R' "
+			+ "and h.CD_BEARER_SHA256 = ? and h.DT_VALIDADE > CURRENT_TIMESTAMP and h.DT_REVOGACAO is null "
+			+ "and origem.SN_EMAIL_VERIFICADO = true and origem.DT_REVOGACAO is null and usuario.DT_EXCLUSAO is null "
+			+ "and tipo.CD_ORIGEM = 1 and tipo.SN_ATIVA = true and tipo.DT_EXCLUSAO is null "
+			+ "and exists (select 1 from Processos.PROTOCOLO_VERSAO_DOCUMENTOS vd "
+			+ "join Processos.PROTOCOLO_DOCUMENTO_VERSOES dv on dv.ID_PROTOCOLO_DOCUMENTO_VERSAO = vd.ID_PROTOCOLO_DOCUMENTO_VERSAO "
+			+ "join Processos.PROTOCOLO_DOCUMENTO_PDF pdf on pdf.ID_PROTOCOLO_DOCUMENTO_VERSAO = dv.ID_PROTOCOLO_DOCUMENTO_VERSAO "
+			+ "where vd.ID_PROTOCOLO_VERSAO = v.ID_PROTOCOLO_VERSAO and vd.ID_PROTOCOLO_DOCUMENTO = ? "
+			+ "and vd.ID_PROTOCOLO_DOCUMENTO_VERSAO = ? and dv.TP_MODELO = 'P')";
+		try ( PreparedStatement alteracao = conexao.getConnection().prepareStatement( sql ) ) {
+			alteracao.setTimestamp( 1, Timestamp.from( Instant.now() ) );
+			alteracao.setObject( 2, idVersao );
+			alteracao.setObject( 3, idProtocolo );
+			alteracao.setString( 4, hashSessao );
+			alteracao.setObject( 5, idModelo );
+			alteracao.setObject( 6, idModeloVersao );
+			if( alteracao.executeUpdate() != 1 ) throw new ArgousFormsApiException( 409, "GRAVACAO_INDISPONIVEL", "Sessão, rascunho ou modelo PDF indisponível para edição." );
+		}
+	}
+
 	public JSONObject salvarCamposPdf( AutenticacaoLocalService.Usuario usuario, UUID idProtocolo, UUID idModelo, JSONArray campos ) throws Exception {
 
 		exigirCriador( usuario );
@@ -1707,6 +1908,7 @@ public final class ProtocolosService {
 					campo.setVlLargura( numeroCampoPdf( informado, "largura", true ) );
 					campo.setVlAltura( numeroCampoPdf( informado, "altura", true ) );
 						campo.setJsApresentacao( apresentacaoCampoPdf( informado ) );
+						validarConteudoCampoPdf( conexao, UUID.fromString( idRascunho ), campo );
 					novos.add( campo );
 				}
 				excluirCamposPdf( conexao, idVersaoModelo );
@@ -1753,10 +1955,12 @@ public final class ProtocolosService {
 						JSONObject completa = new JSONObject( campo.getJsApresentacao() );
 						for( Iterator<String> chaves = parcial.keys(); chaves.hasNext(); ) {
 							String chave = chaves.next();
-							completa.put( chave, parcial.get( chave ) );
+							if( "conteudo".equals( chave ) && parcial.isNull( chave ) ) completa.remove( chave );
+							else completa.put( chave, parcial.get( chave ) );
 						}
 						campo.setJsApresentacao( apresentacaoCampoPdf( new JSONObject().put( "apresentacao", completa ) ) );
 					}
+					validarConteudoCampoPdf( conexao, idRascunho, campo );
 					new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).altera();
 					resultado.put( new JSONObject().put( "id", idCampo.toString() )
 						.put( "x", campo.getVlPosX() ).put( "y", campo.getVlPosY() )
@@ -2104,6 +2308,7 @@ public final class ProtocolosService {
 		if( exemplos.length() > 500 ) throw new ArgousFormsApiException( 400, "EXEMPLOS_INVALIDOS", "Envie até 500 valores de exemplo." );
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			UUID idRascunho = UUID.fromString( exigirRascunho( conexao, usuario.idUsuario(), idProtocolo ) );
+			String formatoData = br.com.argousForms.processos.FormatoDataInstituicao.consultar( conexao );
 			UUID idVersao;
 			UUID idArquivo;
 			String tipo;
@@ -2132,7 +2337,7 @@ public final class ProtocolosService {
 					consulta.setObject( 1, idRascunho );
 					consulta.setObject( 2, idVersao );
 					try ( ResultSet linhas = consulta.executeQuery() ) {
-						while( linhas.next() ) valores.put( linhas.getString( "DS_MARCA" ), exemplo( exemplos, linhas.getString( "ID_DOCX_CAMPO" ), exemploDaOrigem( linhas, "Exemplo" ) ) );
+						while( linhas.next() ) valores.put( linhas.getString( "DS_MARCA" ), exemplo( exemplos, linhas.getString( "ID_DOCX_CAMPO" ), exemploDaOrigem( linhas, "Exemplo", formatoData ) ) );
 					}
 				}
 				try ( MongoArmazenamento mongo = new MongoArmazenamento( contexto ) ) {
@@ -2156,7 +2361,16 @@ public final class ProtocolosService {
 						String sugerido = "SIM_NAO".equals( estilo.optString( "tipoOrigem" ) ) ? "Sim" : "Exemplo";
 						JSONArray opcoes = estilo.optJSONArray( "opcoesOrigem" );
 						if( opcoes != null && opcoes.length() > 0 ) sugerido = opcoes.optString( 0, sugerido );
-						campos.add( new br.com.argousForms.processos.PdfProcessoRenderer.Campo( linhas.getInt( "NR_PAGINA" ), linhas.getFloat( "VL_POS_X" ), linhas.getFloat( "VL_POS_Y" ), linhas.getFloat( "VL_LARGURA" ), linhas.getFloat( "VL_ALTURA" ), exemplo( exemplos, linhas.getString( "ID_PDF_CAMPO" ), exemploDaOrigem( linhas, sugerido ) ), estilo, linhas.getString( "DS_CAMPO_PDF" ) ) );
+						String idCampo = linhas.getString( "ID_PDF_CAMPO" );
+						String valor = exemplo( exemplos, idCampo, exemploDaOrigem( linhas, sugerido, formatoData ) );
+						if( estilo.has( "conteudo" ) ) {
+							String bruto = exemplos.has( idCampo ) && !exemplos.isNull( idCampo ) ? exemplos.get( idCampo ).toString() : "";
+							String definicao = linhas.getString( "JS_DEFINICAO" );
+							if( bruto.isEmpty() && definicao != null ) bruto = new JSONObject( definicao ).optString( "valorExemplo", "" );
+							Object codigos = "C".equals( linhas.getString( "TP_DADO" ) ) ? codigosExemplo( bruto ) : codigoExemplo( bruto, linhas.getString( "TP_DADO" ) );
+							valor = ConteudoEspacoDocumento.apresentar( valor, codigos, estilo );
+						}
+						campos.add( new br.com.argousForms.processos.PdfProcessoRenderer.Campo( linhas.getInt( "NR_PAGINA" ), linhas.getFloat( "VL_POS_X" ), linhas.getFloat( "VL_POS_Y" ), linhas.getFloat( "VL_LARGURA" ), linhas.getFloat( "VL_ALTURA" ), valor, estilo, linhas.getString( "DS_CAMPO_PDF" ) ) );
 					}
 				}
 			}
@@ -2164,7 +2378,7 @@ public final class ProtocolosService {
 		}
 	}
 
-	private String exemploDaOrigem( ResultSet linha, String sugerido ) throws Exception {
+	private String exemploDaOrigem( ResultSet linha, String sugerido, String formatoData ) throws Exception {
 
 		String valorInstituicao = linha.getString( "VL_ATRIBUTO" );
 		if( valorInstituicao != null && !valorInstituicao.isEmpty() ) return valorInstituicao;
@@ -2174,10 +2388,33 @@ public final class ProtocolosService {
 			Object exemplo = definicao.opt( "valorExemplo" );
 			if( exemplo instanceof String texto && !texto.isEmpty() ) {
 				if( "S".equals( linha.getString( "TP_DADO" ) ) ) return br.com.argousForms.processos.DocumentoPdfProcessoService.formatarMascara( texto, definicao.optJSONObject( "texto" ) );
+				if( "D".equals( linha.getString( "TP_DADO" ) ) ) return br.com.argousForms.processos.FormatoDataInstituicao.formatar( texto, formatoData );
 				return texto;
 			}
 		}
 		return "B".equals( linha.getString( "TP_DADO" ) ) ? "Sim" : sugerido;
+	}
+
+	private Object codigoExemplo( String valor, String tipo ) {
+
+		if( !"B".equals( tipo ) ) return valor.isEmpty() ? null : valor;
+		if( "Sim".equalsIgnoreCase( valor ) || "true".equalsIgnoreCase( valor ) || "S".equalsIgnoreCase( valor ) ) return "S";
+		if( "Não".equalsIgnoreCase( valor ) || "Nao".equalsIgnoreCase( valor ) || "false".equalsIgnoreCase( valor ) || "N".equalsIgnoreCase( valor ) ) return "N";
+		return null;
+	}
+
+	private List<String> codigosExemplo( String valor ) {
+
+		if( valor.isBlank() ) return List.of();
+		if( valor.startsWith( "[" ) ) {
+			try {
+				JSONArray lista = new JSONArray( valor );
+				List<String> codigos = new ArrayList<>();
+				for( int i = 0; i < lista.length(); i++ ) codigos.add( lista.getString( i ) );
+				return codigos;
+			} catch ( Exception ignorada ) { return List.of(); }
+		}
+		return java.util.Arrays.stream( valor.split( "," ) ).map( String::strip ).filter( item -> !item.isEmpty() ).toList();
 	}
 
 	private String exemplo( JSONObject exemplos, String idCampo, String sugerido ) throws Exception {
@@ -2364,6 +2601,7 @@ public final class ProtocolosService {
 		if( criar != null ) idVariavel = criarVariavelDocumento( conexao, idProtocolo, idRascunho, campo, criar );
 		campo.setIdVariavel( idVariavel );
 		campo.setIdAtributo( idAtributo );
+		validarConteudoCampoPdf( conexao, idRascunho, campo );
 		new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).altera();
 		resultado.put( new JSONObject().put( "idCampo", campo.getIdPdfCampo().toString() )
 			.put( "idVariavel", idVariavel == null ? JSONObject.NULL : idVariavel.toString() )
@@ -2531,7 +2769,51 @@ public final class ProtocolosService {
 			for( int indice = 0; indice < opcoes.length(); indice++ ) if( !( opcoes.opt( indice ) instanceof String valor ) || valor.length() > 255 ) throw new ArgousFormsApiException( 400, "OPCOES_CAMPO_PDF_INVALIDAS", "Opções do campo PDF inválidas." );
 			validada.put( "opcoesOrigem", opcoes );
 		}
+		if( recebida.has( "fundo" ) ) {
+			Object fundo = recebida.opt( "fundo" );
+			if( !( fundo instanceof String valor ) || !Set.of( "T", "O" ).contains( valor ) ) throw new ArgousFormsApiException( 400, "FUNDO_PDF_INVALIDO", "Escolha fundo transparente ou opaco." );
+			validada.put( "fundo", fundo );
+		}
+		if( recebida.has( "conteudo" ) ) {
+			JSONObject conteudo = recebida.optJSONObject( "conteudo" );
+			if( conteudo == null ) throw new ArgousFormsApiException( 400, "CONTEUDO_PDF_INVALIDO", "A regra de conteúdo deve ser um objeto." );
+			validada.put( "conteudo", conteudo );
+		}
 		return validada.toString();
+	}
+
+	private void validarConteudoCampoPdf( Conexao conexao, UUID idVersao, ProtocoloDocumentoPdfCampo campo ) throws Exception {
+
+		JSONObject apresentacao = new JSONObject( campo.getJsApresentacao() );
+		if( !apresentacao.has( "conteudo" ) ) return;
+		if( campo.getIdVariavel() == null ) throw new ArgousFormsApiException( 400, "CONTEUDO_PDF_INVALIDO", "A marcação exige uma variável do Protocolo." );
+		String sql = "select v.TP_DADO, vv.JS_DEFINICAO from Processos.PROTOCOLO_VERSAO_VARIAVEIS pv "
+			+ "join Processos.PROTOCOLO_VARIAVEIS v on v.ID_VARIAVEL = pv.ID_VARIAVEL "
+			+ "join Processos.PROTOCOLO_VARIAVEL_VERSOES vv on vv.ID_VARIAVEL = pv.ID_VARIAVEL and vv.NR_VERSAO = pv.NR_VERSAO "
+			+ "where pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idVersao );
+			consulta.setObject( 2, campo.getIdVariavel() );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) throw new ArgousFormsApiException( 400, "VARIAVEL_INVALIDA", "A variável não pertence a esta versão do Protocolo." );
+				ConteudoEspacoDocumento.validar( apresentacao, linha.getString( 1 ), new JSONObject( linha.getString( 2 ) ) );
+			}
+		}
+	}
+
+	private void validarDatasConclusaoPublicaveis( Conexao conexao, UUID idVersao ) throws Exception {
+
+		String sql = "select vv.JS_DEFINICAO -> 'origem' ->> 'etapa' as CD_ETAPA from Processos.PROTOCOLO_VERSAO_VARIAVEIS pv "
+			+ "join Processos.PROTOCOLO_VARIAVEL_VERSOES vv on vv.ID_VARIAVEL = pv.ID_VARIAVEL and vv.NR_VERSAO = pv.NR_VERSAO "
+			+ "where pv.ID_PROTOCOLO_VERSAO = ? and vv.JS_DEFINICAO -> 'origem' ->> 'base' = 'CONCLUSAO' "
+			+ "and jsonb_exists(vv.JS_DEFINICAO -> 'origem', 'etapa') and not exists "
+			+ "(select 1 from Processos.PROTOCOLOS_ETAPAS e where e.ID_PROTOCOLO_VERSAO = pv.ID_PROTOCOLO_VERSAO and e.CD_ETAPA = (vv.JS_DEFINICAO -> 'origem' ->> 'etapa')) limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idVersao );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( linha.next() ) throw new ArgousFormsApiException( 409, "ETAPA_DATA_AUSENTE", "A data automática aponta para a etapa '" + linha.getString( 1 ) + "', que não existe nesta versão." );
+			}
+		}
 	}
 
 	private void excluirCamposPdf( Conexao conexao, UUID idVersaoModelo ) throws Exception {
@@ -2726,7 +3008,7 @@ public final class ProtocolosService {
 	private void carregarCampos( Conexao conexao, JSONObject formulario ) throws Exception {
 
 		try ( Query query = new Query( conexao ) ) {
-			query.setSQL( "select ID_VARIAVEL, TP_ACESSO, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, NR_ORDEM, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO "
+			query.setSQL( "select ID_VARIAVEL, TP_ACESSO, SN_OBRIGATORIA, TP_APRESENTACAO, DS_NOME_ALTERNATIVO, DS_TEXTO_AJUDA, NR_ORDEM, TX_SCRIPT_ON_FOCUS, TX_SCRIPT_ON_CHANGE, TX_SCRIPT_ON_BLUR, ID_ELEMENTO_PAI, TP_LADO, JS_CONDICAO "
 				+ "from Processos.FORMULARIO_VARIAVEIS where ID_FORMULARIO = :formulario order by NR_ORDEM nulls last" );
 			query.setParameter( "formulario", formulario.getString( "id" ) );
 			query.executeQuery();
@@ -2745,7 +3027,8 @@ public final class ProtocolosService {
 						.put( "lado", query.getString( "TP_LADO" ) == null ? "" : query.getString( "TP_LADO" ) )
 						.put( "scriptAoEntrar", query.getString( "TX_SCRIPT_ON_FOCUS" ) == null ? "" : query.getString( "TX_SCRIPT_ON_FOCUS" ) )
 						.put( "scriptAoMudar", query.getString( "TX_SCRIPT_ON_CHANGE" ) == null ? "" : query.getString( "TX_SCRIPT_ON_CHANGE" ) )
-						.put( "scriptAoSair", query.getString( "TX_SCRIPT_ON_BLUR" ) == null ? "" : query.getString( "TX_SCRIPT_ON_BLUR" ) );
+						.put( "scriptAoSair", query.getString( "TX_SCRIPT_ON_BLUR" ) == null ? "" : query.getString( "TX_SCRIPT_ON_BLUR" ) )
+						.put( "condicao", query.getString( "JS_CONDICAO" ) == null ? JSONObject.NULL : new JSONObject( query.getString( "JS_CONDICAO" ) ) );
 					formulario.getJSONArray( "campos" ).put( campo );
 					if( idElemento == null ) formulario.getJSONArray( "itens" ).put( new JSONObject().put( "tipo", "campo" ).put( "idVariavel", campo.getString( "idVariavel" ) ).put( "campo", campo ).put( "ordem", ordem ) );
 				} while ( query.next() );

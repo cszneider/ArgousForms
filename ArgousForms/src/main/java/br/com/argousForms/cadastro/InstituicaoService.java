@@ -51,6 +51,8 @@ public final class InstituicaoService {
 			throw new ArgousFormsApiException( 400, "POLITICA_INVALIDA", "Informe a política de destinatários únicos." );
 		}
 		String fuso = textoObrigatorio( dados, "fusoHorario", 64 );
+		String formatoData = dados.has( "formatoData" ) ? dados.optString( "formatoData", "" ) : null;
+		if( formatoData != null && !java.util.Set.of( "B", "U", "I" ).contains( formatoData ) ) throw new ArgousFormsApiException( 400, "FORMATO_DATA_INVALIDO", "Escolha um formato de data válido." );
 		try { ZoneId.of( fuso ); }
 		catch ( ZoneRulesException | IllegalArgumentException e ) {
 			throw new ArgousFormsApiException( 400, "FUSO_INVALIDO", "Informe um fuso horário válido, como America/Sao_Paulo." );
@@ -75,6 +77,7 @@ public final class InstituicaoService {
 				instituicao.setNrTamanhoMaximoArquivoBytes( tamanhoMaximo );
 				instituicao.setSnPermitirDestinatariosUnicos( permitirDestinatarios );
 				instituicao.setCdFusoHorario( fuso );
+				if( formatoData != null ) instituicao.setTpFormatoData( formatoData );
 				instituicao.setDsUrlWebhook( urlPrincipal );
 				instituicao.setDsUrlWebhookAlternativo( urlAlternativa );
 				instituicao.setDsDominiosCssImportacao( dominiosCss );
@@ -99,6 +102,7 @@ public final class InstituicaoService {
 			.put( "tamanhoMaximoArquivoBytes", instituicao.getNrTamanhoMaximoArquivoBytes() )
 			.put( "permitirDestinatariosUnicos", instituicao.isSnPermitirDestinatariosUnicos() )
 			.put( "fusoHorario", instituicao.getCdFusoHorario() )
+			.put( "formatoData", instituicao.getTpFormatoData() )
 			.put( "urlWebhook", instituicao.getDsUrlWebhook() == null ? "" : instituicao.getDsUrlWebhook() )
 			.put( "urlWebhookAlternativo", instituicao.getDsUrlWebhookAlternativo() == null ? "" : instituicao.getDsUrlWebhookAlternativo() )
 			.put( "dominiosCssImportacao", instituicao.getDsDominiosCssImportacao() == null ? "" : instituicao.getDsDominiosCssImportacao() );

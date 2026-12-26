@@ -155,3 +155,15 @@ O desenho específico de cada trigger, seus eventos e a ordem de execução ser�
 `PROCESSO_VARIAVEL_VALORES.ID_USUARIO_ULTIMA_GRAVACAO` permanece `NOT NULL` no export. Foi **recomendado**, mas ainda não aprovado pelo gestor, torná-lo opcional para gravações automáticas por scripts, sem atribuir a um usuário uma escrita feita pelo sistema. A FK para `Cadastro.USUARIOS_SISTEMA` permanece válida em qualquer das opções; não alterar a nulidade antes da decisão.
 
 Também permanece pendente o desenho exato das referências, em `Docs.ARQUIVO_VERSOES`, ao Processo e à etapa que produzirem uma versão de arquivo. A identificação de ambos foi aprovada, mas as colunas e FKs não devem ser inventadas antes de fechar essa parte da modelagem; arquivos enviados diretamente não terão origem em Processo.
+
+## M-18 (23/12/2026): o que fica só nos scripts
+
+Conferido com o DDL do CASE de 23/12/2026. O CASE não guarda estes itens; eles estão em `estrutura/` e `regras/` e não devem ser perdidos num novo export:
+
+- `FORMULARIO_VARIAVEIS`: `ck_formulario_condicao` (`JS_CONDICAO` nulo ou objeto) e a validação da regra (`Processos.erro_condicao_campo`, usada no campo e na publicação).
+- `PROTOCOLO_DOCUMENTO_PDF_CAMPOS`: `ck_pdf_campo_origem` = `num_nonnulls(ID_VARIAVEL, ID_ATRIBUTO, ID_ASSINATURA) <= 1` (no CASE o check saiu da coluna `ID_ATRIBUTO`).
+- `PROCESSO_ASSINATURAS`: `ck_assinatura_carimbo`; índice único parcial `AssinaturaValidaPorProcesso (ID_PROCESSO, ID_ASSINATURA) WHERE DT_INVALIDACAO IS NULL` (retirado do CASE); FK composta `fk_processo_assinatura_etapa_processo (ID_PROCESSO_ETAPA, ID_PROCESSO)` para `PROCESSO_ETAPAS`, como em `PROCESSO_DOCUMENTO`.
+- `PROTOCOLOS_ETAPAS.CD_ETAPA`: trigger `trg_definir_codigo_etapa` gera o código pelo título quando a aplicação não envia.
+- Índice único `DocumentoPorVerificacao` em `PROCESSO_DOCUMENTO (CD_VERIFICACAO)` (no CASE, `UNIQUE` na coluna).
+- Nomes das restrições e FKs novas (`ck_*`, `fk_*`), para os ajustes poderem recriá-las. Ex.: `PROTOCOLO_DOCUMENTO_ASSINATURAS.NR_ORDEM > 0` está no CASE (decisão de 25/12) sem nome; nos scripts chama-se `ck_documento_assinatura_ordem`.
+
