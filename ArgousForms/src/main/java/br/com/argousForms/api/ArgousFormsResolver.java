@@ -311,6 +311,50 @@ public final class ArgousFormsResolver extends HttpServlet {
 			return;
 		}
 
+		if( "CONSULTAR_MINHA_ASSINATURA".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.processos.AssinaturaPerfilService().consultar( usuario ) );
+			return;
+		}
+
+		if( "SALVAR_MINHA_ASSINATURA".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.processos.AssinaturaPerfilService().salvar( usuario,
+				dados.optString( "extenso", "" ), dados.optString( "rubrica", "" ), dados.optString( "fonte", "" ) ) );
+			return;
+		}
+
+		if( "LISTAR_ASSINATURAS_MODELO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.protocolos.AssinaturaModeloService().listar( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ) ) );
+			return;
+		}
+
+		if( "SALVAR_ASSINATURA_MODELO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			UUID idAssinatura = dados.has( "idAssinatura" ) && !dados.isNull( "idAssinatura" ) ? uuidObrigatorio( dados, "idAssinatura" ) : null;
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.protocolos.AssinaturaModeloService().salvar( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), idAssinatura,
+				dados.optString( "rotulo", "" ), dados.optInt( "ordem" ), dados.optString( "nivel", "" ), dados.optString( "confirmacao", "" ) ) );
+			return;
+		}
+
+		if( "VINCULAR_ASSINATURA_ETAPA".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			UUID idEtapa = dados.has( "idEtapa" ) && !dados.isNull( "idEtapa" ) ? uuidObrigatorio( dados, "idEtapa" ) : null;
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.protocolos.AssinaturaModeloService().vincularEtapa( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), uuidObrigatorio( dados, "idAssinatura" ), idEtapa ) );
+			return;
+		}
+
+		if( "REMOVER_ASSINATURA_MODELO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new br.com.argousForms.protocolos.AssinaturaModeloService().remover( usuario,
+				uuidObrigatorio( dados, "idProtocolo" ), uuidObrigatorio( dados, "idModelo" ), uuidObrigatorio( dados, "idAssinatura" ) ) );
+			return;
+		}
+
 		if( "LISTAR_MINHAS_TAREFAS".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, processos.minhasTarefas( usuario ) );
@@ -368,7 +412,8 @@ public final class ArgousFormsResolver extends HttpServlet {
 
 		if( "FINALIZAR_ETAPA_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
-			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().finalizar( usuario, getServletContext(), uuidObrigatorio( dados, "idEtapa" ) ) );
+			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().finalizar( usuario, getServletContext(), uuidObrigatorio( dados, "idEtapa" ),
+				dados.optBoolean( "aceiteAviso", false ), dados.optString( "senha", "" ), request.getRemoteAddr(), request.getHeader( "User-Agent" ) ) );
 			return;
 		}
 

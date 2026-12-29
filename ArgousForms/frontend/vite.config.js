@@ -52,6 +52,30 @@ export default defineConfig(({ mode }) => {
         `${backend.pathname.replace(/\/$/, '')}/arquivo-conteudo`,
       ),
     },
+    '/ArgousForms/verificacao-publica': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/verificacao-publica/,
+        `${backend.pathname.replace(/\/$/, '')}/verificacao-publica`,
+      ),
+    },
+    '/ArgousForms/upload-anexo-processo': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/upload-anexo-processo/,
+        `${backend.pathname.replace(/\/$/, '')}/upload-anexo-processo`,
+      ),
+    },
+    '/ArgousForms/processo-documento-previa': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/processo-documento-previa/,
+        `${backend.pathname.replace(/\/$/, '')}/processo-documento-previa`,
+      ),
+    },
     '/ArgousForms/foto-pessoa': {
       target: backend.origin,
       changeOrigin: true,

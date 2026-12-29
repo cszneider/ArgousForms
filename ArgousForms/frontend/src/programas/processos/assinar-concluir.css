@@ -1,0 +1,16 @@
+/* T45: diálogo "Assinar e concluir" (tela 49c) */
+.assinar-titulo { display: flex; flex-direction: column; gap: 2px; }
+.assinar-titulo > span { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #56655f; }
+.assinar-corpo { display: flex; flex-direction: column; gap: 14px; }
+.assinar-texto { margin: 0; font-size: 14px; line-height: 1.5; color: #3d4f49; }
+.assinar-texto strong { color: #16211d; }
+.assinar-previa { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 18px 10px; border: 1px solid #dce3df; border-radius: 12px; background: #fcfcfb; }
+.assinar-previa > div { flex: 1 1 220px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.assinar-traco { max-width: 100%; padding: 0 12px 2px; border-bottom: 1px solid #16211d; line-height: 1.15; color: #1b2a4a; overflow: hidden; white-space: nowrap; }
+.assinar-previa small { font-size: 12px; }
+.assinar-previa ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #56655f; }
+.assinar-previa b { color: #16211d; }
+.assinar-aviso { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #f1dfab; border-radius: 12px; background: #fff8e6; }
+.assinar-aviso strong { font-size: 13px; color: #5c4a14; }
+.assinar-aviso p { margin: 0; font-size: 13px; line-height: 1.5; color: #4a3c10; }
+.assinar-aviso .MuiFormControlLabel-label { font-size: 14px; font-weight: 600; color: #16211d; }

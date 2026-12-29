@@ -1,0 +1,24 @@
+/* T45: Minha assinatura (tela 49). A fonte é a mesma embutida no PDF (OFL, ver public/fontes/OFL.txt). */
+@font-face { font-family: 'Caveat Brush'; src: url('/ArgousForms/fontes/CaveatBrush.ttf') format('truetype'); font-display: swap; }
+/* Grade própria: o perfil centraliza verticalmente os .MuiStack-root do cartão, o que desalinhava os campos. */
+.assinatura-perfil-campos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+.assinatura-perfil-campos .MuiFormControl-root { margin: 0; }
+@media (max-width: 600px) { .assinatura-perfil-campos { grid-template-columns: 1fr; } }
+.assinatura-perfil-previa { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+.assinatura-perfil-previa > div { flex: 1 1 180px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 16px 18px 12px; border: 1px dashed #c9d4ce; border-radius: 12px; background: #fcfcfb; }
+.assinatura-perfil-previa > div:first-child { flex-grow: 2; }
+.assinatura-perfil-traco { max-width: 100%; padding: 0 12px 2px; border-bottom: 1px solid #16211d; font-size: 32px; line-height: 1.15; color: #1b2a4a; overflow: hidden; white-space: nowrap; }
+.assinatura-perfil-previa small { font-size: 12px; color: #16211d; }
+.assinatura-perfil-previa em { font-style: normal; font-size: 11px; color: #56655f; }
+.assinatura-perfil-rodape { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; }
+.assinatura-perfil-rodape > span { display: flex; align-items: center; gap: 6px; font-size: 14px; color: #3d4f49; }
+.assinatura-perfil-rodape strong { color: #16211d; }
+/* Diálogo "Letra da assinatura" */
+.assinatura-letras { display: flex; flex-direction: column; gap: 14px; }
+.assinatura-letras-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.assinatura-letras-grade button { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 14px 16px 10px; border: 1px solid #dce3df; border-radius: 12px; background: #fff; font: inherit; color: #16211d; text-align: left; cursor: pointer; }
+.assinatura-letras-grade button:hover { border-color: #9fb3aa; }
+.assinatura-letras-grade button.escolhida { border: 2px solid #1f5c4a; background: #f4faf7; padding: 13px 15px 9px; }
+.assinatura-letras-grade button:focus-visible { outline: 2px solid #1f5c4a; outline-offset: 2px; }
+.assinatura-letras-amostra { max-width: 100%; line-height: 1.25; color: #1b2a4a; overflow: hidden; white-space: nowrap; }
+.assinatura-letras-grade small { font-size: 12px; color: #56655f; }

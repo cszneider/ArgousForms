@@ -5,6 +5,9 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
@@ -12,8 +15,11 @@ import jakarta.servlet.ServletContextListener;
 import quatro.sql.PoolDeConexoes;
 import quatro.sql.QtSQLException;
 import quatro.util.ParametrosSistema;
+import br.com.argousForms.processos.CarimboOpenTimestampsService;
 
 public final class ArgousFormsInicializacaoListener implements ServletContextListener {
+
+	private ScheduledExecutorService carimbos;
 
 	@Override
 	public void contextInitialized( ServletContextEvent evento ) {
@@ -45,6 +51,14 @@ public final class ArgousFormsInicializacaoListener implements ServletContextLis
 			if( !ParametrosSistema.isParametrosInicializados() ) {
 				throw new IllegalStateException( "O Quatro não conseguiu carregar os parâmetros do ArgousForms." );
 			}
+			String urlPublica = propriedades.getProperty( "urlBasePublica", "" ).strip();
+			if( !urlPublica.isEmpty() ) evento.getServletContext().setAttribute( "argousforms.urlBasePublica", urlPublica );
+			carimbos = Executors.newSingleThreadScheduledExecutor( tarefa -> {
+				Thread thread = new Thread( tarefa, "argousforms-carimbos" );
+				thread.setDaemon( true );
+				return thread;
+			} );
+			carimbos.scheduleWithFixedDelay( new CarimboOpenTimestampsService(), 1, 15, TimeUnit.MINUTES );
 		} catch ( IOException | RuntimeException e ) {
 			throw new IllegalStateException( "Falha na inicialização do ArgousForms: " + e.getMessage(), e );
 		}
@@ -53,6 +67,7 @@ public final class ArgousFormsInicializacaoListener implements ServletContextLis
 	@Override
 	public void contextDestroyed( ServletContextEvent evento ) {
 
+		if( carimbos != null ) carimbos.shutdownNow();
 		try {
 			PoolDeConexoes.destroy();
 		} catch ( QtSQLException e ) {

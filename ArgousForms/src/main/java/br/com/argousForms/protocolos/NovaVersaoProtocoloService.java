@@ -22,9 +22,11 @@ import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoHtmlParteNeg
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPDFNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoDocxCampoNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoAssinaturaNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoPdfCampoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloDocumentoVersaoNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloEtapaDestinatarioNegocio;
+import br.com.argousForms.model.negocio.processos.ProtocoloEtapaAssinaturaNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloEtapaNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloGestorElegivelNegocio;
 import br.com.argousForms.model.negocio.processos.ProtocoloVersaoDocumentoNegocio;
@@ -41,10 +43,12 @@ import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoHtmlPar
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPDF;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocx;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoDocxCampo;
+import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoAssinatura;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoPdfCampo;
 import br.com.argousForms.model.persistencia.processos.ProtocoloDocumentoVersao;
 import br.com.argousForms.model.persistencia.processos.ProtocoloEtapa;
 import br.com.argousForms.model.persistencia.processos.ProtocoloEtapaDestinatario;
+import br.com.argousForms.model.persistencia.processos.ProtocoloEtapaAssinatura;
 import br.com.argousForms.model.persistencia.processos.ProtocoloEtapaLocalizador;
 import br.com.argousForms.model.persistencia.processos.ProtocoloGestorElegivel;
 import br.com.argousForms.model.persistencia.processos.ProtocoloVersao;
@@ -110,8 +114,10 @@ public final class NovaVersaoProtocoloService {
 
 				copiarVariaveis( conexao, origem, nova.getIdProtocoloVersao() );
 				Map<UUID, UUID> formularios = copiarFormularios( conexao, origem, nova.getIdProtocoloVersao(), agora );
-				Map<UUID, UUID> documentos = copiarDocumentos( conexao, origem, nova.getIdProtocoloVersao(), agora );
+				Map<UUID, UUID> assinaturas = new HashMap<>();
+				Map<UUID, UUID> documentos = copiarDocumentos( conexao, origem, nova.getIdProtocoloVersao(), agora, assinaturas );
 				Map<UUID, UUID> etapasCopiadas = copiarFluxo( conexao, origem, nova.getIdProtocoloVersao(), formularios, documentos );
+				copiarVinculosAssinaturas( conexao, etapasCopiadas, assinaturas );
 				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ETAPA_INICIAL, NR_POSICAO_INICIO_X, NR_POSICAO_INICIO_Y from Processos.PROTOCOLO_VERSOES where ID_PROTOCOLO_VERSAO = ?" ) ) {
 					consulta.setObject( 1, origem );
 					try ( ResultSet linha = consulta.executeQuery() ) {
@@ -237,7 +243,7 @@ public final class NovaVersaoProtocoloService {
 		return ids;
 	}
 
-	private Map<UUID, UUID> copiarDocumentos( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
+	private Map<UUID, UUID> copiarDocumentos( Conexao conexao, UUID origem, UUID destino, QtData agora, Map<UUID, UUID> assinaturas ) throws Exception {
 
 		Map<UUID, UUID> ids = new HashMap<>();
 		String sql = "select x.ID_PROTOCOLO_DOCUMENTO, v.ID_PROTOCOLO_DOCUMENTO_VERSAO, v.TP_MODELO, v.DS_OBSERVACOES, v.NR_DIAS_VENCIMENTO from Processos.PROTOCOLO_VERSAO_DOCUMENTOS x join Processos.PROTOCOLO_DOCUMENTO_VERSOES v on v.ID_PROTOCOLO_DOCUMENTO_VERSAO = x.ID_PROTOCOLO_DOCUMENTO_VERSAO where x.ID_PROTOCOLO_VERSAO = ?";
@@ -257,7 +263,8 @@ public final class NovaVersaoProtocoloService {
 					versao.setDtInclusao( agora );
 					new ProtocoloDocumentoVersaoNegocio( conexao, versao ).insere();
 					UUID idNovo = versao.getIdProtocoloDocumentoVersao();
-					if( "P".equals( versao.getTpModelo() ) ) copiarPdf( conexao, idAnterior, idNovo, agora );
+					copiarAssinaturas( conexao, idAnterior, idNovo, assinaturas );
+					if( "P".equals( versao.getTpModelo() ) ) copiarPdf( conexao, idAnterior, idNovo, agora, assinaturas );
 					else if( "W".equals( versao.getTpModelo() ) ) copiarWord( conexao, idAnterior, idNovo, agora );
 					else if( "H".equals( versao.getTpModelo() ) ) copiarHtml( conexao, idAnterior, idNovo, agora );
 					else throw new ArgousFormsApiException( 409, "MODELO_DESCONHECIDO", "Há um tipo de modelo de documento desconhecido." );
@@ -278,6 +285,45 @@ public final class NovaVersaoProtocoloService {
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select coalesce(max(NR_VERSAO), 0) + 1 from Processos.PROTOCOLO_DOCUMENTO_VERSOES where ID_PROTOCOLO_DOCUMENTO = ?" ) ) {
 			consulta.setObject( 1, idDocumento );
 			try ( ResultSet linha = consulta.executeQuery() ) { linha.next(); return linha.getInt( 1 ); }
+		}
+	}
+
+	private void copiarAssinaturas( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> ids ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ASSINATURA, DS_ROTULO, NR_ORDEM, TP_NIVEL, TP_CONFIRMACAO from Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+			consulta.setObject( 1, origem );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) {
+					ProtocoloDocumentoAssinatura assinatura = new ProtocoloDocumentoAssinatura();
+					assinatura.setIdAssinatura( UUID.randomUUID() );
+					assinatura.setIdProtocoloDocumentoVersao( destino );
+					assinatura.setDsRotulo( linhas.getString( 2 ) );
+					assinatura.setNrOrdem( linhas.getInt( 3 ) );
+					assinatura.setTpNivel( linhas.getString( 4 ) );
+					assinatura.setTpConfirmacao( linhas.getString( 5 ) );
+					new ProtocoloDocumentoAssinaturaNegocio( conexao, assinatura ).insere();
+					ids.put( linhas.getObject( 1, UUID.class ), assinatura.getIdAssinatura() );
+				}
+			}
+		}
+	}
+
+	private void copiarVinculosAssinaturas( Conexao conexao, Map<UUID, UUID> etapas, Map<UUID, UUID> assinaturas ) throws Exception {
+
+		for( Map.Entry<UUID, UUID> item : etapas.entrySet() ) {
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ASSINATURA from Processos.PROTOCOLO_ETAPA_ASSINATURAS where ID_PROTOCOLO_ETAPA = ?" ) ) {
+				consulta.setObject( 1, item.getKey() );
+				try ( ResultSet linhas = consulta.executeQuery() ) {
+					while( linhas.next() ) {
+						UUID assinatura = assinaturas.get( linhas.getObject( 1, UUID.class ) );
+						if( assinatura == null ) throw new ArgousFormsApiException( 409, "ASSINATURA_INCONSISTENTE", "A etapa referencia uma assinatura ausente desta versão." );
+						ProtocoloEtapaAssinatura vinculo = new ProtocoloEtapaAssinatura();
+						vinculo.setIdProtocoloEtapa( item.getValue() );
+						vinculo.setIdAssinatura( assinatura );
+						new ProtocoloEtapaAssinaturaNegocio( conexao, vinculo ).insere();
+					}
+				}
+			}
 		}
 	}
 
@@ -311,7 +357,7 @@ public final class NovaVersaoProtocoloService {
 		}
 	}
 
-	private void copiarPdf( Conexao conexao, UUID origem, UUID destino, QtData agora ) throws Exception {
+	private void copiarPdf( Conexao conexao, UUID origem, UUID destino, QtData agora, Map<UUID, UUID> assinaturas ) throws Exception {
 
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_ARQUIVO_MODELO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
@@ -324,7 +370,7 @@ public final class NovaVersaoProtocoloService {
 				new ProtocoloDocumentoPDFNegocio( conexao, pdf ).insere();
 			}
 		}
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF, ID_ASSINATURA from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -340,6 +386,8 @@ public final class NovaVersaoProtocoloService {
 					campo.setVlAltura( linhas.getBigDecimal( 7 ) );
 					campo.setJsApresentacao( linhas.getString( 8 ) );
 					campo.setDsCampoPdf( linhas.getString( 9 ) );
+					UUID assinatura = linhas.getObject( 10, UUID.class );
+					campo.setIdAssinatura( assinatura == null ? null : assinaturas.get( assinatura ) );
 					new ProtocoloDocumentoPdfCampoNegocio( conexao, campo ).insere();
 				}
 			}

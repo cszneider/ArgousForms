@@ -73,6 +73,18 @@
     </dependency>
 
     <dependency>
+      <groupId>com.eternitywall</groupId>
+      <artifactId>java-opentimestamps</artifactId>
+      <version>1.20</version>
+    </dependency>
+
+    <dependency>
+      <groupId>com.google.zxing</groupId>
+      <artifactId>core</artifactId>
+      <version>3.5.4</version>
+    </dependency>
+
+    <dependency>
       <groupId>jakarta.servlet</groupId>
       <artifactId>jakarta.servlet-api</artifactId>
       <version>6.1.0</version>

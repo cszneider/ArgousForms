@@ -15,10 +15,12 @@ const pages = {
   '/inicio': lazy(() => import('./interface/inicio/index.js')),
   '/login': lazy(() => import('./interface/login/index.js')),
   '/plataforma': lazy(() => import('./interface/plataforma/index.js')),
+  '/verificar': lazy(() => import('./interface/verificar/index.js')),
 };
 
 const path = window.location.pathname.replace(/^\/ArgousForms(?=\/|$)/, '').replace(/\/$/, '') || '/';
-const Page = pages[path] || pages['/'];
+// T45: /verificar/{codigo} é a página pública do QR.
+const Page = pages[path] || (path.startsWith('/verificar/') ? pages['/verificar'] : pages['/']);
 
 createRoot(document.getElementById('root')).render(
   createElement(LanguageProvider, null,

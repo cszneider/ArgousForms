@@ -517,6 +517,11 @@ public final class ProcessosService {
 		return elegivel( conexao, idEtapa, idUsuario );
 	}
 
+	boolean elegivelGestor( Conexao conexao, UUID idVersao, UUID idUsuario ) throws Exception {
+
+		return elegivel( conexao, "Processos.PROTOCOLO_GESTORES_ELEGIVEIS", "ID_PROTOCOLO_VERSAO", idVersao, idUsuario );
+	}
+
 	public boolean regraTemElegivel( Conexao conexao, UUID idRegra, boolean gestor ) throws Exception {
 
 		String tabela = gestor ? "Processos.PROTOCOLO_GESTORES_ELEGIVEIS" : "Processos.PROTOCOLO_ETAPA_DESTINATARIOS";

@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { Alert, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from '@mui/material';
-import { ArrowLeft, ArrowRight, FileText, GitBranch, MessageCircle, RefreshCw, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, FileText, Paperclip, GitBranch, MessageCircle, RefreshCw, UserRound } from 'lucide-react';
 import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import FormularioEtapa from './formulario-etapa.js';
+import PreviaDocumento from './previa-documento.js';
+import { AnexosMensagem, DialogoJuntar } from './anexos-forum.js';
 import { formatarValorExemplo } from '../protocolos/variavel-texto.js';
 import './processos.css';
 
@@ -30,7 +32,7 @@ function valorHistorico(campo, locale) {
   return String(campo.valor);
 }
 
-function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoConcluir, comentario, aoMudarComentario, aoComentar, comentando }) {
+function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoVerDocumento, aoConcluir, comentario, aoMudarComentario, aoComentar, comentando, arquivo, aoArquivo, vinculos, aoJuntar }) {
   const etapas = detalhe.etapas || [];
   const atual = etapas.find((etapa) => ['D', 'I', 'P', 'S'].includes(etapa.situacao));
   const finalizadas = etapas.filter((etapa) => etapa.situacao === 'F');
@@ -40,8 +42,10 @@ function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoCo
     <header className="processo-central-hero">
       <div><span className="eyebrow">{t('CENTRAL DO PROCESSO')}</span><h1>{detalhe.titulo}</h1>
         <p>{t('Protocolo')} · {t('Versão')} {detalhe.versao} <span>·</span> {t('Processo')} <code>{detalhe.numero || identificador(detalhe.id)}</code></p></div>
-      <div><Chip label={t(situacoes[detalhe.situacao] || detalhe.situacao)} color={detalhe.situacao === 'F' ? 'success' : 'default'} />
+      <div className="processo-central-hero-acoes"><div><Chip label={t(situacoes[detalhe.situacao] || detalhe.situacao)} color={detalhe.situacao === 'F' ? 'success' : 'default'} />
         {detalhe.resultado && <Chip sx={{ ml: 1 }} label={t(resultados[detalhe.resultado] || detalhe.resultado)} variant="outlined" />}</div>
+        {detalhe.modelosPrevia?.length > 0 && !['F', 'C'].includes(detalhe.situacao) && <Button variant="contained" color="inherit" size="small" startIcon={<Eye size={16} />}
+          sx={{ color: '#163e47' }} onClick={aoVerDocumento}>{t('Ver documento')}</Button>}</div>
     </header>
     <div className="processo-central-metadata">
       <div><span>{t('Iniciado em')}</span><strong>{dataInicio(detalhe.inicio, locale, true)}</strong></div>
@@ -71,11 +75,19 @@ function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoCo
           <div className="processo-central-painel-titulo"><MessageCircle size={19} /><div><h2>{t('Fórum')}</h2><p>{t('Discussões e histórico do processo')}</p></div></div>
           {detalhe.forum?.length ? <div className="processo-central-forum">{detalhe.forum.map((registro) => <article className={`processo-central-mensagem ${registro.tipo === '1' ? 'comentario' : 'evento'}`} key={registro.id}>
             <div className="processo-central-mensagem-cabecalho"><strong>{registro.autor}</strong><span>{dataInicio(registro.data, locale, true)}</span></div>
-            <p>{registro.conteudo}</p>
+            {registro.conteudo && <p>{registro.conteudo}</p>}
+            <AnexosMensagem anexos={registro.anexos} vinculos={vinculos} modelos={detalhe.modelosPrevia || []} t={t}
+              podeJuntar={detalhe.podeComentar && !['F', 'C'].includes(detalhe.situacao)} aoJuntar={aoJuntar} />
           </article>)}</div> : <p className="processo-central-vazio">{t('Ainda não há registros no fórum.')}</p>}
           {detalhe.podeComentar && <div className="processo-central-compositor">
             <TextField multiline minRows={2} maxRows={6} fullWidth label={t('Escreva um comentário')} value={comentario} onChange={(evento) => aoMudarComentario(evento.target.value)} inputProps={{ maxLength: 10000 }} />
-            <Button variant="contained" disabled={comentando || !comentario.trim()} onClick={aoComentar}>{t('Publicar comentário')}</Button>
+            <div className="processo-central-compositor-linha">
+              {arquivo && <span className="processo-central-arquivo"><Paperclip size={14} />{arquivo.name}
+                <Button size="small" onClick={() => aoArquivo(null)}>{t('Tirar')}</Button></span>}
+              <Button component="label" variant="outlined" startIcon={<Paperclip size={16} />} disabled={comentando}>{t('Anexar')}
+                <input type="file" hidden onChange={(evento) => { aoArquivo(evento.target.files?.[0] || null); evento.target.value = ''; }} /></Button>
+              <Button variant="contained" disabled={comentando || (!comentario.trim() && !arquivo)} onClick={aoComentar}>{arquivo ? t('Publicar com anexo') : t('Publicar comentário')}</Button>
+            </div>
           </div>}
         </section>
       </div>
@@ -114,6 +126,7 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
   const [erro, setErro] = useState('');
   const [recarregar, setRecarregar] = useState(0);
   const [detalhe, setDetalhe] = useState(null);
+  const [previaAberta, setPreviaAberta] = useState(false);
   const [erroDetalhe, setErroDetalhe] = useState('');
   const [carregandoDetalhe, setCarregandoDetalhe] = useState(false);
   const [idEtapaAberta, setIdEtapaAberta] = useState(null);
@@ -123,12 +136,20 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
   const [concluindo, setConcluindo] = useState(false);
   const [comentario, setComentario] = useState('');
   const [comentando, setComentando] = useState(false);
+  const [arquivo, setArquivo] = useState(null);
+  const [vinculos, setVinculos] = useState([]);
+  const [anexoJuntar, setAnexoJuntar] = useState(null);
+
+  async function carregarVinculos(idProcesso) {
+    try { setVinculos((await executar('LISTAR_ANEXOS_DOCUMENTO', { idProcesso })).anexos || []); }
+    catch { setVinculos([]); }
+  }
 
   async function abrir(idProcesso) {
     setErroDetalhe('');
     setCarregandoDetalhe(true);
     setDetalhe(null);
-    try { setDetalhe(await executar('CONSULTAR_PROCESSO', { idProcesso })); }
+    try { setDetalhe(await executar('CONSULTAR_PROCESSO', { idProcesso })); carregarVinculos(idProcesso); }
     catch (falha) { setErroDetalhe(falha.message); }
     finally { setCarregandoDetalhe(false); }
   }
@@ -140,6 +161,7 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
       if (!cancelado) {
         setDetalhe(dados);
         setErroDetalhe('');
+        carregarVinculos(idProcessoInicial);
         if (idEtapaInicial) setIdEtapaAberta(idEtapaInicial);
         if (concluirInicial && dados.podeConcluir) { setResultadoConclusao(dados.resultado || 'P'); setMotivoConclusao(dados.motivo || ''); setConfirmarConclusao(true); }
       }
@@ -163,7 +185,19 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
     setComentando(true);
     setErroDetalhe('');
     try {
-      await executar('COMENTAR_PROCESSO', { idProcesso: detalhe.id, conteudo: comentario.trim() });
+      if (arquivo) {
+        const corpo = new FormData();
+        corpo.append('idProcesso', detalhe.id);
+        corpo.append('arquivo', arquivo);
+        if (comentario.trim()) corpo.append('mensagem', comentario.trim());
+        const resposta = await fetch('/ArgousForms/upload-anexo-processo', { method: 'POST', credentials: 'same-origin', body: corpo });
+        if (!resposta.ok) {
+          let mensagem = `${t('Não foi possível anexar o arquivo')} (HTTP ${resposta.status}).`;
+          try { mensagem = (await resposta.json())?.mensagem || mensagem; } catch { /* corpo não é JSON */ }
+          throw new Error(mensagem);
+        }
+        setArquivo(null);
+      } else await executar('COMENTAR_PROCESSO', { idProcesso: detalhe.id, conteudo: comentario.trim() });
       setComentario('');
       await abrir(detalhe.id);
     } catch (falha) { setErroDetalhe(falha.message); }
@@ -180,7 +214,7 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
   }, [recarregar]);
 
   return <div className="processos-pagina">
-    {detalhe ? <CentralProcesso detalhe={detalhe} locale={locale} t={t} aoVoltar={() => aoVoltar ? aoVoltar() : setDetalhe(null)} aoAbrirFormulario={setIdEtapaAberta} aoConcluir={() => { setResultadoConclusao(detalhe.resultado || 'P'); setMotivoConclusao(detalhe.motivo || ''); setConfirmarConclusao(true); }}
+    {detalhe ? <CentralProcesso detalhe={detalhe} locale={locale} t={t} aoVoltar={() => aoVoltar ? aoVoltar() : setDetalhe(null)} aoAbrirFormulario={setIdEtapaAberta} aoVerDocumento={() => setPreviaAberta(true)} arquivo={arquivo} aoArquivo={setArquivo} vinculos={vinculos} aoJuntar={setAnexoJuntar} aoConcluir={() => { setResultadoConclusao(detalhe.resultado || 'P'); setMotivoConclusao(detalhe.motivo || ''); setConfirmarConclusao(true); }}
       comentario={comentario} aoMudarComentario={setComentario} aoComentar={comentar} comentando={comentando} /> : <>
     {idProcessoInicial && <Button onClick={aoVoltar} startIcon={<ArrowLeft size={16} />}>{t('Voltar às tarefas')}</Button>}
     <header className="page-heading"><div><span className="eyebrow">{t('SEU HISTÓRICO')}</span>
@@ -203,7 +237,11 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
     {erroDetalhe && <Alert severity="error" sx={{ mt: 2 }}>{erroDetalhe}</Alert>}
     {carregandoDetalhe && <CircularProgress sx={{ mt: 2 }} />}
     </>}
-    <FormularioEtapa idEtapa={idEtapaAberta} aoFechar={() => setIdEtapaAberta(null)} aoSalvar={() => { if (detalhe) abrir(detalhe.id); setRecarregar((valor) => valor + 1); }} />
+    {anexoJuntar && detalhe && <DialogoJuntar anexo={anexoJuntar} idProcesso={detalhe.id} modelos={detalhe.modelosPrevia || []} vinculos={vinculos} t={t}
+      anexosPorId={Object.fromEntries((detalhe.forum || []).flatMap((registro) => registro.anexos || []).map((item) => [item.idAnexo, item]))}
+      aoFechar={() => setAnexoJuntar(null)} aoGravado={() => { setAnexoJuntar(null); carregarVinculos(detalhe.id); }} />}
+    <PreviaDocumento aberto={previaAberta} idProcesso={detalhe?.id} numero={detalhe?.numero} modelos={detalhe?.modelosPrevia || []} aoFechar={() => setPreviaAberta(false)} />
+    <FormularioEtapa idEtapa={idEtapaAberta} idProcesso={detalhe?.id} numeroProcesso={detalhe?.numero} modelosPrevia={detalhe?.modelosPrevia || []} aoFechar={() => setIdEtapaAberta(null)} aoSalvar={() => { if (detalhe) abrir(detalhe.id); setRecarregar((valor) => valor + 1); }} />
     {erroDetalhe && detalhe && <Alert severity="error" sx={{ mt: 2 }}>{erroDetalhe}</Alert>}
     <Dialog open={confirmarConclusao} onClose={() => !concluindo && setConfirmarConclusao(false)}>
       <DialogTitle>{t('Concluir processo')}</DialogTitle>

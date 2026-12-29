@@ -81,3 +81,15 @@
 .tarefas-selo.resultado-P { background: #e6f0ec; color: #1f5c4a; }
 @media (max-width: 900px) { .processo-central-grade { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .processos-cartao { flex-wrap: wrap; } .processo-central-metadata { grid-template-columns: 1fr; } .processo-central-hero { flex-direction: column; padding: 23px; } }
+
+/* T44: anexos do fórum */
+.processo-anexos { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.processo-anexos li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--theme-text-strong, #172b41); }
+.processo-anexos a { color: #17695d; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.processo-anexos a:hover { text-decoration: underline; }
+.processo-anexos-juntado { padding: 2px 8px; border-radius: 999px; background: #e3f2ee; color: #17695d; font-size: 12px; }
+.processo-anexos-acao { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid #c9d8d3; border-radius: 999px; background: #fff; color: #2c4a43; font: inherit; font-size: 12px; cursor: pointer; }
+.processo-anexos-acao:hover { background: #f1f7f5; }
+.processo-central-compositor-linha { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; width: 100%; }
+.processo-central-arquivo { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #2c4a43; }
+.processo-juntar-texto { margin: 0; font-size: 14px; line-height: 1.45; color: #3d4f49; }

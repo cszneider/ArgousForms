@@ -7,6 +7,7 @@ import { executar } from '../login/autenticacao.js';
 import { identificacaoCorresponde } from '../pessoas/regex-identificacao.js';
 import CabecalhoConta from '../../interface/argous/cabecalho-conta.js';
 import { LanguageSelect } from '../../components/i18n/i18n.js';
+import AssinaturaPerfil from './assinatura-perfil.js';
 
 const fotoUrl = '/ArgousForms/foto-pessoa';
 
@@ -171,6 +172,7 @@ export default function MeuPerfil({ usuario, aoSeguranca }) {
       <Card variant="outlined"><CardContent><Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography variant="h6">Documentos de identificação</Typography><Button variant="outlined" startIcon={<Pencil size={16} />} onClick={() => abrir('documentos')}>Editar</Button></Stack>
         {dados.identificacoes.length ? dados.identificacoes.map((item) => <div className="perfil-documento" key={`${item.idPais}-${item.idTipo}`}><span className="perfil-selo">{catalogo.paises.find((pais) => pais.idPais === item.idPais)?.sigla || catalogo.paises.find((pais) => pais.idPais === item.idPais)?.nome?.slice(0, 2).toUpperCase() || 'ID'}</span><span><strong>{catalogo.tipos.find((tipo) => tipo.idTipo === item.idTipo)?.nome || 'Documento'}</strong><small>{item.numero}</small></span><Button size="small" variant="outlined" onClick={() => abrir('documentos')}>Editar</Button></div>) : <Typography color="text.secondary">Nenhum documento cadastrado.</Typography>}
         <Button className="perfil-adicionar-documento" onClick={() => abrir('documentos', true)}>+ Adicionar identificação de outro país</Button></CardContent></Card>
+      <AssinaturaPerfil />
       </Box><Box className="perfil-coluna">
       <Card variant="outlined"><CardContent><Typography variant="h6">Contato</Typography>
         <Stack direction="row" gap={1} sx={{ alignItems: 'center' }}><Typography>E-mail: {dados.email}</Typography>{dados.emailInstitucional && <Chip size="small" icon={<LockKeyhole size={14} />} label="Institucional" />}</Stack>

@@ -74,7 +74,20 @@ public final class PreenchimentoEtapaService {
 			boolean responsavel = usuario.idUsuario().toString().equals( etapa.optString( "responsavel" ) );
 			boolean disponivel = elegivel( conexao, usuario, etapa );
 			if( !responsavel && !disponivel ) throw new ArgousFormsApiException( 403, "ETAPA_SEM_ACESSO", "Esta etapa não está disponível para seu usuário." );
-			return etapa.put( "podeAssumir", disponivel ).put( "podeEditar", responsavel && ( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) );
+			etapa.put( "podeAssumir", disponivel ).put( "podeEditar", responsavel && ( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) );
+			JSONArray assinaturas = new JSONArray();
+			String sql = "select a.ID_ASSINATURA, a.DS_ROTULO, a.TP_NIVEL, a.TP_CONFIRMACAO from Processos.PROTOCOLO_ETAPA_ASSINATURAS ea "
+				+ "join Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS a on a.ID_ASSINATURA = ea.ID_ASSINATURA where ea.ID_PROTOCOLO_ETAPA = ? order by a.NR_ORDEM";
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+				consulta.setObject( 1, UUID.fromString( etapa.getString( "idProtocoloEtapa" ) ) );
+				try ( ResultSet linhas = consulta.executeQuery() ) {
+					while( linhas.next() ) assinaturas.put( new JSONObject().put( "idAssinatura", linhas.getObject( 1, UUID.class ).toString() )
+						.put( "rotulo", linhas.getString( 2 ) ).put( "nivel", linhas.getString( 3 ) ).put( "confirmacao", linhas.getString( 4 ) ) );
+				}
+			}
+			etapa.put( "assinaturas", assinaturas );
+			if( assinaturas.length() > 0 ) etapa.put( "avisoAssinatura", AssinaturaProcessoService.AVISO ).put( "versaoAvisoAssinatura", AssinaturaProcessoService.VERSAO_AVISO );
+			return etapa;
 		}
 	}
 
@@ -253,6 +266,12 @@ public final class PreenchimentoEtapaService {
 
 	public JSONObject finalizar( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idEtapa ) throws Exception {
 
+		return finalizar( usuario, contexto, idEtapa, false, null, null, null );
+	}
+
+	public JSONObject finalizar( AutenticacaoLocalService.Usuario usuario, ServletContext contexto, UUID idEtapa,
+		boolean aceiteAviso, String senha, String ip, String agente ) throws Exception {
+
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			conexao.beginTransaction();
 			MongoArmazenamento mongo = null;
@@ -270,10 +289,13 @@ public final class PreenchimentoEtapaService {
 				Instant instanteConclusao = Instant.now();
 				QtData agora = new QtData( instanteConclusao.toEpochMilli() );
 				persistirDatasDaConclusaoAtual( conexao, usuario, dados, instanteConclusao );
+				new AssinaturaProcessoService().assinar( conexao, usuario, idProcesso, idEtapa,
+					UUID.fromString( dados.getString( "idProtocoloEtapa" ) ), UUID.fromString( dados.getString( "idVersao" ) ),
+					instanteConclusao, aceiteAviso, senha, ip, agente );
 				if( documentos.length() > 0 ) {
 					mongo = new MongoArmazenamento( contexto );
 					mongo.verificar();
-					new DocumentoPdfProcessoService().gerar( conexao, mongo, usuario.idUsuario(), idProcesso, idEtapa,
+					new DocumentoPdfProcessoService().gerar( conexao, mongo, contexto, usuario.idUsuario(), idProcesso, idEtapa,
 						UUID.fromString( dados.getString( "idVersao" ) ), documentos, enviados );
 				}
 				ProcessoEtapa etapa = ProcessoEtapaLocalizador.buscaProcessoEtapa( conexao, idEtapa );

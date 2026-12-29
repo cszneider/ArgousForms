@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import jakarta.servlet.ServletContext;
@@ -91,7 +92,7 @@ public final class DocumentoPdfProcessoService {
 					conteudo.beginText();
 					conteudo.setFont( fonte, 24 );
 					conteudo.setTextMatrix( Matrix.getRotateInstance( Math.toRadians( 35 ), largura * 0.18f, altura * 0.35f ) );
-					conteudo.showText( "PRÉVIA — documento em preenchimento" );
+					conteudo.showText( "Via provisória" );
 					conteudo.endText();
 				}
 			}
@@ -102,7 +103,7 @@ public final class DocumentoPdfProcessoService {
 		}
 	}
 
-	public void gerar( Conexao conexao, MongoArmazenamento mongo, UUID idUsuario, UUID idProcesso, UUID idEtapa,
+	public void gerar( Conexao conexao, MongoArmazenamento mongo, ServletContext contexto, UUID idUsuario, UUID idProcesso, UUID idEtapa,
 		UUID idVersaoProtocolo, JSONArray documentos, List<UUID> enviados ) throws Exception {
 
 		if( documentos.length() == 0 ) return;
@@ -121,8 +122,22 @@ public final class DocumentoPdfProcessoService {
 				: renderer.gerar( origem.toByteArray(), campos( conexao, idProcesso, idVersaoProtocolo, idModelo ) );
 			JSONArray juntados = new JSONArray();
 			conteudo = juntarAnexos( conexao, mongo, idProcesso, modelo.idDocumento(), conteudo, limite, juntados );
+			String verificacao = null;
+			if( temAssinaturas( conexao, modelo.idVersao() ) ) {
+				verificacao = UUID.randomUUID().toString().replace( "-", "" );
+				conteudo = new PaginaRegistroAssinaturas().anexar( conexao, conteudo, idProcesso, modelo.idVersao(), verificacao,
+					(String) contexto.getAttribute( "argousforms.urlBasePublica" ) );
+			}
 			if( conteudo.length > limite ) throw new ArgousFormsApiException( 409, "PDF_EXTENSO", "O PDF gerado excede o limite de arquivos da instituição." );
-			registrar( conexao, mongo, idUsuario, idProcesso, idEtapa, pasta, modelo, conteudo, juntados, enviados );
+			registrar( conexao, mongo, idUsuario, idProcesso, idEtapa, pasta, modelo, conteudo, juntados, enviados, verificacao );
+		}
+	}
+
+	private boolean temAssinaturas( Conexao conexao, UUID idModelo ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select 1 from Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? limit 1" ) ) {
+			consulta.setObject( 1, idModelo );
+			try ( ResultSet linha = consulta.executeQuery() ) { return linha.next(); }
 		}
 	}
 
@@ -148,21 +163,85 @@ public final class DocumentoPdfProcessoService {
 		}
 	}
 
+	String dadosAssinatura( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idModelo ) throws Exception {
+
+		TreeMap<String, String> valores = new TreeMap<>();
+		String formato = FormatoDataInstituicao.consultar( conexao );
+		String sqlPdf = "select ID_PDF_CAMPO, ID_VARIAVEL, ID_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? order by ID_PDF_CAMPO";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlPdf ) ) {
+			consulta.setObject( 1, idModelo );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				while( linha.next() ) {
+					UUID idVariavel = linha.getObject( 2, UUID.class );
+					Integer idAtributo = (Integer) linha.getObject( 3 );
+					String valor = idVariavel != null ? valorVariavel( conexao, idProcesso, idVersao, idVariavel, null, formato )
+						: idAtributo == null ? "" : valorInstituicao( conexao, idAtributo );
+					valores.put( "pdf:" + linha.getObject( 1, UUID.class ), valor );
+				}
+			}
+		}
+		String sqlWord = "select DS_MARCA, ID_VARIAVEL, ID_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_DOCX_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? order by DS_MARCA";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlWord ) ) {
+			consulta.setObject( 1, idModelo );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				while( linha.next() ) {
+					UUID idVariavel = linha.getObject( 2, UUID.class );
+					Integer idAtributo = (Integer) linha.getObject( 3 );
+					String valor = idVariavel != null ? valorVariavel( conexao, idProcesso, idVersao, idVariavel, null, formato )
+						: idAtributo == null ? "" : valorInstituicao( conexao, idAtributo );
+					valores.put( "word:" + linha.getString( 1 ), valor );
+				}
+			}
+		}
+		StringBuilder json = new StringBuilder( "{\"versao\":1,\"aceiteAviso\":\"v1\",\"campos\":{" );
+		boolean primeiro = true;
+		for( Map.Entry<String, String> item : valores.entrySet() ) {
+			if( !primeiro ) json.append( ',' );
+			json.append( textoJson( item.getKey() ) ).append( ':' ).append( textoJson( item.getValue() ) );
+			primeiro = false;
+		}
+		return json.append( "}}" ).toString();
+	}
+
+	private String textoJson( String valor ) {
+
+		if( valor == null ) valor = "";
+		StringBuilder json = new StringBuilder( "\"" );
+		for( int indice = 0; indice < valor.length(); indice++ ) {
+			char letra = valor.charAt( indice );
+			switch( letra ) {
+				case '"' -> json.append( "\\\"" );
+				case '\\' -> json.append( "\\\\" );
+				case '\n' -> json.append( "\\n" );
+				case '\r' -> json.append( "\\r" );
+				case '\t' -> json.append( "\\t" );
+				default -> {
+					if( letra < 0x20 ) json.append( String.format( "\\u%04x", (int) letra ) );
+					else json.append( letra );
+				}
+			}
+		}
+		return json.append( '"' ).toString();
+	}
+
 	private List<PdfProcessoRenderer.Campo> campos( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idModelo ) throws Exception {
 
 		List<PdfProcessoRenderer.Campo> campos = new ArrayList<>();
 		String formatoData = FormatoDataInstituicao.consultar( conexao );
-		String sql = "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF "
+		String sql = "select ID_VARIAVEL, ID_ATRIBUTO, NR_PAGINA, VL_POS_X, VL_POS_Y, VL_LARGURA, VL_ALTURA, JS_APRESENTACAO, DS_CAMPO_PDF, ID_ASSINATURA "
 			+ "from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS where ID_PROTOCOLO_DOCUMENTO_VERSAO = ? order by NR_PAGINA, ID_PDF_CAMPO";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idModelo );
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				while( linha.next() ) {
 					UUID idVariavel = linha.getObject( "ID_VARIAVEL", UUID.class );
-					if( idVariavel == null && linha.getObject( "ID_ATRIBUTO" ) == null ) throw new ArgousFormsApiException( 409, "CAMPO_PDF_SEM_ORIGEM", "O modelo PDF possui um espaço sem campo ligado." );
+					UUID idAssinatura = linha.getObject( "ID_ASSINATURA", UUID.class );
+					if( idVariavel == null && linha.getObject( "ID_ATRIBUTO" ) == null && idAssinatura == null ) throw new ArgousFormsApiException( 409, "CAMPO_PDF_SEM_ORIGEM", "O modelo PDF possui um espaço sem campo ligado." );
 					JSONObject apresentacao = new JSONObject( linha.getString( "JS_APRESENTACAO" ) );
-					String valor = idVariavel == null ? valorInstituicao( conexao, linha.getInt( "ID_ATRIBUTO" ) )
+					String valor = idAssinatura != null ? valorAssinatura( conexao, idProcesso, idAssinatura, apresentacao, formatoData )
+						: idVariavel == null ? valorInstituicao( conexao, linha.getInt( "ID_ATRIBUTO" ) )
 						: valorVariavel( conexao, idProcesso, idVersao, idVariavel, apresentacao, formatoData );
+					if( idAssinatura != null ) apresentacao.put( "_fonteAssinatura", true );
 					campos.add( new PdfProcessoRenderer.Campo( linha.getInt( "NR_PAGINA" ), linha.getFloat( "VL_POS_X" ),
 						linha.getFloat( "VL_POS_Y" ), linha.getFloat( "VL_LARGURA" ), linha.getFloat( "VL_ALTURA" ),
 						valor, apresentacao, linha.getString( "DS_CAMPO_PDF" ) ) );
@@ -191,7 +270,7 @@ public final class DocumentoPdfProcessoService {
 		return valores;
 	}
 
-	private String valorInstituicao( Conexao conexao, int idAtributo ) throws Exception {
+	String valorInstituicao( Conexao conexao, int idAtributo ) throws Exception {
 
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement(
 			"select VL_ATRIBUTO from Cadastro.VARIAVEIS_INSTITUICAO where ID_ATRIBUTO = ? and TP_ATRIBUTO = 'V' and DT_INVALIDACAO is null" ) ) {
@@ -203,7 +282,7 @@ public final class DocumentoPdfProcessoService {
 		}
 	}
 
-	private String valorVariavel( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idVariavel, JSONObject apresentacao, String formatoData ) throws Exception {
+	String valorVariavel( Conexao conexao, UUID idProcesso, UUID idVersao, UUID idVariavel, JSONObject apresentacao, String formatoData ) throws Exception {
 
 		String sql = "select x.TP_DADO, vv.JS_DEFINICAO, atual.ID_PROCESSO_ETAPA, valor.VL_TEXTO, valor.VL_INTEIRO, valor.VL_DECIMAL, "
 			+ "valor.CD_MOEDA, valor.CD_VALOR_MONETARIO, valor.VL_BOOLEANO, valor.CD_OPCAO, valor.VL_DATA, valor.VL_HORA, valor.VL_DATA_HORA "
@@ -251,6 +330,29 @@ public final class DocumentoPdfProcessoService {
 					valor = formatarMascara( valor, definicao.optJSONObject( "texto" ) );
 				}
 				return valor;
+			}
+		}
+	}
+
+	private String valorAssinatura( Conexao conexao, UUID idProcesso, UUID idAssinatura, JSONObject apresentacao, String formatoData ) throws Exception {
+
+		String sql = "select DS_EXTENSO, DS_RUBRICA, DS_NOME_ASSINANTE, DT_ASSINATURA, CD_FONTE "
+			+ "from Processos.PROCESSO_ASSINATURAS where ID_PROCESSO = ? and ID_ASSINATURA = ? and DT_INVALIDACAO is null";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setObject( 2, idAssinatura );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) return "";
+				String fonte = linha.getString( "CD_FONTE" );
+				FontesAssinatura.exigir( fonte );
+				apresentacao.put( "_codigoFonteAssinatura", fonte );
+				StringBuilder valor = new StringBuilder( "rubrica".equals( apresentacao.optString( "forma", "extenso" ) ) ? linha.getString( "DS_RUBRICA" ) : linha.getString( "DS_EXTENSO" ) );
+				if( apresentacao.optBoolean( "data" ) ) {
+					String data = linha.getTimestamp( "DT_ASSINATURA" ).toInstant().atZone( java.time.ZoneOffset.UTC ).toLocalDate().toString();
+					valor.append( '\n' ).append( FormatoDataInstituicao.formatar( data, formatoData ) );
+				}
+				if( apresentacao.optBoolean( "nome" ) ) valor.append( '\n' ).append( linha.getString( "DS_NOME_ASSINANTE" ) );
+				return valor.toString();
 			}
 		}
 	}
@@ -331,7 +433,7 @@ public final class DocumentoPdfProcessoService {
 	}
 
 	private void registrar( Conexao conexao, MongoArmazenamento mongo, UUID idUsuario, UUID idProcesso, UUID idEtapa,
-		UUID idPasta, Modelo modelo, byte[] conteudo, JSONArray juntados, List<UUID> enviados ) throws Exception {
+		UUID idPasta, Modelo modelo, byte[] conteudo, JSONArray juntados, List<UUID> enviados, String verificacao ) throws Exception {
 
 		int numero = proximaGeracao( conexao, idProcesso, modelo.idVersao() );
 		String nome = modelo.codigo() + "-" + numero + ".pdf";
@@ -369,6 +471,7 @@ public final class DocumentoPdfProcessoService {
 		documento.setTpSituacao( "P" );
 		documento.setDtGeracao( agora );
 		documento.setDtPublicacao( agora );
+		if( verificacao != null ) documento.setCdVerificacao( verificacao );
 		if( juntados.length() > 0 ) documento.setJsAnexosJuntados( juntados.toString() );
 		new ProcessoDocumentoNegocio( conexao, documento ).insere();
 

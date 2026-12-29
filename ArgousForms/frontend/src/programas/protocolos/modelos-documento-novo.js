@@ -12,6 +12,7 @@ import { executar } from '../login/autenticacao.js';
 import { enviarArquivo } from '../gestor-documentos/upload-arquivo.js';
 import { openPdf } from '../editor/import-model.js';
 import { CampoDialogNovo, codigosDoExemplo, opcoesDoExemplo } from './formulario-novo.js';
+import { DialogoAssinaturas, EscolherAssinaturaEspaco, SecaoAssinaturaEspaco } from './assinaturas-modelo.js';
 import './modelos-documento-novo.css';
 
 const TIPOS_CAMPO = [
@@ -25,7 +26,7 @@ const TIPOS_MARCA = { M: 'Campo de mala direta', C: 'Controle de conteúdo', T: 
 const arredondar = (valor) => Math.round(valor * 100) / 100;
 const limitar = (valor, minimo, maximo) => Math.max(minimo, Math.min(maximo, valor));
 const tipoDocumento = (documento) => documento.tipo || documento.tipoModelo || 'P';
-const semLigacao = (campo) => campo.idVariavel == null && campo.idAtributo == null;
+const semLigacao = (campo) => campo.idVariavel == null && campo.idAtributo == null && campo.idAssinatura == null;
 const nomeEspaco = (campo) => campo.campoPdf || campo.marca || 'Retângulo';
 // T38: espaço que marca X quando o dado é / não é / contém uma opção (Sim/Não, Lista, Múltipla escolha).
 const TIPOS_COM_MARCA = ['B', 'O', 'C'];
@@ -251,6 +252,44 @@ function EditorModelo({ modelo, idProtocolo, idVersao, variaveis, formularios, e
   const [modo, setModo] = useState('ligar');
   const [selecionado, setSelecionado] = useState(null);
   const [variavelEdicao, setVariavelEdicao] = useState(null);
+  const [assinaturas, setAssinaturas] = useState([]);
+  const [dialogoAssinaturas, setDialogoAssinaturas] = useState(false);
+
+  // T45: assinaturas previstas do modelo PDF.
+  async function carregarAssinaturas() {
+    if (word) return;
+    try { setAssinaturas((await executar('LISTAR_ASSINATURAS_MODELO', { idProtocolo, idModelo: modelo.id })).assinaturas || []); }
+    catch (falha) { setErro(falha.message); }
+  }
+  useEffect(() => {
+    if (word) return undefined;
+    let ativo = true;
+    executar('LISTAR_ASSINATURAS_MODELO', { idProtocolo, idModelo: modelo.id })
+      .then((dados) => { if (ativo) setAssinaturas(dados.assinaturas || []); })
+      .catch((falha) => { if (ativo) setErro(falha.message); });
+    return () => { ativo = false; };
+  }, [word, idProtocolo, modelo.id]);
+
+  // Liga (ou desliga, com null) uma assinatura num espaço; retira antes a origem atual, que o back exige.
+  async function ligarAssinatura(campo, idAssinatura) {
+    if (!editavel || salvando) return;
+    setSalvando(true);
+    setErro('');
+    try {
+      if (idAssinatura && (campo.idVariavel != null || campo.idAtributo != null)) {
+        await executar('MAPEAR_CAMPOS_MODELO_PDF', { idProtocolo, idModelo: modelo.id, campos: [{ idCampo: campo.id }], criarTodos: false });
+      }
+      const alteracao = { idCampo: campo.id, idAssinatura: idAssinatura || null };
+      if (idAssinatura && !campo.idAssinatura) alteracao.apresentacao = { forma: 'extenso', nome: true, data: true };
+      const resposta = await executar('ATUALIZAR_ESPACOS_MODELO_PDF', { idProtocolo, idModelo: modelo.id, campos: [alteracao] });
+      const devolvido = (resposta.campos || []).find((item) => item.id === campo.id) || {};
+      const proximos = campos.map((item) => item.id === campo.id ? { ...item, idVariavel: null, idAtributo: null,
+        idAssinatura: devolvido.idAssinatura ?? (idAssinatura || null), apresentacao: devolvido.apresentacao ?? item.apresentacao } : item);
+      setCampos(proximos);
+      aoProtocolo((atual) => mesclarCampos(atual, modelo.id, proximos));
+    } catch (falha) { setErro(falha.message); }
+    finally { setSalvando(false); }
+  }
 
   async function recarregarVariaveis() {
     const protocolo = await executar('CONSULTAR_PROTOCOLO', { idProtocolo });
@@ -448,6 +487,7 @@ function EditorModelo({ modelo, idProtocolo, idVersao, variaveis, formularios, e
           <button type="button" aria-pressed={modo === 'ligar'} onClick={() => setModo('ligar')}>{t('Ligar campos')}</button>
           <button type="button" aria-pressed={modo === 'ver'} disabled={salvando} onClick={() => { setModo('ver'); if (!word) abrirPrevia(); }}>{t(word ? 'Ver PDF com valores de exemplo' : 'Ver com valores de exemplo')}</button>
         </fieldset>
+        {!word && <Button variant="outlined" disabled={salvando} onClick={() => setDialogoAssinaturas(true)}>{t('Assinaturas')}{assinaturas.length ? ` (${assinaturas.length})` : ''}</Button>}
         {editavel && <Button variant="outlined" disabled={salvando} onClick={() => setGerar(true)}>{t('Gerar formulário…')}</Button>}
         {editavel && word && <Button component="label" variant="outlined" disabled={salvando}>{t('Substituir arquivo')}
           <input hidden type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -471,7 +511,10 @@ function EditorModelo({ modelo, idProtocolo, idVersao, variaveis, formularios, e
       selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} />
       : <EditorPdf modelo={modelo} idVersao={idVersao} campos={campos} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando} modo={modo} previa={previa}
         idProtocolo={idProtocolo} aoCampos={setCampos} aoProtocolo={aoProtocolo} aoErro={setErro} aoSalvando={setSalvando}
-        selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} aoEditarDado={setVariavelEdicao} />}
+        selecionado={campoSelecionado} aoSelecionar={setSelecionado} aoEscolher={escolher} aoCriar={criarCampo} aoCriarTodos={() => criarCampo({ todos: true })} aoEditarDado={setVariavelEdicao}
+        assinaturas={assinaturas} aoAssinatura={ligarAssinatura} />}
+    {dialogoAssinaturas && <DialogoAssinaturas idProtocolo={idProtocolo} idModelo={modelo.id} etapas={etapas || []} editavel={editavel}
+      assinaturas={assinaturas} aoRecarregar={carregarAssinaturas} aoFechar={() => setDialogoAssinaturas(false)} />}
     <CampoDialogNovo campo={variavelEdicao} campos={variaveis} idProtocolo={idProtocolo} editavel={editavel} etapas={etapas || []} aberto={Boolean(variavelEdicao)}
       aoFechar={() => setVariavelEdicao(null)} aoSalvar={salvarVariavelEditada} />
     {gerar && <DialogoGerar modelo={modelo} campos={campos} word={word} variaveis={variaveis} atributos={atributos} formularios={formularios} idProtocolo={idProtocolo} etapas={etapas}
@@ -600,7 +643,7 @@ function EditorWord({ campos, previa, modo, variaveis, atributos, editavel, salv
   </div>;
 }
 
-function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado: _selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos, aoEditarDado }) {
+function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, salvando, modo, previa, idProtocolo, aoCampos, aoProtocolo, aoErro, aoSalvando, selecionado: _selecionado, aoSelecionar, aoEscolher, aoCriar, aoCriarTodos, aoEditarDado, assinaturas = [], aoAssinatura }) {
   const { t } = useI18n();
   const canvas = useRef(null);
   const pdf = useRef(null);
@@ -1029,7 +1072,7 @@ function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, s
     <BarraEspacos estilo={estiloBarra} editavel={editavel} salvando={salvando || carregando} desenhando={armar}
       quantidade={selecionados.length} aoDesenhar={() => setArmar((atual) => !atual)} aoApresentacao={apresentar} aoOrganizar={organizar} />
     <div className="mdp-corpo">
-      <ColunaEspacosPdf campos={campos} ordem={ordem} variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando || carregando}
+      <ColunaEspacosPdf campos={campos} ordem={ordem} variaveis={variaveis} atributos={atributos} assinaturas={assinaturas} editavel={editavel} salvando={salvando || carregando}
         selecionados={selecionados} aoCriarTodos={aoCriarTodos}
         aoSelecionar={(id, shift) => {
           clicarSelecao(id, shift);
@@ -1072,10 +1115,10 @@ function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, s
               const referencia = selecionados[0] === campo.id;
               return <div key={campo.id || `${campo.x}-${campo.y}`} className={`mdp-espaco${pendente ? ' pendente' : ' pronto'}${marcado ? ' selecionado' : ''}${referencia ? ' referencia' : ''}${campo.campoPdf ? ' nativo' : ''}`}
                 style={estilo} onPointerDown={(evento) => iniciarAjuste(evento, campo, 'mover')}
-                title={pendente ? t('Escolha o dado deste espaço') : nomeDado(campo, variaveis, atributos)}>
+                title={pendente ? t('Escolha o dado deste espaço') : nomeDado(campo, variaveis, atributos, assinaturas)}>
                 <em>{ordem.get(campo.id)}</em>
                 {referencia && selecionados.length > 0 && <small className="mdp-espaco-ref">{t('1º selecionado · referência')}</small>}
-                <span>{pendente ? `⚠ ${t('Escolha o dado')}` : (marcaDoCampo(campo) ? rotuloMarca(campo, variaveis) : nomeDado(campo, variaveis, atributos))}</span>
+                <span>{pendente ? `⚠ ${t('Escolha o dado')}` : (marcaDoCampo(campo) ? rotuloMarca(campo, variaveis) : nomeDado(campo, variaveis, atributos, assinaturas))}</span>
                 {campo.apresentacao?.fundo === 'O' && <b className="mdp-espaco-opaco">{t('Opaco')}</b>}
                 {marcado && !campo.campoPdf && editavel && <>
                   <i className="mdp-alca no" aria-hidden="true" /><i className="mdp-alca ne" aria-hidden="true" /><i className="mdp-alca so" aria-hidden="true" />
@@ -1091,7 +1134,7 @@ function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, s
         numero={selecionados[0] ? ordem.get(selecionados[0]) : null}
         variaveis={variaveis} atributos={atributos} editavel={editavel} salvando={salvando}
         aoEscolher={aoEscolher} aoCriar={aoCriar} aoIgnorar={excluir} aoAlterarGeometria={alterarGeometria} aoEditarDado={aoEditarDado}
-        aoApresentacaoEspaco={apresentarEspaco} />
+        aoApresentacaoEspaco={apresentarEspaco} assinaturas={assinaturas} aoAssinatura={aoAssinatura} />
     </div>
   </div>;
 }
@@ -1099,7 +1142,8 @@ function EditorPdf({ modelo, idVersao, campos, variaveis, atributos, editavel, s
 const PT_MM = 25.4 / 72;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-function nomeDado(campo, variaveis, atributos) {
+function nomeDado(campo, variaveis, atributos, assinaturas = []) {
+  if (campo.idAssinatura) return `Assinatura · ${assinaturas.find((item) => item.idAssinatura === campo.idAssinatura)?.rotulo || ''}`;
   if (campo.idVariavel) return variaveis.find((item) => item.id === campo.idVariavel)?.nome || nomeEspaco(campo);
   if (campo.idAtributo != null) {
     const atributo = atributos.find((item) => item.idAtributo === campo.idAtributo);
@@ -1178,7 +1222,7 @@ function BarraEspacos({ estilo, editavel, salvando, desenhando, quantidade, aoDe
   </div>;
 }
 
-function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, editavel, salvando, selecionados, aoSelecionar, aoCriarTodos }) {
+function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, assinaturas = [], editavel, salvando, selecionados, aoSelecionar, aoCriarTodos }) {
   const { t } = useI18n();
   const ordenados = camposOrdenados(campos, false);
   const faltam = ordenados.filter(semLigacao);
@@ -1192,7 +1236,7 @@ function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, editavel, salva
       onClick={(evento) => aoSelecionar(campo.id, evento.shiftKey)}>
       <em>{ordem.get(campo.id)}</em>
       {referencia && <b className="mdp-linha-ref" aria-hidden="true">REF.</b>}
-      <span><strong>{pendente ? `⚠ ${t('Escolha o dado')}` : nomeDado(campo, variaveis, atributos)}</strong>
+      <span><strong>{pendente ? `⚠ ${t('Escolha o dado')}` : nomeDado(campo, variaveis, atributos, assinaturas)}</strong>
         <small>{t('Página')} {campo.pagina}{campo.campoPdf ? ` · ${t('campo do arquivo')}` : ''}</small></span>
     </button>;
   };
@@ -1220,7 +1264,7 @@ function ColunaEspacosPdf({ campos, ordem, variaveis, atributos, editavel, salva
   </aside>;
 }
 
-function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salvando, aoEscolher, aoCriar, aoIgnorar, aoAlterarGeometria, aoEditarDado, aoApresentacaoEspaco }) {
+function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salvando, aoEscolher, aoCriar, aoIgnorar, aoAlterarGeometria, aoEditarDado, aoApresentacaoEspaco, assinaturas = [], aoAssinatura }) {
   const { t } = useI18n();
   const [criando, setCriando] = useState(false);
   const [trocando, setTrocando] = useState(false);
@@ -1237,12 +1281,13 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
   const atual = opcoes.find((item) => item.valor === valorLigacao(campo)) || null;
   const estilo = apresentacaoCampo(campo);
   const fontes = { HELVETICA: 'Helvetica', TIMES: 'Times', COURIER: 'Courier' };
+  const assinaturaLigada = campo.idAssinatura ? assinaturas.find((item) => item.idAssinatura === campo.idAssinatura) || { rotulo: t('assinatura') } : null;
   return <aside className="mdp-inspetor" aria-label={t('Espaço selecionado')}>
     <div className="mdp-inspetor-topo">
       {!campo.campoPdf && editavel && <button type="button" className="mdp-lixeira" disabled={salvando} onClick={() => aoIgnorar(campo)}
         title={t('Remover espaço')} aria-label={t('Remover espaço')}><Trash2 size={16} /></button>}
       <span>{t('Espaço')} {numero} · {t('página')} {campo.pagina}</span>
-      <strong className={pendente ? 'pendente' : ''}>{pendente ? `⚠ ${t('Falta escolher o dado')}` : atual?.nome}</strong>
+      <strong className={pendente ? 'pendente' : ''}>{pendente ? `⚠ ${t('Falta escolher o dado')}` : assinaturaLigada ? `${t('Assinatura')} · ${assinaturaLigada.rotulo}` : atual?.nome}</strong>
     </div>
     {campo.campoPdf && <p className="mdp-aviso"><Lock size={14} /> {t('Este espaço já veio no arquivo PDF')} ({campo.campoPdf}). {t('A posição e a fonte são as do arquivo; a barra no topo não se aplica.')}</p>}
     {atual && !trocando && (() => {
@@ -1271,7 +1316,9 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
         {variavel && !exemplo && <small>{t('O valor de exemplo aparece em “Ver com valores de exemplo”. Use “Editar dado…” para defini-lo.')}</small>}
       </section>;
     })()}
-    {(!atual || trocando) && <section>
+    {campo.idAssinatura && !campo.campoPdf && <SecaoAssinaturaEspaco campo={campo} assinaturas={assinaturas} editavel={editavel} salvando={salvando}
+      aoLigar={aoAssinatura} aoApresentacao={aoApresentacaoEspaco} />}
+    {(!atual || trocando) && !campo.idAssinatura && <section>
       <h4>{t('Que dado aparece aqui?')}</h4>
       <Autocomplete size="small" options={opcoes} groupBy={(item) => item.grupo} getOptionLabel={(item) => item.nome || ''}
         isOptionEqualToValue={(a, b) => a.valor === b.valor} value={atual} disabled={!editavel || salvando}
@@ -1290,6 +1337,8 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
           <Button size="small" variant="contained" disabled={salvando || !nome.trim()} onClick={() => { aoCriar({ idCampo: campo.id, nome, tipo }); setCriando(false); }}>{t('Criar e usar')}</Button></div>
       </div>}
       <small>{t('Dados do processo são preenchidos em alguma etapa. Dados da instituição são fixos, como o nome e o CNPJ da empresa.')}</small>
+      {!campo.campoPdf && aoAssinatura && <EscolherAssinaturaEspaco campo={campo} assinaturas={assinaturas} editavel={editavel} salvando={salvando}
+        aoLigar={(item, idAssinatura) => { setTrocando(false); aoAssinatura(item, idAssinatura); }} />}
       {trocando && <button type="button" className="mdp-link" onClick={() => setTrocando(false)}>{t('Cancelar troca')}</button>}
     </section>}
     {(() => {
@@ -1345,6 +1394,22 @@ function InspetorEspacoPdf({ campo, numero, variaveis, atributos, editavel, salv
           </label>)}
       </div>
       <small>{t('Use vírgula ou ponto decimal. Valores em milímetros na página PDF.')}</small>
+    </section>}
+    {!campo.campoPdf && <section>
+      <h4>{t('Margem interna (mm)')}</h4>
+      <div className="mdp-medidas">
+        {[['Superior', 'margemSuperior'], ['Inferior', 'margemInferior'], ['Esquerda', 'margemEsquerda'], ['Direita', 'margemDireita']].map(([rotulo, chave]) =>
+          <label key={`${campo.id}-${chave}-${campo.apresentacao?.[chave] ?? 0}`}>{t(rotulo)}
+            <input type="number" step="0.1" min="0" disabled={!editavel || salvando}
+              defaultValue={(Number(campo.apresentacao?.[chave] || 0) * PT_MM).toFixed(1)}
+              onBlur={(evento) => {
+                const pt = arredondar(Number(String(evento.target.value).replace(',', '.')) * MM_PARA_PT);
+                if (!Number.isFinite(pt) || pt < 0 || pt === arredondar(Number(campo.apresentacao?.[chave] || 0))) return;
+                aoApresentacaoEspaco?.(campo.id, { [chave]: pt });
+              }} />
+          </label>)}
+      </div>
+      <small>{t('Distância entre a borda do espaço e o texto. Quase sempre zero; útil em áreas grandes e opacas.')}</small>
     </section>}
     {!campo.campoPdf && <section>
       <h4>{t('Texto')}</h4>

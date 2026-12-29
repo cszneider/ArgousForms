@@ -1,0 +1,28 @@
+/* T45: assinaturas previstas no modelo e espaço de assinatura (tela 49b) */
+.assin-dialogo { display: flex; flex-direction: column; gap: 12px; }
+.assin-texto, .assin-vazio { margin: 0; font-size: 13px; line-height: 1.45; color: #56655f; }
+.assin-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.assin-lista > li { border: 1px solid #dce3df; border-radius: 10px; }
+.assin-lista > li.ativa { border: 2px solid #1f5c4a; background: #f4faf7; }
+.assin-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.assin-numero { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: #e6f0ec; color: #1f5c4a; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.assin-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; border: 0; background: transparent; padding: 0; font: inherit; color: #16211d; cursor: pointer; }
+.assin-corpo:disabled { cursor: default; }
+.assin-corpo strong { font-size: 14px; }
+.assin-corpo small { font-size: 12px; color: #56655f; }
+.assin-corpo small b { color: #16211d; font-weight: 600; }
+.assin-corpo .assin-alerta { color: #8a4a0b; }
+.assin-acoes { display: flex; gap: 2px; }
+.assin-acoes button { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: #3d4f49; cursor: pointer; }
+.assin-acoes button:hover:not(:disabled) { background: #eef2f0; }
+.assin-acoes button:disabled { opacity: .35; cursor: default; }
+.assin-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 12px 12px; }
+.assin-form-linha { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.assin-form-acoes { display: flex; justify-content: flex-end; gap: 8px; }
+.assin-nova { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border: 1px dashed #9fb3aa; border-radius: 10px; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: #1f5c4a; cursor: pointer; }
+.assin-nota { margin: 4px 0 0; padding-top: 10px; border-top: 1px solid #eef2f0; font-size: 12px; line-height: 1.45; color: #56655f; }
+.assin-nota b { color: #16211d; }
+.assin-espaco { display: flex; flex-direction: column; gap: 6px; }
+.assin-espaco .MuiFormControlLabel-label { font-size: 13px; }
+.assin-escolher { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 10px; border-top: 1px solid #eef2f0; }
+.assin-escolher > span { font-size: 12px; font-weight: 600; color: #3d4f49; }

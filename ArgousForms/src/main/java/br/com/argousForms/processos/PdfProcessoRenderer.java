@@ -2,6 +2,7 @@ package br.com.argousForms.processos;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +13,8 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
 import org.apache.pdfbox.pdmodel.interactive.form.PDCheckBox;
@@ -69,6 +72,16 @@ public final class PdfProcessoRenderer {
 		}
 		PDRectangle area = pagina.getCropBox();
 		JSONObject estilo = campo.apresentacao() == null ? new JSONObject() : campo.apresentacao();
+		float margemSuperior = (float) estilo.optDouble( "margemSuperior", 0 );
+		float margemInferior = (float) estilo.optDouble( "margemInferior", 0 );
+		float margemEsquerda = (float) estilo.optDouble( "margemEsquerda", 0 );
+		float margemDireita = (float) estilo.optDouble( "margemDireita", 0 );
+		float larguraInterna = campo.largura() - margemEsquerda - margemDireita;
+		float alturaInterna = campo.altura() - margemSuperior - margemInferior;
+		if( !Float.isFinite( larguraInterna ) || !Float.isFinite( alturaInterna ) || margemSuperior < 0 || margemInferior < 0
+			|| margemEsquerda < 0 || margemDireita < 0 || larguraInterna <= 0 || alturaInterna <= 0 ) {
+			throw new ArgousFormsApiException( 409, "MARGENS_PDF_SEM_ESPACO", "As margens não deixam espaço para o texto." );
+		}
 		float tamanho = (float) estilo.optDouble( "tamanho", 12 );
 		if( !Float.isFinite( tamanho ) || tamanho <= 0 || campo.largura() <= 0 || campo.altura() <= 0 || campo.x() < 0 || campo.y() < 0
 			|| campo.x() + campo.largura() > area.getWidth() + 0.01f || campo.y() + campo.altura() > area.getHeight() + 0.01f ) {
@@ -85,27 +98,26 @@ public final class PdfProcessoRenderer {
 			}
 		}
 		if( valor.isEmpty() ) return;
-		PDType1Font fonte = fonte( estilo );
+		PDFont fonte = fonte( documento, estilo );
 		String excesso = estilo.optString( "excesso", "REDUZIR" );
-		List<String> linhas = "QUEBRAR".equals( excesso ) ? quebrar( valor, fonte, tamanho, campo.largura() ) : List.of( valor.replace( '\r', ' ' ).replace( '\n', ' ' ) );
+		List<String> linhas = "QUEBRAR".equals( excesso ) ? quebrar( valor, fonte, tamanho, larguraInterna ) : List.of( valor.replace( '\r', ' ' ).replace( '\n', ' ' ) );
 		if( "REDUZIR".equals( excesso ) ) {
 			float minimo = Math.min( tamanho, 6f );
-			while( tamanho > minimo && ( largura( fonte, linhas.get( 0 ), tamanho ) > campo.largura() || tamanho > campo.altura() ) ) tamanho = Math.max( minimo, tamanho - 0.25f );
+			while( tamanho > minimo && ( largura( fonte, linhas.get( 0 ), tamanho ) > larguraInterna || tamanho > alturaInterna ) ) tamanho = Math.max( minimo, tamanho - 0.25f );
 		}
 
 		int[] cor = cor( estilo.optString( "cor", "#000000" ) );
-		float x = area.getLowerLeftX() + campo.x();
-		float topo = area.getUpperRightY() - campo.y();
+		float x = area.getLowerLeftX() + campo.x() + margemEsquerda;
+		float topo = area.getUpperRightY() - campo.y() - margemSuperior;
 		float entreLinhas = tamanho * 1.2f;
 		float alturaTexto = tamanho + ( linhas.size() - 1 ) * entreLinhas;
 		float deslocamento = switch( estilo.optString( "vertical", "B" ) ) {
 			case "T" -> 0;
-			case "B" -> Math.max( 0, campo.altura() - alturaTexto );
-			default -> Math.max( 0, ( campo.altura() - alturaTexto ) / 2f );
+			case "B" -> Math.max( 0, alturaInterna - alturaTexto );
+			default -> Math.max( 0, ( alturaInterna - alturaTexto ) / 2f );
 		};
-		float descendente = Math.max( 0f, -fonte.getFontDescriptor().getDescent() * tamanho / 1000f );
 		try ( PDPageContentStream conteudo = new PDPageContentStream( documento, pagina, PDPageContentStream.AppendMode.APPEND, true, true ) ) {
-			conteudo.addRect( x, topo - campo.altura() - descendente, campo.largura(), campo.altura() + descendente );
+			conteudo.addRect( x, topo - alturaInterna, larguraInterna, alturaInterna );
 			conteudo.clip();
 			conteudo.setNonStrokingColor( cor[ 0 ] / 255f, cor[ 1 ] / 255f, cor[ 2 ] / 255f );
 			for( int indice = 0; indice < linhas.size(); indice++ ) {
@@ -113,8 +125,8 @@ public final class PdfProcessoRenderer {
 				if( linha.isEmpty() ) continue;
 				float largura = largura( fonte, linha, tamanho );
 				float alinhamento = switch( estilo.optString( "alinhamento", "E" ) ) {
-					case "C" -> ( campo.largura() - largura ) / 2f;
-					case "D" -> campo.largura() - largura;
+					case "C" -> ( larguraInterna - largura ) / 2f;
+					case "D" -> larguraInterna - largura;
 					default -> 0;
 				};
 				float inicio = x + Math.max( 0, alinhamento );
@@ -135,7 +147,7 @@ public final class PdfProcessoRenderer {
 		}
 	}
 
-	private float largura( PDType1Font fonte, String valor, float tamanho ) throws Exception {
+	private float largura( PDFont fonte, String valor, float tamanho ) throws Exception {
 
 		try { return fonte.getStringWidth( valor ) * tamanho / 1000f; }
 		catch ( IllegalArgumentException | IOException e ) {
@@ -143,7 +155,7 @@ public final class PdfProcessoRenderer {
 		}
 	}
 
-	private List<String> quebrar( String valor, PDType1Font fonte, float tamanho, float limite ) throws Exception {
+	private List<String> quebrar( String valor, PDFont fonte, float tamanho, float limite ) throws Exception {
 
 		List<String> linhas = new ArrayList<>();
 		for( String paragrafo : valor.replace( "\r\n", "\n" ).replace( '\r', '\n' ).split( "\n", -1 ) ) {
@@ -164,7 +176,13 @@ public final class PdfProcessoRenderer {
 		return linhas;
 	}
 
-	private PDType1Font fonte( JSONObject estilo ) throws ArgousFormsApiException {
+	private PDFont fonte( PDDocument documento, JSONObject estilo ) throws Exception {
+
+		if( estilo.optBoolean( "_fonteAssinatura" ) ) {
+			try ( InputStream arquivo = FontesAssinatura.abrir( estilo.optString( "_codigoFonteAssinatura", "CAVEAT_BRUSH" ) ) ) {
+				return PDType0Font.load( documento, arquivo, true );
+			}
+		}
 
 		String nome = estilo.optString( "fonte", "HELVETICA" ).toUpperCase( Locale.ROOT );
 		boolean negrito = estilo.optBoolean( "negrito" );

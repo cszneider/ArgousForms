@@ -1,0 +1,12 @@
+/* T39: painel lateral da prévia do documento (tela 32b) */
+.previa-doc { width: min(760px, 100vw); display: flex; flex-direction: column; background: #f4f6f5; }
+.previa-doc-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; background: #fff; border-bottom: 1px solid #e1e7e4; }
+.previa-doc-topo > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.previa-doc-topo h2 { margin: 0; font-size: 17px; font-weight: 600; color: #17322c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.previa-doc-kicker { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #6b7a74; }
+.previa-doc-acoes { display: flex; gap: 4px; flex-shrink: 0; }
+.previa-doc-aviso { margin: 12px 18px 0; padding: 10px 14px; border-radius: 10px; background: #fff8e6; border: 1px solid #f1dfab; font-size: 13px; line-height: 1.45; color: #5c4a14; }
+.previa-doc-corpo { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 18px 18px; min-height: 0; }
+.previa-doc-corpo iframe { flex: 1; width: 100%; min-height: 0; border: 1px solid #d9e0dc; border-radius: 10px; background: #fff; }
+.previa-doc-vazio { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 48px 0; color: #6b7a74; font-size: 14px; }
+.processo-central-hero-acoes { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }

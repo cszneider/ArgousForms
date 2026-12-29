@@ -6,6 +6,8 @@ import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import { formatarValorExemplo, normalizarValorTexto } from '../protocolos/variavel-texto.js';
 import '../protocolos/formulario-container.css';
+import PreviaDocumento from './previa-documento.js';
+import AssinarConcluir from './assinar-concluir.js';
 
 function textoNoCaminho(raiz, caminho) {
   const valor = String(caminho || '').split('.').reduce((atual, parte) => atual && typeof atual === 'object' ? atual[parte] : undefined, raiz);
@@ -43,7 +45,7 @@ function campoVisivel(campo, valores, campos) {
   return !qualquer;
 }
 
-export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
+export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, modelosPrevia = [], aoFechar, aoSalvar }) {
   const { t } = useI18n();
   const [etapa, setEtapa] = useState(null);
   const [valores, setValores] = useState({});
@@ -55,6 +57,8 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
   const [alterado, setAlterado] = useState(false);
   const [confirmarFinalizacao, setConfirmarFinalizacao] = useState(false);
   const [erpFalhou, setErpFalhou] = useState({});
+  const [previaAberta, setPreviaAberta] = useState(false);
+  const [assinando, setAssinando] = useState(false);
 
   async function carregar() {
     setCarregando(true);
@@ -118,6 +122,18 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       return true;
     } catch (falha) { setErro(falha.message); return false; }
     finally { setGravando(false); }
+  }
+
+  // T45: etapa que assina conclui pelo diálogo "Assinar e concluir"; o erro do back sobe para o diálogo.
+  async function assinarEConcluir(extra) {
+    if (!await salvar(true)) { setAssinando(false); return; }
+    setGravando(true);
+    try {
+      await executar('FINALIZAR_ETAPA_PROCESSO', { idEtapa, ...extra });
+      setAssinando(false);
+      aoFechar();
+      aoSalvar?.();
+    } finally { setGravando(false); }
   }
 
   async function finalizar() {
@@ -266,7 +282,11 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
   }
 
   return <Dialog open={Boolean(idEtapa)} onClose={aoFechar} fullWidth maxWidth="md">
-    <DialogTitle>{etapa?.titulo || t('Carregando formulário...')}</DialogTitle>
+    <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+      <span>{etapa?.titulo || t('Carregando formulário...')}</span>
+      {modelosPrevia.length > 0 && (idProcesso || etapa?.idProcesso) && <Button size="small" variant="outlined" onClick={() => setPreviaAberta(true)}
+        title={alterado ? t('A prévia mostra o que já está salvo.') : undefined}>{t('Ver documento')}</Button>}
+    </DialogTitle>
     <DialogContent sx={{ display: 'grid', gap: 2, pt: '12px !important' }}>
       {erro && <Alert severity="error">{erro}</Alert>}
       {carregando && <CircularProgress size={24} />}
@@ -297,8 +317,12 @@ export default function FormularioEtapa({ idEtapa, aoFechar, aoSalvar }) {
       {etapa?.podeAssumir && <Button variant="contained" disabled={gravando} onClick={assumir}>{t('Assumir etapa')}</Button>}
       {etapa?.podeEditar && <Button variant="outlined" disabled={gravando} onClick={() => salvar(false)}>{t('Salvar')}</Button>}
       {etapa?.podeEditar && <Button variant="contained" disabled={gravando} onClick={() => salvar(true)}>{t('Salvar e validar')}</Button>}
-      {etapa?.podeEditar && <Button color="success" variant="contained" disabled={gravando} onClick={() => setConfirmarFinalizacao(true)}>{t('Finalizar')}</Button>}
+      {etapa?.podeEditar && (etapa.assinaturas?.length
+        ? <Button color="success" variant="contained" disabled={gravando} onClick={() => setAssinando(true)}>{t('Assinar e concluir')}</Button>
+        : <Button color="success" variant="contained" disabled={gravando} onClick={() => setConfirmarFinalizacao(true)}>{t('Finalizar')}</Button>)}
     </DialogActions>
+    <PreviaDocumento aberto={previaAberta} idProcesso={idProcesso || etapa?.idProcesso} numero={numeroProcesso} modelos={modelosPrevia} aoFechar={() => setPreviaAberta(false)} />
+    <AssinarConcluir aberto={assinando} etapa={etapa} numeroProcesso={numeroProcesso} t={t} aoFechar={() => setAssinando(false)} aoConfirmar={assinarEConcluir} />
     <Dialog open={confirmarFinalizacao} onClose={() => setConfirmarFinalizacao(false)}>
       <DialogTitle>{t('Finalizar etapa?')}</DialogTitle>
       <DialogContent>{t('Os valores serão validados e a etapa será encaminhada. Esta ação não pode ser desfeita nesta tela.')}</DialogContent>
