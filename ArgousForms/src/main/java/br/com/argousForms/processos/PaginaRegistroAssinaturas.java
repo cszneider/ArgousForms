@@ -2,6 +2,7 @@ package br.com.argousForms.processos;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.PreparedStatement;
@@ -38,11 +39,25 @@ final class PaginaRegistroAssinaturas {
 	private record Assinatura( String rotulo, String nome, String cpf, String extenso, String rubrica, String fonte,
 		String nivel, String carimbo, java.time.Instant data, java.time.Instant confirmacao ) {}
 
+	private static boolean urlBaseValida( String urlBase ) {
+
+		if( urlBase == null ) return false;
+		if( urlBase.startsWith( "https://" ) ) return true;
+		if( !urlBase.startsWith( "http://" ) ) return false;
+
+		try {
+			String host = URI.create( urlBase ).getHost();
+			return "localhost".equalsIgnoreCase( host ) || "127.0.0.1".equals( host );
+		} catch ( IllegalArgumentException e ) {
+			return false;
+		}
+	}
+
 	byte[] anexar( Conexao conexao, byte[] original, UUID idProcesso, UUID idModelo, String verificacao, String urlBase ) throws Exception {
 
 		List<Assinatura> assinaturas = consultar( conexao, idProcesso, idModelo );
 		if( assinaturas.isEmpty() ) return original;
-		if( urlBase == null || !urlBase.startsWith( "https://" ) ) {
+		if( !urlBaseValida( urlBase ) ) {
 			throw new ArgousFormsApiException( 409, "URL_PUBLICA_AUSENTE", "Configure a URL pública HTTPS da instalação para emitir documentos assinados." );
 		}
 		String url = urlBase.replaceAll( "/+$", "" ) + "/verificar/" + verificacao;
