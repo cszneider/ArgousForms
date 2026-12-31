@@ -24,6 +24,24 @@
         <url-pattern>/index.html</url-pattern>
     </servlet-mapping>
 
+    <servlet>
+        <servlet-name>VerificacaoPagina</servlet-name>
+        <servlet-class>br.com.argousForms.processos.VerificacaoPaginaServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>VerificacaoPagina</servlet-name>
+        <url-pattern>/verificar/*</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>ProcessoRelatorio</servlet-name>
+        <servlet-class>br.com.argousForms.processos.ProcessoRelatorioServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>ProcessoRelatorio</servlet-name>
+        <url-pattern>/processo-relatorio</url-pattern>
+    </servlet-mapping>
+
     <session-config>
         <session-timeout>30</session-timeout>
 

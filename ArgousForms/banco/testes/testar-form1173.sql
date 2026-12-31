@@ -117,14 +117,14 @@ SELECT r FROM (VALUES
  (12, pg_temp.tenta('Múltipla escolha contém outros', 'ACEITOU', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"MULTI","operador":"C","valor":"outros"}]}'))),
  (13, pg_temp.tenta('duas regras', 'ACEITOU', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"SN","operador":"E","valor":"N"},{"idVariavel":"LISTA","operador":"E","valor":"b"}]}'))),
  (14, pg_temp.tenta('não é objeto', 'RECUSOU', pg_temp.cond('v_texto', '[]'))),
- (15, pg_temp.tenta('modo inválido', 'RECUSOU: Condição do campo mal formada', pg_temp.cond('v_texto', '{"modo":"X","regras":[{"idVariavel":"SN","operador":"E","valor":"S"}]}'))),
- (16, pg_temp.tenta('sem regras', 'RECUSOU: Condição do campo mal formada', pg_temp.cond('v_texto', '{"modo":"T","regras":[]}'))),
+ (15, pg_temp.tenta('modo inválido', 'RECUSOU: Condição mal formada', pg_temp.cond('v_texto', '{"modo":"X","regras":[{"idVariavel":"SN","operador":"E","valor":"S"}]}'))),
+ (16, pg_temp.tenta('sem regras', 'RECUSOU: Condição mal formada', pg_temp.cond('v_texto', '{"modo":"T","regras":[]}'))),
  (17, pg_temp.tenta('idVariavel inválido', 'RECUSOU: Regra da condição', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"abc","operador":"E","valor":"S"}]}'))),
  (18, pg_temp.tenta('depende do próprio campo', 'RECUSOU: A condição não pode', pg_temp.cond('v_sn', '{"modo":"T","regras":[{"idVariavel":"SN","operador":"E","valor":"S"}]}'))),
  (19, pg_temp.tenta('campo fora da versão', 'RECUSOU: A condição usa um campo', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"FORA","operador":"E","valor":"a"}]}'))),
- (20, pg_temp.tenta('campo de texto', 'RECUSOU: A condição só usa', pg_temp.cond('v_sn', '{"modo":"T","regras":[{"idVariavel":"TEXTO","operador":"E","valor":"x"}]}'))),
+ (20, pg_temp.tenta('campo de texto com = (M-19)', 'ACEITOU', pg_temp.cond('v_sn', '{"modo":"T","regras":[{"idVariavel":"TEXTO","operador":"E","valor":"x"}]}'))),
  (21, pg_temp.tenta('contém em Sim/Não', 'RECUSOU: Operador', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"SN","operador":"C","valor":"S"}]}'))),
- (22, pg_temp.tenta('é em Múltipla escolha', 'RECUSOU: Operador', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"MULTI","operador":"E","valor":"x"}]}'))),
+ (22, pg_temp.tenta('é em Múltipla escolha', 'RECUSOU: Em Múltipla escolha o operador', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"MULTI","operador":"E","valor":"x"}]}'))),
  (23, pg_temp.tenta('Sim/Não com valor X', 'RECUSOU: Em campo Sim/Não', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"SN","operador":"E","valor":"X"}]}'))),
  (24, pg_temp.tenta('opção inexistente', 'RECUSOU: A opção "z"', pg_temp.cond('v_texto', '{"modo":"T","regras":[{"idVariavel":"LISTA","operador":"E","valor":"z"}]}')))
 ) AS x(n, r) ORDER BY n;

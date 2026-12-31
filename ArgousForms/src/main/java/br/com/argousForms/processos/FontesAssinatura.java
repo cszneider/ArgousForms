@@ -2,6 +2,7 @@ package br.com.argousForms.processos;
 
 import java.io.InputStream;
 import java.util.List;
+import java.util.UUID;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,6 +33,10 @@ public final class FontesAssinatura {
 	);
 
 	private FontesAssinatura() {}
+
+	public static String codigoPara( UUID idAssinatura ) {
+		return FONTES.get( Math.floorMod( idAssinatura.hashCode(), FONTES.size() ) ).codigo();
+	}
 
 	public static boolean contem( String codigo ) {
 

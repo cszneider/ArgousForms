@@ -30,6 +30,8 @@ import br.com.argousForms.documentos.DocumentosService;
 import br.com.argousForms.documentos.MongoArmazenamento;
 import br.com.argousForms.processos.FontesWord;
 import br.com.argousForms.processos.ConteudoEspacoDocumento;
+import br.com.argousForms.processos.DocumentoPdfProcessoService;
+import br.com.argousForms.processos.FontesAssinatura;
 import br.com.argousForms.model.negocio.docs.PastaNegocio;
 import br.com.argousForms.model.negocio.processos.EncaminhamentoNegocio;
 import br.com.argousForms.model.negocio.processos.FormularioNegocio;
@@ -128,6 +130,7 @@ public final class ProtocolosService {
 				if( numero > Short.MAX_VALUE ) throw new ArgousFormsApiException( 409, "LIMITE_VERSOES", "O Protocolo atingiu o limite de versões." );
 				validarFluxoPublicavel( conexao, idVersao );
 				validarOpcoesPublicaveis( conexao, idVersao );
+				validarDirecionamentoPublicavel( conexao, idVersao );
 				validarDatasConclusaoPublicaveis( conexao, idVersao );
 				new OrdemAssinaturasProtocolo().validar( conexao, idVersao );
 				if( !existeSql( conexao, "select 1 from Processos.PROTOCOLOS where ID_PROTOCOLO = ? and ID_PASTA is not null", idProtocolo ) ) {
@@ -208,6 +211,40 @@ public final class ProtocolosService {
 					for( int indice = 0; indice < opcoes.length(); indice++ ) ativa |= opcoes.getJSONObject( indice ).optBoolean( "ativa", true );
 					if( !ativa ) throw new ArgousFormsApiException( 409, "OPCOES_OBRIGATORIAS", "Defina as opções do campo " + linhas.getString( "DS_NOME" ) + "." );
 				}
+			}
+		}
+	}
+
+	private void validarDirecionamentoPublicavel( Conexao conexao, UUID idVersao ) throws Exception {
+
+		String sintaxe = "select e.DS_TITULO, Processos.erro_condicao(?, null, d.JS_CONDICAO) "
+			+ "from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d "
+			+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_ETAPA = d.ID_PROTOCOLO_ETAPA "
+			+ "where e.ID_PROTOCOLO_VERSAO = ? and d.JS_CONDICAO is not null "
+			+ "and Processos.erro_condicao(?, null, d.JS_CONDICAO) is not null limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sintaxe ) ) {
+			consulta.setObject( 1, idVersao );
+			consulta.setObject( 2, idVersao );
+			consulta.setObject( 3, idVersao );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( linha.next() ) throw new ArgousFormsApiException( 409, "DIRECIONAMENTO_INVALIDO", "Direcionamento da etapa " + linha.getString( 1 ) + ": " + linha.getString( 2 ) );
+			}
+		}
+		String anterior = "select e.DS_TITULO, v.CD_VARIAVEL from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d "
+			+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_ETAPA = d.ID_PROTOCOLO_ETAPA "
+			+ "cross join lateral jsonb_array_elements(d.JS_CONDICAO -> 'regras') regra "
+			+ "join Processos.PROTOCOLO_VARIAVEIS v on v.ID_VARIAVEL = (regra ->> 'idVariavel')::uuid "
+			+ "where e.ID_PROTOCOLO_VERSAO = ? and d.JS_CONDICAO is not null and not exists ("
+			+ "select 1 from Processos.PROTOCOLOS_ETAPAS origem "
+			+ "join Processos.FORMULARIO_VARIAVEIS fv on fv.ID_FORMULARIO = origem.ID_FORMULARIO "
+			+ "where origem.ID_PROTOCOLO_ETAPA = any(Processos.etapas_sempre_antes(?, e.ID_PROTOCOLO_ETAPA)) "
+			+ "and fv.ID_VARIAVEL = v.ID_VARIAVEL and fv.TP_ACESSO = 'E' and fv.SN_OBRIGATORIA and fv.JS_CONDICAO is null) limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( anterior ) ) {
+			consulta.setObject( 1, idVersao );
+			consulta.setObject( 2, idVersao );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( linha.next() ) throw new ArgousFormsApiException( 409, "CAMPO_DIRECIONAMENTO_INVALIDO",
+					"O direcionamento da etapa " + linha.getString( 1 ) + " depende de " + linha.getString( 2 ) + ", que não é obrigatório numa etapa anterior em todos os caminhos." );
 			}
 		}
 	}
@@ -2379,7 +2416,8 @@ public final class ProtocolosService {
 				}
 			}
 			List<br.com.argousForms.processos.PdfProcessoRenderer.Campo> campos = new ArrayList<>();
-			String sql = "select c.ID_PDF_CAMPO, c.NR_PAGINA, c.VL_POS_X, c.VL_POS_Y, c.VL_LARGURA, c.VL_ALTURA, c.JS_APRESENTACAO, c.DS_CAMPO_PDF, "
+			String sql = "select c.ID_PDF_CAMPO, c.NR_PAGINA, c.VL_POS_X, c.VL_POS_Y, c.VL_LARGURA, c.VL_ALTURA, c.JS_APRESENTACAO, c.DS_CAMPO_PDF, c.ID_ASSINATURA, "
+				+ "(select (current_timestamp at time zone CD_FUSO_HORARIO)::date from Cadastro.INSTITUICAO where ID_INSTITUICAO = 1) as DATA_HOJE, "
 				+ "v.TP_DADO, vv.JS_DEFINICAO, a.VL_ATRIBUTO from Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS c "
 				+ "left join Processos.PROTOCOLO_VARIAVEIS v on v.ID_VARIAVEL = c.ID_VARIAVEL "
 				+ "left join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_VARIAVEL = c.ID_VARIAVEL and pv.ID_PROTOCOLO_VERSAO = ? "
@@ -2396,8 +2434,13 @@ public final class ProtocolosService {
 						JSONArray opcoes = estilo.optJSONArray( "opcoesOrigem" );
 						if( opcoes != null && opcoes.length() > 0 ) sugerido = opcoes.optString( 0, sugerido );
 						String idCampo = linhas.getString( "ID_PDF_CAMPO" );
-						String valor = exemplo( exemplos, idCampo, exemploDaOrigem( linhas, sugerido, formatoData ) );
-						if( estilo.has( "conteudo" ) ) {
+						UUID idAssinatura = linhas.getObject( "ID_ASSINATURA", UUID.class );
+						String valor = idAssinatura == null ? exemplo( exemplos, idCampo, exemploDaOrigem( linhas, sugerido, formatoData ) ) : "";
+						if( idAssinatura != null ) {
+							estilo.put( "_fonteAssinatura", true ).put( "_codigoFonteAssinatura", FontesAssinatura.codigoPara( idAssinatura ) );
+							valor = DocumentoPdfProcessoService.montarValorAssinatura( "Exemplo Assina", "EA", "Exemplo Assina",
+								linhas.getDate( "DATA_HOJE" ).toLocalDate(), estilo, formatoData );
+						} else if( estilo.has( "conteudo" ) ) {
 							String bruto = exemplos.has( idCampo ) && !exemplos.isNull( idCampo ) ? exemplos.get( idCampo ).toString() : "";
 							String definicao = linhas.getString( "JS_DEFINICAO" );
 							if( bruto.isEmpty() && definicao != null ) bruto = new JSONObject( definicao ).optString( "valorExemplo", "" );

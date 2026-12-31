@@ -8,6 +8,8 @@ import { formatarValorExemplo, normalizarValorTexto } from '../protocolos/variav
 import '../protocolos/formulario-container.css';
 import PreviaDocumento from './previa-documento.js';
 import AssinarConcluir from './assinar-concluir.js';
+import { avaliarCondicao, avaliarRegra } from '../protocolos/condicao-regra.js';
+import { AvisosEtapa, DialogoAcaoEtapa, MenuAcoesEtapa } from './acoes-etapa.js';
 
 function textoNoCaminho(raiz, caminho) {
   const valor = String(caminho || '').split('.').reduce((atual, parte) => atual && typeof atual === 'object' ? atual[parte] : undefined, raiz);
@@ -23,26 +25,12 @@ function valorInicial(campo) {
 }
 
 // T41: mesma regra do back (CondicaoCampoFormulario). Campo da regra fora desta etapa: o front não sabe o valor e mostra; o back decide ao gravar.
+// T50: operadores > >= < <= e todos os tipos (condicao-regra.js).
 function campoVisivel(campo, valores, campos) {
-  const regras = campo.condicao?.regras;
-  if (!regras?.length) return true;
-  const qualquer = campo.condicao.modo === 'Q';
-  for (const regra of regras) {
+  return avaliarCondicao(campo.condicao, (regra) => {
     const controlador = campos.find((item) => item.id === regra.idVariavel);
-    let atende = true;
-    if (controlador) {
-      const atual = valores[controlador.id];
-      if (atual == null || atual === '') atende = false;
-      else if (controlador.tipo === 'C') atende = regra.operador === 'C' && Array.isArray(atual) && atual.includes(regra.valor);
-      else {
-        const codigo = controlador.tipo === 'B' && typeof atual === 'boolean' ? (atual ? 'S' : 'N') : String(atual);
-        atende = regra.operador === 'E' ? codigo === regra.valor : regra.operador === 'N' && codigo !== regra.valor;
-      }
-    }
-    if (qualquer && atende) return true;
-    if (!qualquer && !atende) return false;
-  }
-  return !qualquer;
+    return controlador ? avaliarRegra(regra, controlador.tipo, valores[controlador.id]) : true;
+  });
 }
 
 export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, modelosPrevia = [], aoFechar, aoSalvar }) {
@@ -59,6 +47,7 @@ export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, m
   const [erpFalhou, setErpFalhou] = useState({});
   const [previaAberta, setPreviaAberta] = useState(false);
   const [assinando, setAssinando] = useState(false);
+  const [acao, setAcao] = useState('');
 
   async function carregar() {
     setCarregando(true);
@@ -291,6 +280,7 @@ export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, m
       {erro && <Alert severity="error">{erro}</Alert>}
       {carregando && <CircularProgress size={24} />}
       {etapa && <>
+        <AvisosEtapa etapa={etapa} t={t} />
         {etapa.situacao === 'S' && !alterado && <Alert severity="success">{t('Formulário salvo e validado.')}</Alert>}
         {etapa.situacao === 'S' && alterado && <Alert severity="warning">{t('O formulário foi alterado. Salve e valide novamente para confirmar os novos valores.')}</Alert>}
         {etapa.podeAssumir && <Alert severity="info">{t('Assuma esta etapa para preencher o formulário.')}</Alert>}
@@ -313,6 +303,8 @@ export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, m
       </>}
     </DialogContent>
     <DialogActions>
+      <MenuAcoesEtapa etapa={etapa} desabilitado={gravando} t={t} aoEscolher={setAcao} />
+      <span className="acoes-etapa-espaco" />
       <Button onClick={aoFechar}>{t('Fechar')}</Button>
       {etapa?.podeAssumir && <Button variant="contained" disabled={gravando} onClick={assumir}>{t('Assumir etapa')}</Button>}
       {etapa?.podeEditar && <Button variant="outlined" disabled={gravando} onClick={() => salvar(false)}>{t('Salvar')}</Button>}
@@ -322,6 +314,8 @@ export default function FormularioEtapa({ idEtapa, idProcesso, numeroProcesso, m
         : <Button color="success" variant="contained" disabled={gravando} onClick={() => setConfirmarFinalizacao(true)}>{t('Finalizar')}</Button>)}
     </DialogActions>
     <PreviaDocumento aberto={previaAberta} idProcesso={idProcesso || etapa?.idProcesso} numero={numeroProcesso} modelos={modelosPrevia} aoFechar={() => setPreviaAberta(false)} />
+    <DialogoAcaoEtapa key={acao} acao={acao} etapa={etapa} idEtapa={idEtapa} alterado={alterado} t={t} aoFechar={() => setAcao('')}
+      aoConcluir={() => { setAcao(''); aoFechar(); aoSalvar?.(); }} />
     <AssinarConcluir aberto={assinando} etapa={etapa} numeroProcesso={numeroProcesso} t={t} aoFechar={() => setAssinando(false)} aoConfirmar={assinarEConcluir} />
     <Dialog open={confirmarFinalizacao} onClose={() => setConfirmarFinalizacao(false)}>
       <DialogTitle>{t('Finalizar etapa?')}</DialogTitle>

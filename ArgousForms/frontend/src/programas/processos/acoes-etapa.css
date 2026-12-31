@@ -1,0 +1,13 @@
+/* T50 (31/12): devolver, liberar, suspender */
+.acoes-etapa-menu .MuiMenuItem-root { max-width: 340px; white-space: normal; align-items: flex-start; }
+.acoes-etapa-menu .MuiListItemText-primary { font-size: 14px; font-weight: 600; }
+.acoes-etapa-menu .MuiListItemText-secondary { font-size: 12px; }
+.acoes-etapa-dialogo { display: flex; flex-direction: column; gap: 14px; }
+.acoes-etapa-dialogo > p { margin: 0; font-size: 14px; line-height: 1.5; color: #3d4f49; }
+.acoes-etapa-devolucao .MuiAlert-message { display: flex; flex-direction: column; gap: 3px; }
+.acoes-etapa-devolucao small { color: #6b5a2a; }
+.acoes-etapa-espaco { flex: 1 1 auto; }
+/* T50: fila de tarefas */
+.tarefas-selo.devolvida { background: #fdebdd; color: #8a3d0b; }
+.tarefas-selo.suspenso { background: #fff4ec; color: #8a3d0b; }
+.tarefas-cartao p.tarefas-devolucao { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; color: #3d4f49; }

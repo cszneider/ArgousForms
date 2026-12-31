@@ -115,6 +115,7 @@ public final class ProcessosService {
 				entrada.setTpMovimento( "E" );
 				entrada.setDtInclusao( agora );
 				new ProcessoEtapaEncaminhamentoNegocio( conexao, entrada ).insere();
+				new DirecionamentoEtapaService().fotografar( conexao, processo.getIdProcesso(), idEtapa, entrada.getIdProcessoEtapaEncaminhamento() );
 				ForumProcessoService.registrar( conexao, processo.getIdProcesso(), usuario.idUsuario(), "A", "Processo iniciado.",
 					new JSONObject().put( "idEtapa", etapa.getIdProcessoEtapa().toString() ) );
 				new NotificacoesService().etapaDisponivel( conexao, processo.getIdProcesso(), etapa.getIdProcessoEtapa(), idEtapa,
@@ -159,7 +160,7 @@ public final class ProcessosService {
 		try ( Conexao conexao = PoolDeConexoes.getConexao(); PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ); ResultSet linhas = consulta.executeQuery() ) {
 			while( linhas.next() ) {
 				UUID idEtapa = linhas.getObject( "ID_PROTOCOLO_ETAPA", UUID.class );
-				if( !elegivel( conexao, idEtapa, usuario.idUsuario() ) ) continue;
+				if( !elegivelProtocoloEtapa( conexao, idEtapa, usuario.idUsuario() ) ) continue;
 				protocolos.put( new JSONObject().put( "idProtocolo", linhas.getString( "ID_PROTOCOLO" ) )
 					.put( "idVersao", linhas.getString( "ID_PROTOCOLO_VERSAO" ) ).put( "numeroVersao", linhas.getInt( "NR_VERSAO" ) )
 					.put( "titulo", linhas.getString( "DS_TITULO" ) ).put( "descricao", linhas.getString( "DS_DESCRICAO" ) == null ? "" : linhas.getString( "DS_DESCRICAO" ) )
@@ -202,7 +203,7 @@ public final class ProcessosService {
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				while( linha.next() ) {
 					UUID idEtapa = linha.getObject( 1, UUID.class );
-					if( elegivel( conexao, idEtapa, idUsuario ) ) return idEtapa;
+					if( elegivelProtocoloEtapa( conexao, idEtapa, idUsuario ) ) return idEtapa;
 				}
 			}
 		}
@@ -285,6 +286,33 @@ public final class ProcessosService {
 						.put( "encerramento", linha.getTimestamp( "DT_ENCERRAMENTO" ) == null ? JSONObject.NULL : linha.getTimestamp( "DT_ENCERRAMENTO" ).toInstant().toString() );
 				}
 			}
+			processo.put( "podeDecidirSuspensao", false ).put( "suspensao", JSONObject.NULL );
+			String sqlSuspensao = "select coalesce(nullif(btrim(pessoa.DS_NOME_SOCIAL), ''), pessoa.DS_NOME_PESSOA), s.DS_MOTIVO, s.DT_SUSPENSAO, e.DS_TITULO "
+				+ "from Processos.PROCESSO_SUSPENSOES s join Processos.PROCESSO_ETAPAS pe on pe.ID_PROCESSO_ETAPA = s.ID_PROCESSO_ETAPA "
+				+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_ETAPA = pe.ID_PROTOCOLO_ETAPA "
+				+ "join Cadastro.USUARIOS_SISTEMA u on u.ID_USUARIO_SISTEMA = s.ID_USUARIO_SUSPENDEU "
+				+ "join Cadastro.PESSOAS pessoa on pessoa.ID_PESSOA = u.ID_PESSOA "
+				+ "where s.ID_PROCESSO = ? and s.DT_DESFECHO is null";
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlSuspensao ) ) {
+				consulta.setObject( 1, idProcesso );
+				try ( ResultSet linha = consulta.executeQuery() ) {
+					if( linha.next() ) processo.put( "suspensao", new JSONObject().put( "por", linha.getString( 1 ) )
+						.put( "motivo", linha.getString( 2 ) ).put( "data", linha.getTimestamp( 3 ).toInstant().toString() ).put( "etapa", linha.getString( 4 ) ) )
+						.put( "podeDecidirSuspensao", usuario.idUsuario().toString().equals( processo.optString( "gestor" ) ) );
+				}
+			}
+			JSONArray percorridas = new JSONArray();
+			String sqlPercorridas = "select m.ID_PROTOCOLO_ETAPA_DESTINO, e.DS_TITULO from Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m "
+				+ "join Processos.PROCESSO_ETAPAS passagem on passagem.ID_PROCESSO_ETAPA = m.ID_PROCESSO_ETAPA and passagem.DT_FINALIZACAO is not null "
+				+ "join Processos.PROTOCOLOS_ETAPAS e on e.ID_PROTOCOLO_ETAPA = m.ID_PROTOCOLO_ETAPA_DESTINO "
+				+ "where m.ID_PROCESSO = ? group by m.ID_PROTOCOLO_ETAPA_DESTINO, e.DS_TITULO order by min(m.DT_INCLUSAO)";
+			try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sqlPercorridas ) ) {
+				consulta.setObject( 1, idProcesso );
+				try ( ResultSet linhas = consulta.executeQuery() ) {
+					while( linhas.next() ) percorridas.put( new JSONObject().put( "idProtocoloEtapa", linhas.getString( 1 ) ).put( "titulo", linhas.getString( 2 ) ) );
+				}
+			}
+			processo.put( "etapasPercorridas", percorridas );
 			JSONArray etapas = new JSONArray();
 			String sqlEtapas = "select e.ID_PROCESSO_ETAPA, e.ID_PROTOCOLO_ETAPA, pe.ID_FORMULARIO, pe.DS_TITULO, e.NR_PASSAGEM, e.TP_SITUACAO, "
 				+ "e.ID_USUARIO_RESPONSAVEL, coalesce(nullif(btrim(pessoaResponsavel.DS_NOME_SOCIAL), ''), pessoaResponsavel.DS_NOME_PESSOA) as NOME_RESPONSAVEL, e.DT_DISPONIBILIZACAO, e.DT_ASSUMIU, e.DT_FINALIZACAO "
@@ -302,8 +330,8 @@ public final class ProcessosService {
 						.put( "titulo", linhas.getString( "DS_TITULO" ) ).put( "passagem", linhas.getInt( "NR_PASSAGEM" ) )
 						.put( "situacao", linhas.getString( "TP_SITUACAO" ) )
 						.put( "podeVerValores", podeVerValores )
-						.put( "podeAbrirFormulario", usuario.idUsuario().toString().equals( linhas.getString( "ID_USUARIO_RESPONSAVEL" ) )
-							|| ( "D".equals( linhas.getString( "TP_SITUACAO" ) ) && elegivel( conexao, linhas.getObject( "ID_PROTOCOLO_ETAPA", UUID.class ), usuario.idUsuario() ) ) )
+						.put( "podeAbrirFormulario", "E".equals( processo.getString( "situacao" ) ) && ( usuario.idUsuario().toString().equals( linhas.getString( "ID_USUARIO_RESPONSAVEL" ) )
+							|| ( "D".equals( linhas.getString( "TP_SITUACAO" ) ) && elegivelEtapa( conexao, idEtapa, usuario.idUsuario() ) ) ) )
 						.put( "responsavel", linhas.getString( "ID_USUARIO_RESPONSAVEL" ) == null ? JSONObject.NULL : linhas.getString( "ID_USUARIO_RESPONSAVEL" ) )
 						.put( "nomeResponsavel", linhas.getString( "NOME_RESPONSAVEL" ) == null ? JSONObject.NULL : linhas.getString( "NOME_RESPONSAVEL" ) )
 						.put( "disponibilizacao", linhas.getString( "DT_DISPONIBILIZACAO" ) )
@@ -365,6 +393,10 @@ public final class ProcessosService {
 	}
 
 	private JSONArray valoresFinalizados( Conexao conexao, UUID idEtapa, UUID idFormulario, UUID idVersao ) throws Exception {
+		return valoresFinalizados( conexao, idEtapa, idFormulario, idVersao, false );
+	}
+
+	JSONArray valoresFinalizados( Conexao conexao, UUID idEtapa, UUID idFormulario, UUID idVersao, boolean somenteGravados ) throws Exception {
 
 		JSONArray campos = new JSONArray();
 		Map<String, List<String>> escolhas = new HashMap<>();
@@ -380,7 +412,10 @@ public final class ProcessosService {
 			+ "join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = x.ID_VARIAVEL "
 			+ "join Processos.PROTOCOLO_VARIAVEL_VERSOES vv on vv.ID_VARIAVEL = x.ID_VARIAVEL and vv.NR_VERSAO = pv.NR_VERSAO "
 			+ "left join Processos.PROCESSO_VARIAVEL_VALORES v on v.ID_PROCESSO_ETAPA = ? and v.ID_VARIAVEL = x.ID_VARIAVEL "
-			+ "where fv.ID_FORMULARIO = ? order by fv.NR_ORDEM";
+			+ "where fv.ID_FORMULARIO = ? "
+			+ ( somenteGravados ? "and fv.TP_ACESSO = 'E' and v.ID_USUARIO_ULTIMA_GRAVACAO is not null "
+				+ "and v.DT_ULTIMA_GRAVACAO >= (select DT_DISPONIBILIZACAO from Processos.PROCESSO_ETAPAS where ID_PROCESSO_ETAPA = v.ID_PROCESSO_ETAPA) " : "" )
+			+ "order by fv.NR_ORDEM";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, idVersao );
 			consulta.setObject( 2, idEtapa );
@@ -404,6 +439,7 @@ public final class ProcessosService {
 						case "T" -> linhas.getTimestamp( "VL_DATA_HORA" ) == null ? null : linhas.getTimestamp( "VL_DATA_HORA" ).toInstant().toString();
 						default -> null;
 					};
+					if( somenteGravados && ( valor == null || valor.isEmpty() ) ) continue;
 					campos.put( new JSONObject().put( "codigo", linhas.getString( "CD_VARIAVEL" ) )
 						.put( "nome", linhas.getString( "DS_NOME_ALTERNATIVO" ) == null ? linhas.getString( "DS_NOME" ) : linhas.getString( "DS_NOME_ALTERNATIVO" ) )
 						.put( "tipo", tipo ).put( "valor", valor == null ? JSONObject.NULL : valor )
@@ -432,7 +468,7 @@ public final class ProcessosService {
 			    join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA
 			    left join Cadastro.USUARIOS_SISTEMA responsavel on responsavel.ID_USUARIO_SISTEMA = e.ID_USUARIO_RESPONSAVEL left join Cadastro.PESSOAS pessoaResponsavel on pessoaResponsavel.ID_PESSOA = responsavel.ID_PESSOA
 			    cross join usuario u
-			   where b.TP_SITUACAO in ('E','A') and e.TP_SITUACAO <> 'F' and e.ID_USUARIO_RESPONSAVEL = u.id
+			   where b.TP_SITUACAO in ('E','A','S') and e.TP_SITUACAO <> 'F' and e.ID_USUARIO_RESPONSAVEL = u.id
 			  union all
 		  select b.*, null::uuid, null::text, null::char(1), null::timestamptz, null::timestamptz, null::text, 'paraFazer'
 			    from base b cross join usuario u
@@ -443,14 +479,17 @@ public final class ProcessosService {
 			    from base b join Processos.PROCESSO_ETAPAS e on e.ID_PROCESSO = b.ID_PROCESSO
 			    join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA
 			    cross join usuario u
-			   where b.TP_SITUACAO = 'E' and e.TP_SITUACAO = 'D' and e.ID_USUARIO_RESPONSAVEL is null
-			     and exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
+			   where b.TP_SITUACAO in ('E','S') and e.TP_SITUACAO = 'D' and e.ID_USUARIO_RESPONSAVEL is null
+			     and (not exists (select 1 from Processos.PROCESSO_ETAPA_DESTINATARIOS sd join Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS md on md.ID_PROCESSO_ETAPA_ENCAMINHAMENTO = sd.ID_PROCESSO_ETAPA_ENCAMINHAMENTO where md.ID_PROCESSO_ETAPA = e.ID_PROCESSO_ETAPA) and b.ID_USUARIO_GESTOR = u.id
+			     or exists (select 1 from Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
+			                  join Processos.PROCESSO_ETAPA_DESTINATARIOS sd on sd.ID_ETAPA_DESTINATARIO = d.ID_ETAPA_DESTINATARIO
+			                  join Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS md on md.ID_PROCESSO_ETAPA_ENCAMINHAMENTO = sd.ID_PROCESSO_ETAPA_ENCAMINHAMENTO and md.ID_PROCESSO_ETAPA = e.ID_PROCESSO_ETAPA
 			                  where d.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA
 			                    and (d.ID_USUARIO_SISTEMA is null or d.ID_USUARIO_SISTEMA = u.id)
 			                    and (d.ID_GRUPO is null or exists (select 1 from Cadastro.USUARIO_GRUPOS ug join Cadastro.GRUPOS g on g.ID_GRUPO = ug.ID_GRUPO where ug.ID_USUARIO_SISTEMA = u.id and ug.ID_GRUPO = d.ID_GRUPO and ug.SN_ATIVO and g.SN_ATIVO))
 			                    and (d.CD_TAG_USUARIO is null or exists (select 1 from Cadastro.USUARIO_TAGS ut join Cadastro.TAGS t on t.CD_TAG = ut.CD_TAG where ut.ID_USUARIO_SISTEMA = u.id and ut.CD_TAG = d.CD_TAG_USUARIO and ut.SN_ATIVA and t.SN_ATIVA and t.SN_USUARIO))
 			                    and (d.CD_TAG_GRUPO is null or exists (select 1 from Cadastro.USUARIO_GRUPOS ug join Cadastro.GRUPO_TAGS gt on gt.ID_GRUPO = ug.ID_GRUPO join Cadastro.GRUPOS g on g.ID_GRUPO = ug.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = gt.CD_TAG where ug.ID_USUARIO_SISTEMA = u.id and ug.SN_ATIVO and g.SN_ATIVO and (d.ID_GRUPO is null or d.ID_GRUPO = ug.ID_GRUPO) and gt.CD_TAG = d.CD_TAG_GRUPO and gt.SN_ATIVA and t.SN_ATIVA and t.SN_GRUPO))
-			                    and (d.CD_TAG_VINCULO is null or exists (select 1 from Cadastro.VINCULO_TAGS vt join Cadastro.USUARIO_GRUPOS ug on ug.ID_USUARIO_SISTEMA = vt.ID_USUARIO_SISTEMA and ug.ID_GRUPO = vt.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = vt.CD_TAG where vt.ID_USUARIO_SISTEMA = u.id and (d.ID_GRUPO is null or d.ID_GRUPO = vt.ID_GRUPO) and vt.CD_TAG = d.CD_TAG_VINCULO and vt.SN_ATIVO and ug.SN_ATIVO and t.SN_ATIVA and t.SN_VINCULO)))
+			                    and (d.CD_TAG_VINCULO is null or exists (select 1 from Cadastro.VINCULO_TAGS vt join Cadastro.USUARIO_GRUPOS ug on ug.ID_USUARIO_SISTEMA = vt.ID_USUARIO_SISTEMA and ug.ID_GRUPO = vt.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = vt.CD_TAG where vt.ID_USUARIO_SISTEMA = u.id and (d.ID_GRUPO is null or d.ID_GRUPO = vt.ID_GRUPO) and vt.CD_TAG = d.CD_TAG_VINCULO and vt.SN_ATIVO and ug.SN_ATIVO and t.SN_ATIVA and t.SN_VINCULO))))
 			  union all
 		  select b.*, e.ID_PROCESSO_ETAPA, pe.DS_TITULO, pe.TP_UNIDADE_PRAZO, e.DT_LIMITE, e.DT_DISPONIBILIZACAO,
 			         coalesce(nullif(btrim(pessoaResponsavel.DS_NOME_SOCIAL), ''), pessoaResponsavel.DS_NOME_PESSOA), 'acompanhando'
@@ -458,7 +497,7 @@ public final class ProcessosService {
 			    left join lateral (select x.* from Processos.PROCESSO_ETAPAS x where x.ID_PROCESSO = b.ID_PROCESSO and x.TP_SITUACAO <> 'F' order by x.DT_LIMITE nulls last, x.DT_DISPONIBILIZACAO limit 1) e on true
 			    left join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA
 			    left join Cadastro.USUARIOS_SISTEMA responsavel on responsavel.ID_USUARIO_SISTEMA = e.ID_USUARIO_RESPONSAVEL left join Cadastro.PESSOAS pessoaResponsavel on pessoaResponsavel.ID_PESSOA = responsavel.ID_PESSOA
-			   where b.TP_SITUACAO in ('E','A') and (b.ID_USUARIO_INICIOU = u.id or b.ID_USUARIO_GESTOR = u.id)
+			   where b.TP_SITUACAO in ('E','A','S') and (b.ID_USUARIO_INICIOU = u.id or b.ID_USUARIO_GESTOR = u.id)
 			     and not exists (select 1 from Processos.PROCESSO_ETAPAS x where x.ID_PROCESSO = b.ID_PROCESSO and x.TP_SITUACAO <> 'F' and x.ID_USUARIO_RESPONSAVEL = u.id)
 			     and not (b.TP_SITUACAO = 'A' and b.ID_USUARIO_GESTOR = u.id)
 			  union all
@@ -471,7 +510,19 @@ public final class ProcessosService {
 			       or exists (select 1 from Processos.PROCESSO_FORUM f where f.ID_PROCESSO = b.ID_PROCESSO and f.ID_USUARIO_AUTOR = u.id)
 			       or exists (select 1 from Processos.PROCESSO_CONVIDADOS c where c.ID_PROCESSO = b.ID_PROCESSO and c.ID_USUARIO_CONVIDADO = u.id and c.TP_SITUACAO = 'A'))
 			)
-			select * from cartoes order by case COLUNA when 'paraFazer' then 1 when 'paraAssumir' then 2 when 'acompanhando' then 3 else 4 end,
+			select c.*, devolucao.POR as DEVOLVIDA_POR, devolucao.MOTIVO as MOTIVO_DEVOLUCAO
+			  from cartoes c
+			  left join lateral (
+			    select coalesce(nullif(btrim(p.DS_NOME_SOCIAL), ''), p.DS_NOME_PESSOA) as POR, r.DS_OBSERVACOES as MOTIVO
+			      from (select m.TP_MOVIMENTO, m.ID_PROCESSO_ETAPA_ORIGEM from Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m
+			             where m.ID_PROCESSO_ETAPA = c.ID_PROCESSO_ETAPA order by m.DT_INCLUSAO desc limit 1) ultimo
+			      left join lateral (select h.ID_USUARIO_SISTEMA, h.DS_OBSERVACOES from Processos.PROCESSO_ETAPA_RESPONSAVEIS h
+			                          where h.ID_PROCESSO_ETAPA = ultimo.ID_PROCESSO_ETAPA_ORIGEM and h.TP_FIM = 'V' order by h.DT_FIM desc limit 1) r on true
+			      left join Cadastro.USUARIOS_SISTEMA u on u.ID_USUARIO_SISTEMA = r.ID_USUARIO_SISTEMA
+			      left join Cadastro.PESSOAS p on p.ID_PESSOA = u.ID_PESSOA
+			     where ultimo.TP_MOVIMENTO = 'V'
+			  ) devolucao on true
+			 order by case COLUNA when 'paraFazer' then 1 when 'paraAssumir' then 2 when 'acompanhando' then 3 else 4 end,
 			  case when COLUNA = 'paraAssumir' then DT_DISPONIBILIZACAO end asc nulls last,
 			  case when COLUNA in ('paraFazer','acompanhando') then DT_LIMITE end asc nulls last,
 			  case when COLUNA = 'concluidos' then DT_ENCERRAMENTO end desc nulls last
@@ -492,10 +543,14 @@ public final class ProcessosService {
 						.put( "titulo", linhas.getString( "DS_TITULO" ) ).put( "idEtapa", idEtapa == null ? JSONObject.NULL : idEtapa )
 						.put( "etapa", linhas.getString( "ETAPA" ) == null ? JSONObject.NULL : linhas.getString( "ETAPA" ) )
 						.put( "coluna", coluna ).put( "categoria", coluna ).put( "contexto", contexto )
+						.put( "situacaoProcesso", linhas.getString( "TP_SITUACAO" ) )
 						.put( "limite", linhas.getTimestamp( "DT_LIMITE" ) == null ? JSONObject.NULL : linhas.getTimestamp( "DT_LIMITE" ).toInstant().toString() )
 						.put( "unidadePrazo", linhas.getString( "TP_UNIDADE_PRAZO" ) == null ? JSONObject.NULL : linhas.getString( "TP_UNIDADE_PRAZO" ) )
 						.put( "fusoHorario", linhas.getString( "CD_FUSO_HORARIO" ) )
 						.put( "resultado", linhas.getString( "TP_RESULTADO" ) == null ? JSONObject.NULL : linhas.getString( "TP_RESULTADO" ) );
+					if( linhas.getString( "DEVOLVIDA_POR" ) != null ) tarefa.put( "devolucao", new JSONObject()
+						.put( "por", linhas.getString( "DEVOLVIDA_POR" ) ).put( "motivo", linhas.getString( "MOTIVO_DEVOLUCAO" ) == null ? "" : linhas.getString( "MOTIVO_DEVOLUCAO" ) ) );
+
 					tarefas.put( tarefa );
 				}
 			}
@@ -514,12 +569,37 @@ public final class ProcessosService {
 
 	boolean elegivelEtapa( Conexao conexao, UUID idEtapa, UUID idUsuario ) throws Exception {
 
-		return elegivel( conexao, idEtapa, idUsuario );
+		String sql = "select count(*) from Processos.PROCESSO_ETAPA_DESTINATARIOS s "
+			+ "join Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m on m.ID_PROCESSO_ETAPA_ENCAMINHAMENTO = s.ID_PROCESSO_ETAPA_ENCAMINHAMENTO "
+			+ "where m.ID_PROCESSO_ETAPA = ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idEtapa );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				linha.next();
+				if( linha.getInt( 1 ) == 0 ) {
+					try ( PreparedStatement gestor = conexao.getConnection().prepareStatement( "select p.ID_USUARIO_GESTOR from Processos.PROCESSO_ETAPAS e join Processos.PROCESSOS p on p.ID_PROCESSO = e.ID_PROCESSO where e.ID_PROCESSO_ETAPA = ?" ) ) {
+						gestor.setObject( 1, idEtapa );
+						try ( ResultSet responsavel = gestor.executeQuery() ) { return responsavel.next() && idUsuario.equals( responsavel.getObject( 1, UUID.class ) ); }
+					}
+				}
+			}
+		}
+		try ( PreparedStatement etapa = conexao.getConnection().prepareStatement( "select ID_PROTOCOLO_ETAPA from Processos.PROCESSO_ETAPAS where ID_PROCESSO_ETAPA = ?" ) ) {
+			etapa.setObject( 1, idEtapa );
+			try ( ResultSet linha = etapa.executeQuery() ) {
+				return linha.next() && elegivel( conexao, "Processos.PROTOCOLO_ETAPA_DESTINATARIOS", "ID_PROTOCOLO_ETAPA", linha.getObject( 1, UUID.class ), idUsuario, idEtapa );
+			}
+		}
 	}
 
 	boolean elegivelGestor( Conexao conexao, UUID idVersao, UUID idUsuario ) throws Exception {
 
 		return elegivel( conexao, "Processos.PROTOCOLO_GESTORES_ELEGIVEIS", "ID_PROTOCOLO_VERSAO", idVersao, idUsuario );
+	}
+
+	private boolean elegivelProtocoloEtapa( Conexao conexao, UUID idEtapa, UUID idUsuario ) throws Exception {
+
+		return elegivel( conexao, "Processos.PROTOCOLO_ETAPA_DESTINATARIOS", "ID_PROTOCOLO_ETAPA", idEtapa, idUsuario );
 	}
 
 	public boolean regraTemElegivel( Conexao conexao, UUID idRegra, boolean gestor ) throws Exception {
@@ -532,22 +612,24 @@ public final class ProcessosService {
 		return false;
 	}
 
-	private boolean elegivel( Conexao conexao, UUID idEtapa, UUID idUsuario ) throws Exception {
+	private boolean elegivel( Conexao conexao, String tabela, String coluna, UUID id, UUID idUsuario ) throws Exception {
 
-		return elegivel( conexao, "Processos.PROTOCOLO_ETAPA_DESTINATARIOS", "ID_PROTOCOLO_ETAPA", idEtapa, idUsuario );
+		return elegivel( conexao, tabela, coluna, id, idUsuario, null );
 	}
 
-	private boolean elegivel( Conexao conexao, String tabela, String coluna, UUID id, UUID idUsuario ) throws Exception {
+	private boolean elegivel( Conexao conexao, String tabela, String coluna, UUID id, UUID idUsuario, UUID idInstancia ) throws Exception {
 
 		String sql = "select 1 from " + tabela + " d where d." + coluna + " = ? "
 			+ "and (d.ID_USUARIO_SISTEMA is null or d.ID_USUARIO_SISTEMA = ?) "
 			+ "and (d.ID_GRUPO is null or exists (select 1 from Cadastro.USUARIO_GRUPOS ug join Cadastro.GRUPOS g on g.ID_GRUPO = ug.ID_GRUPO where ug.ID_USUARIO_SISTEMA = ? and ug.ID_GRUPO = d.ID_GRUPO and ug.SN_ATIVO and g.SN_ATIVO)) "
 			+ "and (d.CD_TAG_USUARIO is null or exists (select 1 from Cadastro.USUARIO_TAGS ut join Cadastro.TAGS t on t.CD_TAG = ut.CD_TAG where ut.ID_USUARIO_SISTEMA = ? and ut.CD_TAG = d.CD_TAG_USUARIO and ut.SN_ATIVA and t.SN_ATIVA and t.SN_USUARIO)) "
 			+ "and (d.CD_TAG_GRUPO is null or exists (select 1 from Cadastro.USUARIO_GRUPOS ug join Cadastro.GRUPO_TAGS gt on gt.ID_GRUPO = ug.ID_GRUPO join Cadastro.GRUPOS g on g.ID_GRUPO = ug.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = gt.CD_TAG where ug.ID_USUARIO_SISTEMA = ? and ug.SN_ATIVO and g.SN_ATIVO and (d.ID_GRUPO is null or d.ID_GRUPO = ug.ID_GRUPO) and gt.CD_TAG = d.CD_TAG_GRUPO and gt.SN_ATIVA and t.SN_ATIVA and t.SN_GRUPO)) "
-			+ "and (d.CD_TAG_VINCULO is null or exists (select 1 from Cadastro.VINCULO_TAGS vt join Cadastro.USUARIO_GRUPOS ug on ug.ID_USUARIO_SISTEMA = vt.ID_USUARIO_SISTEMA and ug.ID_GRUPO = vt.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = vt.CD_TAG where vt.ID_USUARIO_SISTEMA = ? and (d.ID_GRUPO is null or d.ID_GRUPO = vt.ID_GRUPO) and vt.CD_TAG = d.CD_TAG_VINCULO and vt.SN_ATIVO and ug.SN_ATIVO and t.SN_ATIVA and t.SN_VINCULO)) limit 1";
+			+ "and (d.CD_TAG_VINCULO is null or exists (select 1 from Cadastro.VINCULO_TAGS vt join Cadastro.USUARIO_GRUPOS ug on ug.ID_USUARIO_SISTEMA = vt.ID_USUARIO_SISTEMA and ug.ID_GRUPO = vt.ID_GRUPO join Cadastro.TAGS t on t.CD_TAG = vt.CD_TAG where vt.ID_USUARIO_SISTEMA = ? and (d.ID_GRUPO is null or d.ID_GRUPO = vt.ID_GRUPO) and vt.CD_TAG = d.CD_TAG_VINCULO and vt.SN_ATIVO and ug.SN_ATIVO and t.SN_ATIVA and t.SN_VINCULO)) "
+			+ ( idInstancia == null ? "" : "and exists (select 1 from Processos.PROCESSO_ETAPA_DESTINATARIOS s join Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m on m.ID_PROCESSO_ETAPA_ENCAMINHAMENTO = s.ID_PROCESSO_ETAPA_ENCAMINHAMENTO where m.ID_PROCESSO_ETAPA = ? and s.ID_ETAPA_DESTINATARIO = d.ID_ETAPA_DESTINATARIO) " ) + "limit 1";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 			consulta.setObject( 1, id );
 			for( int i = 2; i <= 6; i++ ) consulta.setObject( i, idUsuario );
+			if( idInstancia != null ) consulta.setObject( 7, idInstancia );
 			try ( ResultSet linhas = consulta.executeQuery() ) { return linhas.next(); }
 		}
 	}

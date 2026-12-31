@@ -167,3 +167,13 @@ Conferido com o DDL do CASE de 23/12/2026. O CASE não guarda estes itens; eles 
 - Índice único `DocumentoPorVerificacao` em `PROCESSO_DOCUMENTO (CD_VERIFICACAO)` (no CASE, `UNIQUE` na coluna).
 - Nomes das restrições e FKs novas (`ck_*`, `fk_*`), para os ajustes poderem recriá-las. Ex.: `PROTOCOLO_DOCUMENTO_ASSINATURAS.NR_ORDEM > 0` está no CASE (decisão de 25/12) sem nome; nos scripts chama-se `ck_documento_assinatura_ordem`.
 
+## M-19 (29/12/2026): o que fica só nos scripts
+
+O CASE não guarda estes itens; eles estão em `estrutura/` e `regras/` e não devem ser perdidos num novo export:
+
+- Funções `Processos.erro_condicao` (valida a condição do formulário e do direcionamento, com os operadores por tipo), `Processos.texto_e_data` e `Processos.etapas_sempre_antes` (etapas por onde todo caminho passa antes de uma etapa).
+- Publicação (`validar_versao_protocolo`): direcionamento válido e campo obrigatório antes em todos os caminhos.
+- `PROTOCOLO_ETAPA_DESTINATARIOS`: `ck_destinatario_condicao` e a validação da condição em `validar_referencia_destinatario`.
+- `PROCESSOS`: `ck_processo_situacao` (nome dado ao check de `TP_SITUACAO`) e `ck_processo_resultado` com `S`; trigger `trg_validar_situacao_suspensao` (só entra e sai de S pela suspensão).
+- `PROCESSO_SUSPENSOES`: `ck_suspensao_motivo`, `ck_suspensao_desfecho`, `ck_suspensao_fechamento`, índice único parcial `SuspensaoAbertaPorProcesso`, FKs `fk_suspensao_*`, triggers `trg_validar_suspensao` (quem suspende, desfecho pelo gestor, retorno a etapa percorrida, imutável) e `trg_aplicar_suspensao` (situação do processo).
+- `PROCESSO_ETAPA_RESPONSAVEIS`: `ck_responsavel_devolucao` (motivo em V). `PROCESSO_ETAPA_ENCAMINHAMENTOS`: `ck_movimento_tipo`.

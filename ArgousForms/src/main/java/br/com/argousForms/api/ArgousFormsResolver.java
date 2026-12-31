@@ -47,6 +47,7 @@ import br.com.argousForms.processos.AnexosProcessoService;
 import br.com.argousForms.processos.ProcessosService;
 import br.com.argousForms.processos.PreenchimentoEtapaService;
 import br.com.argousForms.processos.NotificacoesService;
+import br.com.argousForms.processos.MovimentoProcessoService;
 import br.com.argousForms.protocolos.FluxoProtocolosService;
 import br.com.argousForms.protocolos.VariaveisSistema;
 import br.com.argousForms.protocolos.VariaveisInstituicaoService;
@@ -395,6 +396,32 @@ public final class ArgousFormsResolver extends HttpServlet {
 		if( "ASSUMIR_ETAPA_PROCESSO".equals( operacao ) ) {
 			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
 			ArgousFormsJson.enviarSucesso( response, 200, new PreenchimentoEtapaService().assumir( usuario, uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "DEVOLVER_ETAPA_PROCESSO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new MovimentoProcessoService().devolver( usuario, uuidObrigatorio( dados, "idEtapa" ), dados.optString( "motivo", "" ) ) );
+			return;
+		}
+
+		if( "LIBERAR_ETAPA_PROCESSO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new MovimentoProcessoService().liberar( usuario, uuidObrigatorio( dados, "idEtapa" ) ) );
+			return;
+		}
+
+		if( "SUSPENDER_PROCESSO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			ArgousFormsJson.enviarSucesso( response, 200, new MovimentoProcessoService().suspender( usuario, uuidObrigatorio( dados, "idEtapa" ), dados.optString( "motivo", "" ) ) );
+			return;
+		}
+
+		if( "DECIDIR_SUSPENSAO_PROCESSO".equals( operacao ) ) {
+			AutenticacaoLocalService.Usuario usuario = consultarUsuario( request, response );
+			UUID idRetorno = dados.has( "idEtapaRetorno" ) && !dados.isNull( "idEtapaRetorno" ) ? uuidObrigatorio( dados, "idEtapaRetorno" ) : null;
+			ArgousFormsJson.enviarSucesso( response, 200, new MovimentoProcessoService().decidirSuspensao( usuario,
+				uuidObrigatorio( dados, "idProcesso" ), dados.optString( "desfecho", "" ), dados.optString( "motivo", "" ), idRetorno ) );
 			return;
 		}
 

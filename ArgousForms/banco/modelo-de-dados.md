@@ -692,6 +692,78 @@ CREATE UNIQUE INDEX EtapaPorCodigo ON Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_
 - Data automática: bases "data atual", "abertura do processo" e "conclusão da etapa `<CD_ETAPA>`", mais N dias corridos (em `JS_DEFINICAO`). Na execução, a etapa é procurada pelo código dentro da versão do processo. Se não existir nessa versão, o campo fica vazio. Se a etapa ainda não foi concluída, também.
 - Publicação: uma data automática que aponta para um código inexistente na versão é recusada.
 
+### M-19 · Direcionamento da etapa, operadores de comparação, devolver, liberar e suspender — APROVADO (Carlos, 30/12/2026, conferido no CASE); `ajustes/2026-12-29-adequar-direcionamento-devolucao.sql` aplicado na base (30/12/2026)
+
+Decisões tomadas com o Carlos em 29/12/2026. Origem: no FORM 1173, o campo "Unidade" (Hospital/Operadora) define **quem** aprova como Gestor Administrativo. A escolha não muda o caminho do processo; muda quem executa a etapa. A decisão no fluxo (losango) fica para depois.
+
+**a) Operadores de comparação** (valem para a condição do formulário — M-18 a — e para o direcionamento). Sem mudança de estrutura: só a regra do banco (`Processos.erro_condicao`, que `erro_condicao_campo` passa a chamar).
+
+| Tipo do campo | Operadores | Valor |
+|---|---|---|
+| Inteiro (I), Decimal (R) | `E` (=), `N` (!=), `>`, `>=`, `<`, `<=` | número com ponto decimal |
+| Valor monetário (V) | idem | número com ponto; a regra informa também `"moeda":"BRL"` |
+| Data (D), Hora (H), Data e hora (T) | idem | `AAAA-MM-DD`, `HH:MM`, `AAAA-MM-DDTHH:MM` |
+| Texto (S), Moeda (M), Sim/Não (B), Lista (O) | `E`, `N` | texto; código de 3 letras; `S`/`N`; código da opção |
+| Múltipla escolha (C) | `C` (contém) | código da opção |
+
+**b) Direcionamento da etapa** — condição na regra de quem executa.
+
+```sql
+ALTER TABLE Processos.PROTOCOLO_ETAPA_DESTINATARIOS ADD JS_CONDICAO JSONB NULL
+  CONSTRAINT ck_destinatario_condicao CHECK (JS_CONDICAO IS NULL OR jsonb_typeof(JS_CONDICAO) = 'object');
+-- mesmo formato de FORMULARIO_VARIAVEIS.JS_CONDICAO; nulo = a regra vale sempre
+```
+- A regra vale só quando a condição é verdadeira. Regras verdadeiras **se somam** (como hoje).
+- Avaliada **a cada chegada** do processo à etapa (entrada pelo fluxo, devolução ou retorno pelo gestor), com os valores daquele momento. As regras que valeram ficam em `PROCESSO_ETAPA_DESTINATARIOS` (a fotografia que já existe).
+- Nenhuma regra verdadeira (inclusive campo vazio): a etapa vai ao **gestor do processo**, com alerta (política do M-05).
+- **Publicação:** recusa se a condição usa campo que não é preenchido **obrigatoriamente** (`TP_ACESSO = 'E'`, `SN_OBRIGATORIA`, sem condição própria) numa etapa que vem **antes em todos os caminhos** (`Processos.etapas_sempre_antes`). Não se aplica à condição de mostrar campo do formulário.
+
+**c) Devolver e liberar** (nomes decididos pelo Carlos: **devolver** volta no fluxo; **liberar** volta para os usuários elegíveis)
+
+```sql
+-- PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM ganha 'V'; motivo obrigatório em DS_OBSERVACOES
+CONSTRAINT ck_responsavel_fim CHECK (TP_FIM IN ('C', 'D', 'V', 'A', 'T'))
+CONSTRAINT ck_responsavel_devolucao CHECK (TP_FIM IS DISTINCT FROM 'V' OR BTRIM(COALESCE(DS_OBSERVACOES, '')) <> '')
+-- PROCESSO_ETAPA_ENCAMINHAMENTOS.TP_MOVIMENTO ganha domínio
+CONSTRAINT ck_movimento_tipo CHECK (TP_MOVIMENTO IN ('E', 'V', 'R'))   -- E fluxo; V devolução; R retorno pelo gestor
+```
+- `D` (que já existia) passa a se chamar **liberou para a fila** em `PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM` e `PROCESSO_ETAPA_ACOES_GESTOR.TP_ACAO`. Sem mudança de dado.
+- **Devolver:** quem assumiu a etapa devolve à **etapa anterior do caminho percorrido**, com motivo (também no fórum). Volta para **todo o grupo elegível** daquela etapa, com o direcionamento avaliado de novo; os valores ficam salvos. Na **primeira etapa**, devolver **cancela** o processo (resultado C, motivo obrigatório). Depois de um concentrador (paralelo), a devolução fica para depois (a ideia é perguntar a quais ramos voltar).
+- Ao voltar, invalidam-se as assinaturas da etapa de destino e as dadas depois dela, com notificação (M-18, 28/12).
+
+**d) Suspender e enviar ao gestor**
+
+```sql
+-- PROCESSOS.TP_SITUACAO ganha 'S' (suspenso)
+CONSTRAINT ck_processo_situacao CHECK (TP_SITUACAO IN ('E', 'A', 'S', 'F', 'C'))
+-- ck_processo_resultado: (TP_SITUACAO IN ('E', 'S') AND TP_RESULTADO IS NULL) OR ... (demais como hoje)
+
+CREATE TABLE Processos.PROCESSO_SUSPENSOES
+(
+  ID_SUSPENSAO UUID NOT NULL PRIMARY KEY,
+  ID_PROCESSO UUID NOT NULL,                 -- FK PROCESSOS
+  ID_PROCESSO_ETAPA UUID NOT NULL,           -- FK PROCESSO_ETAPAS: a etapa que quem suspendeu estava executando
+  ID_USUARIO_SUSPENDEU UUID NOT NULL,        -- FK USUARIOS_SISTEMA
+  DS_MOTIVO Text NOT NULL,                   -- não vazio
+  DT_SUSPENSAO Timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  TP_DESFECHO Char(1) NULL,                  -- R retomou; V retornou a uma etapa; C cancelou
+  ID_USUARIO_GESTOR UUID NULL,               -- FK USUARIOS_SISTEMA: o gestor do processo, no desfecho
+  DS_MOTIVO_DESFECHO Text NULL,
+  ID_PROTOCOLO_ETAPA_RETORNO UUID NULL,      -- FK PROTOCOLOS_ETAPAS: só em V
+  DT_DESFECHO Timestamp with time zone NULL
+  -- ck_suspensao_fechamento: desfecho, gestor, motivo e data juntos; etapa de retorno só em V
+);
+CREATE UNIQUE INDEX SuspensaoAbertaPorProcesso ON Processos.PROCESSO_SUSPENSOES (ID_PROCESSO) WHERE TP_DESFECHO IS NULL;
+```
+- **Quem suspende:** só quem está **executando** uma etapa (assumiu e não concluiu). Participantes de etapas concluídas, convidados e consultores, não.
+- A suspensão vale para o **processo inteiro**; os **prazos param** (a aplicação os estende ao retomar).
+- **Desfecho**, só pelo gestor do processo, com motivo: **R** retomar onde estava (cada etapa volta a quem estava com ela); **V** retornar a uma etapa **já percorrida** (invalidações e notificações como na devolução); **C** cancelar.
+- O banco põe o processo em `S` ao abrir a suspensão e o tira ao fechar (`E` em R e V; `C` com resultado C e o motivo em C). Fora disso, o processo não entra nem sai de `S`. Suspensão sem exclusão; fechada é imutável.
+
+**Notificações (só no sistema, v1.0):** devolver avisa o grupo elegível da etapa anterior; suspender avisa o gestor do processo; retomar, retornar e cancelar avisam os afetados.
+
+Testes: `testes/testar-direcionamento-devolucao.sql` (56 itens); `testar-form1173.sql` ajustado (texto passou a aceitar `=`; mensagens novas), 57/57.
+
 ## 6. Ordem sugerida das migrações
 
 | Etapa | Mudanças | Por quê nesta ordem |
@@ -756,3 +828,6 @@ Em todas: scripts **idempotentes**, com `BEGIN`/`COMMIT`, sem apagar dados, e co
 | 1.21 | 22/12/2026 | M-18 proposto: condição simples no campo do formulário, formato de data da empresa, anexos juntados ao documento, assinatura (perfil, previstas no modelo, etapa que assina, espaço, registro com hash e carimbo OpenTimestamps), código de verificação do documento, código estável da etapa (`CD_ETAPA`). Regra: autor do Protocolo não acessa dados dos processos. |
 | 1.22 | 23/12/2026 | M-18 aprovado e conferido com o CASE: `PESSOAS_ASSINATURAS` por pessoa; `PROCESSO_ASSINATURAS` com `ID_PESSOA`, extenso e rubrica; `CD_ETAPA` NOT NULL com geração pelo título. Scripts oficiais, `ajustes/2026-12-23-adequar-form1173.sql` e `testes/testar-form1173.sql` (57/57). |
 | 1.23 | 28/12/2026 | M-18 / T45: decisões de invalidação (etapa e posteriores) com notificação, via provisória, documento final guardado, LGPD na página de registro e verificação pública (validar cópia; baixar só gestores). Sem mudança no banco. |
+| 1.24 | 29/12/2026 | M-19 proposto: direcionamento da etapa (`PROTOCOLO_ETAPA_DESTINATARIOS.JS_CONDICAO`, publicação exige campo obrigatório antes em todos os caminhos), operadores = != > >= < <= na condição, devolver (`TP_FIM` V, `TP_MOVIMENTO` E/V/R), liberar (nome do antigo "devolver à fila"), suspender (`PROCESSOS.TP_SITUACAO` S, `PROCESSO_SUSPENSOES`). Ajuste `2026-12-29-adequar-direcionamento-devolucao.sql`; testes 56/56. |
+| 1.25 | 30/12/2026 | M-19 aprovado e conferido com o CASE (correções: `PROCESSOS.TP_RESULTADO` aceita S; check de `DS_OBSERVACOES` só em V). Ajuste aplicado na base; `testar-direcionamento-devolucao.sql` 56/56 e `testar-form1173.sql` 57/57 na base do Carlos. |
+| 1.26 | 31/12/2026 | M-19, dúvidas D1/D2 do Charlie (T50), sem mudança de tabela: prorrogação mantém `PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO` quando os dois prazos andam o mesmo intervalo; datas de `PROCESSO_SUSPENSOES` (`DT_SUSPENSAO`, `DT_DESFECHO`) gravadas em milissegundos. Ajuste `2026-12-31-prorrogacao-e-datas-suspensao.sql`, aplicado na base em 31/12/2026. |

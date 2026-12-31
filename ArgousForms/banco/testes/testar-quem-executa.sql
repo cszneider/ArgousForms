@@ -113,6 +113,19 @@ SELECT pg_temp.tenta('alterar o limite do substituto à mão é ignorado', 'ACEI
   format('UPDATE Processos.PROCESSO_ETAPAS SET DT_LIMITE_SUBSTITUTO = ''2030-01-01'' WHERE ID_PROCESSO_ETAPA = %L', (SELECT pb FROM t)));
 SELECT pg_temp.confere('B: limite do substituto continua calculado', DT_LIMITE_SUBSTITUTO::text, '2026-11-27 23:59:59-03') FROM Processos.PROCESSO_ETAPAS WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
 
+-- 3b. Prorrogação (M-19, retomada da suspensão): os dois prazos andam o mesmo intervalo e o do substituto é mantido. 31/12/2026.
+UPDATE Processos.PROCESSO_ETAPAS SET DT_LIMITE = DT_LIMITE + interval '3 days 4 hours', DT_LIMITE_SUBSTITUTO = DT_LIMITE_SUBSTITUTO + interval '3 days 4 hours'
+ WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+SELECT pg_temp.confere('B: prorrogação mantém o substituto + o mesmo intervalo', DT_LIMITE_SUBSTITUTO::text, '2026-12-01 03:59:59-03') FROM Processos.PROCESSO_ETAPAS WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+UPDATE Processos.PROCESSO_ETAPAS SET DT_LIMITE = DT_LIMITE + interval '1 day', DT_LIMITE_SUBSTITUTO = DT_LIMITE_SUBSTITUTO + interval '2 days'
+ WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+SELECT pg_temp.confere('B: intervalos diferentes recalculam o substituto', DT_LIMITE_SUBSTITUTO::text, '2026-12-02 23:59:59-03') FROM Processos.PROCESSO_ETAPAS WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+UPDATE Processos.PROCESSO_ETAPAS SET DT_LIMITE = DT_LIMITE + interval '0.000123 second', DT_LIMITE_SUBSTITUTO = DT_LIMITE_SUBSTITUTO + interval '0.000123 second'
+ WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+UPDATE Processos.PROCESSO_ETAPAS SET DT_LIMITE = date_trunc('milliseconds', DT_LIMITE) + interval '1 hour', DT_LIMITE_SUBSTITUTO = date_trunc('milliseconds', DT_LIMITE_SUBSTITUTO) + interval '1 hour'
+ WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+SELECT pg_temp.confere('B: prorrogação com valores lidos pelo Java (milissegundos)', DT_LIMITE_SUBSTITUTO::text, '2026-12-03 00:59:59-03') FROM Processos.PROCESSO_ETAPAS WHERE ID_PROCESSO_ETAPA = (SELECT pb FROM t);
+
 -- 4. Fim da responsabilidade.
 CREATE FUNCTION pg_temp.fim(tipo text) RETURNS text LANGUAGE sql AS $f$
   SELECT format('INSERT INTO Processos.PROCESSO_ETAPA_RESPONSAVEIS (ID_ETAPA_RESPONSAVEL, ID_PROCESSO_ETAPA, ID_USUARIO_SISTEMA, DT_INICIO, DT_FIM, TP_FIM) VALUES (gen_random_uuid(), %L, %L, now(), now(), %L)',

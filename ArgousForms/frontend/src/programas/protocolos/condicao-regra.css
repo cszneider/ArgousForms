@@ -1,0 +1,10 @@
+/* T50: editor de condição (formulário e quem executa) */
+.condicao-regra { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.condicao-regra .MuiFormControlLabel-label { font-size: 13px; }
+.condicao-regra-corpo { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-left: 26px; }
+.condicao-regra-linha { display: flex; gap: 8px; min-width: 0; }
+.condicao-regra-linha > :first-child { flex: 0 0 140px; }
+.condicao-regra-linha > :last-child { flex: 1 1 0; min-width: 0; }
+.condicao-regra-linha > .condicao-regra-moeda { flex: 0 0 72px; }
+.condicao-regra-nota { margin: 0; color: #64746d; font-size: 12px; line-height: 1.45; }
+.condicao-regra-orientacao { margin: 0; padding: 8px 10px; border: 1px solid #c9daee; border-radius: 8px; background: #eef4fb; color: #1f3a5c; font-size: 12px; line-height: 1.45; }

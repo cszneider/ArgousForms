@@ -478,7 +478,7 @@ public final class NovaVersaoProtocoloService {
 			}
 		}
 
-		for( Map.Entry<UUID, UUID> item : etapas.entrySet() ) copiarDestinatarios( conexao, item.getKey(), item.getValue() );
+		for( Map.Entry<UUID, UUID> item : etapas.entrySet() ) copiarDestinatarios( conexao, item.getKey(), item.getValue(), etapas );
 		Map<UUID, UUID> encaminhamentos = copiarEncaminhamentos( conexao, origem, destino, etapas );
 		for( Map.Entry<UUID, UUID> item : saidas.entrySet() ) {
 			ProtocoloEtapa etapa = ProtocoloEtapaLocalizador.buscaProtocoloEtapa( conexao, etapas.get( item.getKey() ) );
@@ -504,9 +504,9 @@ public final class NovaVersaoProtocoloService {
 		return json.toString();
 	}
 
-	private void copiarDestinatarios( Conexao conexao, UUID origem, UUID destino ) throws Exception {
+	private void copiarDestinatarios( Conexao conexao, UUID origem, UUID destino, Map<UUID, UUID> etapas ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_USUARIO_SISTEMA, ID_GRUPO, CD_TAG_GRUPO, CD_TAG_USUARIO, CD_TAG_VINCULO from Processos.PROTOCOLO_ETAPA_DESTINATARIOS where ID_PROTOCOLO_ETAPA = ?" ) ) {
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_USUARIO_SISTEMA, ID_GRUPO, CD_TAG_GRUPO, CD_TAG_USUARIO, CD_TAG_VINCULO, TP_REFERENCIA, TP_PAPEL, ID_ETAPA_REFERENCIA, JS_CONDICAO from Processos.PROTOCOLO_ETAPA_DESTINATARIOS where ID_PROTOCOLO_ETAPA = ?" ) ) {
 			consulta.setObject( 1, origem );
 			try ( ResultSet linhas = consulta.executeQuery() ) {
 				while( linhas.next() ) {
@@ -518,6 +518,11 @@ public final class NovaVersaoProtocoloService {
 					regra.setCdTagGrupo( linhas.getString( 3 ) );
 					regra.setCdTagUsuario( linhas.getString( 4 ) );
 					regra.setCdTagVinculo( linhas.getString( 5 ) );
+					regra.setTpReferencia( linhas.getString( 6 ) );
+					regra.setTpPapel( linhas.getString( 7 ) );
+					UUID idReferencia = linhas.getObject( 8, UUID.class );
+					regra.setIdEtapaReferencia( idReferencia == null ? null : etapas.get( idReferencia ) );
+					regra.setJsCondicao( linhas.getString( 9 ) );
 					new ProtocoloEtapaDestinatarioNegocio( conexao, regra ).insere();
 				}
 			}

@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Alert, MenuItem, Switch, TextField } from '@mui/material';
 import { Building2, CircleUserRound, GitBranch, Tags, Users } from 'lucide-react';
 import { executar } from '../login/autenticacao.js';
+import { EditorCondicao, resumoCondicao } from './condicao-regra.js';
 import './painel-bloco-novo.css';
 
 const vazio = { tipo: '', usuario: '', grupo: '', tag: '', etapa: '' };
@@ -75,9 +76,18 @@ function CampoSelect({ label, value, onChange, options, empty = 'Selecione', dis
   </TextField>;
 }
 
-export function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, editavel, aoAlterar, semTitulo = false }) {
+// T50: campos que podem entrar na condição de uma regra (CONSULTAR fluxo → etapa.camposCondicao).
+function camposDaCondicao(camposCondicao) {
+  return (camposCondicao || []).map((campo) => ({ id: campo.idVariavel, nome: campo.nome, tipo: campo.tipo, opcoes: campo.opcoes, moeda: campo.moeda }));
+}
+
+export function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inicial, editavel, aoAlterar, semTitulo = false, camposCondicao }) {
   const [nova, setNova] = useState(vazio);
   const [aberto, setAberto] = useState(false);
+  const [condicaoAberta, setCondicaoAberta] = useState(null);
+  const comCondicao = Array.isArray(camposCondicao) && !inicial;
+  const campos = camposDaCondicao(camposCondicao);
+  const mudarCondicao = (indice, condicao) => aoAlterar(regras.map((regra, posicao) => posicao === indice ? { ...regra, condicao } : regra));
   const presentes = regras.map((regra, indice) => ({ regra, indice })).filter(({ regra }) => (regra.tpPapel || 'R') === papel);
   const tipos = [
     ['pessoa', 'Uma pessoa', 'Escolha alguém pelo nome', CircleUserRound], ['grupo', 'Um grupo', 'Todos os integrantes do grupo', Building2],
@@ -113,13 +123,28 @@ export function EditorRegras({ regras, papel, catalogo, etapas, etapaAtual, inic
   return <section className="painel-bloco-secao">
     {!semTitulo && <h3>{papel === 'R' ? 'RESPONSÁVEIS' : 'SUBSTITUTOS · opcional'}</h3>}
     <div className="painel-bloco-lista">
-      {presentes.map(({ regra, indice }) => <div className="painel-bloco-regra" key={indice}>
-        <span className="painel-bloco-regra-icone">{iconeRegra(regra)}</span>
-        <div><strong>{nomeRegra(regra, catalogo, etapas)}</strong><small>{descricaoRegra(regra, catalogo)}</small></div>
-        {editavel && <button type="button" aria-label="Remover regra" onClick={() => aoAlterar(regras.filter((_, posicao) => posicao !== indice))}>×</button>}
-      </div>)}
+      {presentes.map(({ regra, indice }) => {
+        const resumo = resumoCondicao(regra.condicao, campos);
+        return <Fragment key={indice}><div className="painel-bloco-regra">
+          <span className="painel-bloco-regra-icone">{iconeRegra(regra)}</span>
+          <div><strong>{nomeRegra(regra, catalogo, etapas)}</strong><small>{descricaoRegra(regra, catalogo)}</small>
+            {comCondicao && resumo && <span className="painel-bloco-condicao">Só quando {resumo}</span>}
+            {comCondicao && editavel && <button type="button" className="painel-bloco-link painel-bloco-condicao-link"
+              onClick={() => setCondicaoAberta(condicaoAberta === indice ? null : indice)}>
+              {condicaoAberta === indice ? 'Fechar condição' : resumo ? 'Editar condição' : 'Vale sempre · pôr condição'}</button>}</div>
+          {editavel && <button type="button" aria-label="Remover regra" onClick={() => { setCondicaoAberta(null); aoAlterar(regras.filter((_, posicao) => posicao !== indice)); }}>×</button>}
+        </div>
+        {comCondicao && condicaoAberta === indice && <div className="painel-bloco-condicao-editor"><strong>Esta regra vale</strong>
+          <EditorCondicao condicao={regra.condicao} campos={campos} editavel={editavel} aoMudar={(condicao) => mudarCondicao(indice, condicao)}
+            semCampos="Nenhum campo pode ser usado ainda: a condição precisa de um campo obrigatório numa etapa anterior, em todos os caminhos."
+            aviso="Este campo não está entre os que podem ser usados aqui. A publicação será recusada; escolha outro."
+            ajuda={<p className="condicao-regra-orientacao"><strong>Não achou o campo?</strong> Aqui só aparecem os campos que com certeza já estarão preenchidos quando o processo chegar a esta etapa: obrigatórios numa etapa anterior, em todos os caminhos, e sem regra própria de “Mostrar este campo”. Para usar outro campo, ajuste-o no formulário dessa etapa.</p>} />
+        </div>}</Fragment>;
+      })}
       {!presentes.length && <small>Nenhuma regra cadastrada.</small>}
     </div>
+    {comCondicao && presentes.some(({ regra }) => regra.condicao?.regras?.length) && <p className="painel-bloco-condicao-nota">
+      Valem as regras sem condição e as de condição verdadeira, somadas. Se nenhuma valer, a etapa vai para o gestor do processo, com alerta.</p>}
     {editavel && <><button type="button" className="painel-bloco-link" onClick={() => setAberto(!aberto)}>
       + Adicionar {papel === 'R' ? 'responsável' : 'substituto'}</button>
       {aberto && <div className="painel-bloco-regra-nova">
@@ -197,9 +222,10 @@ function PainelEtapa({ etapa, inicial, dados, editavel, catalogo, permitirUnicos
       {!permitirUnicos && responsaveis.length > 0 && responsaveis.every((item) => (item.tpReferencia || 'F') === 'F' && item.idUsuarioSistema)
         && <Alert severity="warning">A política da instituição exige uma regra alternativa que não dependa só de pessoas específicas.</Alert>}</section>
     <EditorRegras regras={regras} papel="R" catalogo={catalogo} etapas={dados?.etapasFluxo || []} etapaAtual={etapa.id}
-      inicial={inicial} editavel={editavel}
+      inicial={inicial} editavel={editavel} camposCondicao={etapa.camposCondicao || []}
       aoAlterar={(destinatarios) => aoAtualizar(etapa.id, { destinatarios })} />
     {!inicial && <EditorRegras regras={regras} papel="S" catalogo={catalogo} etapas={dados?.etapasFluxo || []} etapaAtual={etapa.id} editavel={editavel}
+      camposCondicao={etapa.camposCondicao || []}
       aoAlterar={(destinatarios) => aoAtualizar(etapa.id, { destinatarios })} />}
     <section className="painel-bloco-secao"><div className="painel-bloco-secao-topo"><h3>{inicial ? 'O que é informado na abertura?' : 'Formulário desta etapa'}</h3>
       {editavel && !etapa.solto && <button type="button" className="painel-bloco-link" onClick={() => aoAbrirFormulario?.(etapa.formularioId)}>Abrir editor</button>}</div>

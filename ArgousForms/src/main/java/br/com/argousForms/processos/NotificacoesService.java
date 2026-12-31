@@ -2,8 +2,10 @@ package br.com.argousForms.processos;
 
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -37,12 +39,111 @@ public final class NotificacoesService {
 			ProcessosService processos = new ProcessosService();
 			while( linhas.next() ) {
 				UUID idUsuario = linhas.getObject( 1, UUID.class );
-				if( processos.elegivelEtapa( conexao, idProtocoloEtapa, idUsuario ) ) destinatarios.add( idUsuario );
+				if( processos.elegivelEtapa( conexao, idEtapa, idUsuario ) ) destinatarios.add( idUsuario );
 			}
 		}
+		boolean encaminhadaAoGestor;
+		String fotografia = "select 1 from Processos.PROCESSO_ETAPA_DESTINATARIOS d "
+			+ "join Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m on m.ID_PROCESSO_ETAPA_ENCAMINHAMENTO = d.ID_PROCESSO_ETAPA_ENCAMINHAMENTO "
+			+ "where m.ID_PROCESSO_ETAPA = ? limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( fotografia ) ) {
+			consulta.setObject( 1, idEtapa );
+			try ( ResultSet linha = consulta.executeQuery() ) { encaminhadaAoGestor = !linha.next(); }
+		}
 		Evento evento = evento( conexao, "ETAPA_DISPONIVEL", idProcesso, idEtapa, idVersao, ator, "Etapa disponível: " + titulo,
-			"Uma etapa está aguardando que alguém a assuma.", "ETAPA_DISPONIVEL:" + idEtapa );
+			encaminhadaAoGestor ? "Nenhuma regra de destinatário foi atendida. A etapa foi encaminhada ao gestor do processo."
+				: "Uma etapa está aguardando que alguém a assuma.", "ETAPA_DISPONIVEL:" + idEtapa + ":" + UUID.randomUUID() );
 		for( UUID destinatario : destinatarios ) entregar( conexao, evento.getIdEvento(), destinatario, "A" );
+	}
+
+	public void processoSuspenso( Conexao conexao, UUID idProcesso, UUID idEtapa, UUID gestor, UUID ator, String motivo ) throws Exception {
+
+		Evento evento = evento( conexao, "PROCESSO_SUSPENSO", idProcesso, idEtapa, null, ator,
+			"Processo suspenso", motivo, "PROCESSO_SUSPENSO:" + idProcesso + ":" + UUID.randomUUID() );
+		entregar( conexao, evento.getIdEvento(), gestor, "A" );
+	}
+
+	public void suspensaoDecidida( Conexao conexao, UUID idProcesso, UUID ator, String desfecho, String motivo ) throws Exception {
+
+		Set<UUID> destinatarios = new HashSet<>();
+		String sql = "select distinct e.ID_USUARIO_RESPONSAVEL from Processos.PROCESSO_ETAPAS e "
+			+ "where e.ID_PROCESSO = ? and e.ID_USUARIO_RESPONSAVEL is not null";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			try ( ResultSet linhas = consulta.executeQuery() ) { while( linhas.next() ) destinatarios.add( linhas.getObject( 1, UUID.class ) ); }
+		}
+		Evento evento = evento( conexao, "SUSPENSAO_DECIDIDA", idProcesso, null, null, ator,
+			"Suspensão do processo: " + desfecho, motivo, "SUSPENSAO_DECIDIDA:" + idProcesso + ":" + UUID.randomUUID() );
+		for( UUID destinatario : destinatarios ) entregar( conexao, evento.getIdEvento(), destinatario, "I" );
+	}
+
+	public void assinaturasInvalidadas( Conexao conexao, UUID idProcesso, UUID idDestino, UUID ator, Map<UUID, Set<String>> assinantes ) throws Exception {
+
+		if( assinantes.isEmpty() ) return;
+		Retorno retorno = dadosRetorno( conexao, idProcesso, idDestino );
+		if( retorno == null ) return;
+		String nome = nomeUsuario( conexao, ator );
+		for( Map.Entry<UUID, Set<String>> assinante : assinantes.entrySet() ) {
+			String documentos = String.join( ", ", assinante.getValue().stream().sorted().toList() );
+			Evento evento = evento( conexao, "ASSINATURA_INVALIDADA", idProcesso, null, null, ator, "Assinatura invalidada",
+				nome + " retornou o processo " + retorno.numero() + " para a etapa " + retorno.titulo()
+					+ ". Sua assinatura em " + documentos + " foi cancelada e será pedida de novo.", "ASSINATURA_INVALIDADA:" + idProcesso + ":" + UUID.randomUUID() );
+			entregar( conexao, evento.getIdEvento(), assinante.getKey(), "I" );
+		}
+	}
+
+	public void etapasReabertas( Conexao conexao, UUID idProcesso, UUID idDestino, Instant corte, UUID ator, Set<UUID> assinantes ) throws Exception {
+
+		Set<UUID> executores = new HashSet<>();
+		String sql = "select distinct r.ID_USUARIO_SISTEMA from Processos.PROCESSO_ETAPA_RESPONSAVEIS r "
+			+ "join Processos.PROCESSO_ETAPAS e on e.ID_PROCESSO_ETAPA = r.ID_PROCESSO_ETAPA "
+			+ "where e.ID_PROCESSO = ? and e.DT_DISPONIBILIZACAO >= ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setTimestamp( 2, Timestamp.from( corte ) );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) executores.add( linhas.getObject( 1, UUID.class ) );
+			}
+		}
+		executores.removeAll( assinantes );
+		if( executores.isEmpty() ) return;
+
+		Retorno retorno = dadosRetorno( conexao, idProcesso, idDestino );
+		if( retorno == null ) return;
+		Evento evento = evento( conexao, "ETAPA_REABERTA", idProcesso, null, null, ator, "Etapa precisará ser concluída de novo",
+			nomeUsuario( conexao, ator ) + " retornou o processo " + retorno.numero() + " para a etapa " + retorno.titulo()
+				+ ". A etapa precisará ser concluída de novo.", "ETAPA_REABERTA:" + idProcesso + ":" + UUID.randomUUID() );
+		for( UUID executor : executores ) entregar( conexao, evento.getIdEvento(), executor, "I" );
+	}
+
+	private record Retorno( String numero, String titulo ) {}
+
+	private Retorno dadosRetorno( Conexao conexao, UUID idProcesso, UUID idDestino ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement(
+				"select p.CD_NUMERO, e.DS_TITULO from Processos.PROCESSOS p join Processos.PROTOCOLOS_ETAPAS e "
+				+ "on e.ID_PROTOCOLO_VERSAO = p.ID_PROTOCOLO_VERSAO where p.ID_PROCESSO = ? and e.ID_PROTOCOLO_ETAPA = ?" ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setObject( 2, idDestino );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				return linha.next() ? new Retorno( linha.getString( 1 ), linha.getString( 2 ) ) : null;
+			}
+		}
+	}
+
+	public void processoCancelado( Conexao conexao, UUID idProcesso, UUID ator, String motivo ) throws Exception {
+
+		Set<UUID> destinatarios = new HashSet<>();
+		String sql = "select ID_USUARIO_INICIOU from Processos.PROCESSOS where ID_PROCESSO = ? union "
+			+ "select ID_USUARIO_GESTOR from Processos.PROCESSOS where ID_PROCESSO = ?";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setObject( 2, idProcesso );
+			try ( ResultSet linhas = consulta.executeQuery() ) { while( linhas.next() ) destinatarios.add( linhas.getObject( 1, UUID.class ) ); }
+		}
+		Evento evento = evento( conexao, "PROCESSO_CANCELADO", idProcesso, null, null, ator,
+			"Processo cancelado", motivo, "PROCESSO_CANCELADO:" + idProcesso );
+		for( UUID destinatario : destinatarios ) entregar( conexao, evento.getIdEvento(), destinatario, "I" );
 	}
 
 	public void etapaAssumida( Conexao conexao, UUID idEtapa, UUID idProcesso, UUID ator, String titulo ) throws Exception {
@@ -172,7 +273,7 @@ public final class NotificacoesService {
 						while( linhas.next() ) {
 							UUID responsavel = linhas.getObject( "ID_USUARIO_RESPONSAVEL", UUID.class );
 							if( usuarioAtivo( conexao, responsavel ) && processos.elegivelEtapa( conexao,
-								linhas.getObject( "ID_PROTOCOLO_ETAPA", UUID.class ), responsavel ) ) continue;
+								linhas.getObject( "ID_PROCESSO_ETAPA", UUID.class ), responsavel ) ) continue;
 							String chave = "RESPONSAVEL_VINCULO_PERDIDO:" + linhas.getString( "ID_ETAPA_RESPONSAVEL" ) + ":" + gestor.idUsuario();
 							if( eventoExiste( conexao, chave ) ) continue;
 							Evento evento = evento( conexao, "RESPONSAVEL_VINCULO_PERDIDO", linhas.getObject( "ID_PROCESSO", UUID.class ),
@@ -277,19 +378,21 @@ public final class NotificacoesService {
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
 			conexao.beginTransaction();
 			try {
-				String sql = "select e.ID_EVENTO, p.ID_PROTOCOLO_ETAPA, n.ID_NOTIFICACAO "
+				String sql = "select e.ID_EVENTO, p.ID_PROCESSO_ETAPA, n.ID_NOTIFICACAO "
 					+ "from Notificacoes.EVENTOS e join Processos.PROCESSO_ETAPAS p "
 					+ "on p.ID_PROCESSO_ETAPA = e.ID_PROCESSO_ETAPA "
+					+ "join Processos.PROCESSOS processo on processo.ID_PROCESSO = p.ID_PROCESSO "
 					+ "left join Notificacoes.NOTIFICACOES n on n.ID_EVENTO = e.ID_EVENTO "
 					+ "and n.ID_USUARIO_DESTINO = ? and n.TP_SITUACAO = 'P' "
-					+ "where e.CD_TIPO = 'ETAPA_DISPONIVEL' and p.TP_SITUACAO = 'D' "
+					+ "where e.CD_TIPO = 'ETAPA_DISPONIVEL' and p.TP_SITUACAO = 'D' and processo.TP_SITUACAO = 'E' "
+					+ "and e.ID_EVENTO = (select recente.ID_EVENTO from Notificacoes.EVENTOS recente where recente.ID_PROCESSO_ETAPA = e.ID_PROCESSO_ETAPA and recente.CD_TIPO = 'ETAPA_DISPONIVEL' order by recente.DT_EVENTO desc, recente.ID_EVENTO desc limit 1) "
 					+ "and p.ID_USUARIO_RESPONSAVEL is null for update of p";
 				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
 					consulta.setObject( 1, usuario.idUsuario() );
 					try ( ResultSet linhas = consulta.executeQuery() ) {
 						ProcessosService processos = new ProcessosService();
 						while( linhas.next() ) {
-							boolean elegivel = processos.elegivelEtapa( conexao, linhas.getObject( "ID_PROTOCOLO_ETAPA", UUID.class ), usuario.idUsuario() );
+							boolean elegivel = processos.elegivelEtapa( conexao, linhas.getObject( "ID_PROCESSO_ETAPA", UUID.class ), usuario.idUsuario() );
 							UUID idNotificacao = linhas.getObject( "ID_NOTIFICACAO", UUID.class );
 							if( elegivel && idNotificacao == null ) entregar( conexao, linhas.getObject( "ID_EVENTO", UUID.class ), usuario.idUsuario(), "A" );
 							if( !elegivel && idNotificacao != null ) {

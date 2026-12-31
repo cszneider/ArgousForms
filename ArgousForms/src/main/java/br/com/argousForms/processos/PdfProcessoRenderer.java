@@ -100,10 +100,13 @@ public final class PdfProcessoRenderer {
 		if( valor.isEmpty() ) return;
 		PDFont fonte = fonte( documento, estilo );
 		String excesso = estilo.optString( "excesso", "REDUZIR" );
-		List<String> linhas = "QUEBRAR".equals( excesso ) ? quebrar( valor, fonte, tamanho, larguraInterna ) : List.of( valor.replace( '\r', ' ' ).replace( '\n', ' ' ) );
+		List<String> linhas = estilo.optBoolean( "_fonteAssinatura" ) ? List.of( valor.split( "\\R", -1 ) )
+			: "QUEBRAR".equals( excesso ) ? quebrar( valor, fonte, tamanho, larguraInterna ) : List.of( valor.replace( '\r', ' ' ).replace( '\n', ' ' ) );
 		if( "REDUZIR".equals( excesso ) ) {
 			float minimo = Math.min( tamanho, 6f );
-			while( tamanho > minimo && ( largura( fonte, linhas.get( 0 ), tamanho ) > larguraInterna || tamanho > alturaInterna ) ) tamanho = Math.max( minimo, tamanho - 0.25f );
+			while( tamanho > minimo && ( excedeLargura( fonte, linhas, tamanho, larguraInterna ) || tamanho * ( 1 + ( linhas.size() - 1 ) * 1.2f ) > alturaInterna ) ) {
+				tamanho = Math.max( minimo, tamanho - 0.25f );
+			}
 		}
 
 		int[] cor = cor( estilo.optString( "cor", "#000000" ) );
@@ -153,6 +156,12 @@ public final class PdfProcessoRenderer {
 		catch ( IllegalArgumentException | IOException e ) {
 			throw new ArgousFormsApiException( 409, "CARACTERE_PDF_INVALIDO", "Um valor contém caracteres não suportados pela fonte do modelo." );
 		}
+	}
+
+	private boolean excedeLargura( PDFont fonte, List<String> linhas, float tamanho, float limite ) throws Exception {
+
+		for( String linha : linhas ) if( largura( fonte, linha, tamanho ) > limite ) return true;
+		return false;
 	}
 
 	private List<String> quebrar( String valor, PDFont fonte, float tamanho, float limite ) throws Exception {

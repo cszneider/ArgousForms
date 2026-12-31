@@ -76,6 +76,14 @@ export default defineConfig(({ mode }) => {
         `${backend.pathname.replace(/\/$/, '')}/processo-documento-previa`,
       ),
     },
+    '/ArgousForms/processo-relatorio': {
+      target: backend.origin,
+      changeOrigin: true,
+      rewrite: (path) => path.replace(
+        /^\/ArgousForms\/processo-relatorio/,
+        `${backend.pathname.replace(/\/$/, '')}/processo-relatorio`,
+      ),
+    },
     '/ArgousForms/foto-pessoa': {
       target: backend.origin,
       changeOrigin: true,

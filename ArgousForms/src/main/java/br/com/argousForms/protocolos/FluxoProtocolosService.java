@@ -1155,7 +1155,8 @@ public final class FluxoProtocolosService {
 			for( int i = 0; i < etapas.length(); i++ ) {
 				JSONObject etapa = etapas.getJSONObject( i );
 				UUID id = uuid( etapa.getString( "id" ) );
-				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_USUARIO_SISTEMA, ID_GRUPO, CD_TAG_GRUPO, CD_TAG_USUARIO, CD_TAG_VINCULO, TP_REFERENCIA, ID_ETAPA_REFERENCIA, TP_PAPEL from Processos.PROTOCOLO_ETAPA_DESTINATARIOS where ID_PROTOCOLO_ETAPA = ?" ) ) {
+				etapa.put( "camposCondicao", camposDirecionamento( conexao, idVersao, id ) );
+				try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_USUARIO_SISTEMA, ID_GRUPO, CD_TAG_GRUPO, CD_TAG_USUARIO, CD_TAG_VINCULO, TP_REFERENCIA, ID_ETAPA_REFERENCIA, TP_PAPEL, JS_CONDICAO from Processos.PROTOCOLO_ETAPA_DESTINATARIOS where ID_PROTOCOLO_ETAPA = ?" ) ) {
 					consulta.setObject( 1, id );
 					try ( ResultSet linhas = consulta.executeQuery() ) {
 						while( linhas.next() ) etapa.getJSONArray( "destinatarios" ).put( new JSONObject()
@@ -1165,7 +1166,8 @@ public final class FluxoProtocolosService {
 							.put( "cdTagUsuario", linhas.getString( 4 ) == null ? JSONObject.NULL : linhas.getString( 4 ) )
 							.put( "cdTagVinculo", linhas.getString( 5 ) == null ? JSONObject.NULL : linhas.getString( 5 ) )
 							.put( "tpReferencia", linhas.getString( 6 ) ).put( "idEtapaReferencia", linhas.getString( 7 ) == null ? JSONObject.NULL : linhas.getString( 7 ) )
-							.put( "tpPapel", linhas.getString( 8 ) ) );
+							.put( "tpPapel", linhas.getString( 8 ) )
+							.put( "condicao", linhas.getString( 9 ) == null ? JSONObject.NULL : new JSONObject( linhas.getString( 9 ) ) ) );
 					}
 				}
 				UUID atual = encaminhamentos.get( id );
@@ -1456,6 +1458,36 @@ public final class FluxoProtocolosService {
 		etapa.setJsGeracaoDocumentos( documentos == null || documentos.length() == 0 ? null : new JSONObject().put( "aoFinalizar", documentos ).toString() );
 	}
 
+	private JSONArray camposDirecionamento( Conexao conexao, UUID idVersao, UUID idEtapa ) throws Exception {
+
+		JSONArray campos = new JSONArray();
+		String sql = "select distinct v.ID_VARIAVEL, coalesce(fv.DS_NOME_ALTERNATIVO, vv.DS_NOME), v.TP_DADO, vv.JS_DEFINICAO "
+			+ "from Processos.PROTOCOLOS_ETAPAS anterior "
+			+ "join Processos.FORMULARIO_VARIAVEIS fv on fv.ID_FORMULARIO = anterior.ID_FORMULARIO "
+			+ "join Processos.PROTOCOLO_VARIAVEIS v on v.ID_VARIAVEL = fv.ID_VARIAVEL "
+			+ "join Processos.PROTOCOLO_VERSAO_VARIAVEIS pv on pv.ID_PROTOCOLO_VERSAO = ? and pv.ID_VARIAVEL = v.ID_VARIAVEL "
+			+ "join Processos.PROTOCOLO_VARIAVEL_VERSOES vv on vv.ID_VARIAVEL = pv.ID_VARIAVEL and vv.NR_VERSAO = pv.NR_VERSAO "
+			+ "where anterior.ID_PROTOCOLO_ETAPA = any(Processos.etapas_sempre_antes(?, ?)) "
+			+ "and fv.TP_ACESSO = 'E' and fv.SN_OBRIGATORIA and fv.JS_CONDICAO is null order by 2";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, idVersao );
+			consulta.setObject( 2, idVersao );
+			consulta.setObject( 3, idEtapa );
+			try ( ResultSet linhas = consulta.executeQuery() ) {
+				while( linhas.next() ) {
+					JSONObject campo = new JSONObject().put( "idVariavel", linhas.getString( 1 ) ).put( "nome", linhas.getString( 2 ) ).put( "tipo", linhas.getString( 3 ) );
+					String definicao = linhas.getString( 4 );
+					if( definicao != null ) {
+						JSONArray opcoes = new JSONObject( definicao ).optJSONArray( "opcoes" );
+						if( opcoes != null ) campo.put( "opcoes", opcoes );
+					}
+					campos.put( campo );
+				}
+			}
+		}
+		return campos;
+	}
+
 	private void inserirDestinatario( Conexao conexao, UUID idEtapa, JSONObject dados, Map<String, UUID> ids ) throws Exception {
 
 		ProtocoloEtapaDestinatario destinatario = new ProtocoloEtapaDestinatario();
@@ -1465,6 +1497,19 @@ public final class FluxoProtocolosService {
 		if( !Set.of( "F", "O", "I", "E" ).contains( referencia ) || !Set.of( "R", "S" ).contains( papel ) ) throw invalido( "Regra de destinatário inválida." );
 		destinatario.setTpReferencia( referencia );
 		destinatario.setTpPapel( papel );
+		JSONObject condicao = dados.optJSONObject( "condicao" );
+		if( dados.has( "condicao" ) && !dados.isNull( "condicao" ) && condicao == null ) throw invalido( "A condição do destinatário precisa ser um objeto JSON." );
+		if( condicao != null ) {
+			String sql = "select Processos.erro_condicao(e.ID_PROTOCOLO_VERSAO, null, ?::jsonb) from Processos.PROTOCOLOS_ETAPAS e where e.ID_PROTOCOLO_ETAPA = ?";
+			try ( PreparedStatement validacao = conexao.getConnection().prepareStatement( sql ) ) {
+				validacao.setString( 1, condicao.toString() );
+				validacao.setObject( 2, idEtapa );
+				try ( ResultSet linha = validacao.executeQuery() ) {
+					if( linha.next() && linha.getString( 1 ) != null ) throw invalido( linha.getString( 1 ) );
+				}
+			}
+		}
+		destinatario.setJsCondicao( condicao == null ? null : condicao.toString() );
 		if( "E".equals( referencia ) ) {
 			UUID referenciaEtapa = ids.get( dados.optString( "idEtapaReferencia" ) );
 			if( referenciaEtapa == null ) throw invalido( "A etapa de referência não pertence ao fluxo." );

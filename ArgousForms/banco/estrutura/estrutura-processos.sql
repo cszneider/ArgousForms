@@ -271,11 +271,13 @@ CREATE TABLE Processos.PROTOCOLO_ETAPA_DESTINATARIOS
 	TP_REFERENCIA Char(1) NOT NULL DEFAULT 'F' CONSTRAINT ck_destinatario_referencia CHECK (TP_REFERENCIA IN ('F', 'O', 'I', 'E')),
 	ID_ETAPA_REFERENCIA UUID NULL ,
 	TP_PAPEL Char(1) NOT NULL DEFAULT 'R' CONSTRAINT ck_destinatario_papel CHECK (TP_PAPEL IN ('R', 'S')),
+	JS_CONDICAO JSONB NULL CONSTRAINT ck_destinatario_condicao CHECK (JS_CONDICAO IS NULL OR jsonb_typeof(JS_CONDICAO) = 'object'),
  primary key (ID_ETAPA_DESTINATARIO)
 );
 
 COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.TP_REFERENCIA IS 'M-05: F fixo (pessoa, grupo e/ou tags); O grupo de origem do processo, opcionalmente filtrado por tag de usuário ou de vínculo; I quem iniciou o processo; E quem executou a etapa ID_ETAPA_REFERENCIA (última passagem concluída). Combinações validadas por Processos.validar_referencia_destinatario.';
 COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.ID_ETAPA_REFERENCIA IS 'M-05: só para TP_REFERENCIA = E; etapa (de execução) da mesma versão do Protocolo.';
+COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.JS_CONDICAO IS 'M-19: direcionamento. A regra vale só quando a condição é verdadeira, avaliada a cada chegada do processo à etapa com os valores daquele momento. Regras verdadeiras se somam; nenhuma verdadeira: a etapa vai ao gestor do processo. Mesmo formato de FORMULARIO_VARIAVEIS.JS_CONDICAO. Nulo: vale sempre.';
 COMMENT ON COLUMN Processos.PROTOCOLO_ETAPA_DESTINATARIOS.TP_PAPEL IS 'M-05: R responsável (vê a etapa desde o início); S substituto (acionado quando DT_LIMITE vence). Cada etapa precisa de ao menos uma regra R para publicar.';
 
 CREATE TABLE Processos.PROTOCOLO_GESTORES_ELEGIVEIS
@@ -424,7 +426,7 @@ CREATE TABLE Processos.PROCESSOS
 	ID_PROTOCOLO_VERSAO UUID   NOT NULL,
 	ID_USUARIO_INICIOU UUID   NOT NULL,
 	ID_USUARIO_GESTOR UUID   NULL ,
-	TP_SITUACAO Char(1) NOT NULL Check (TP_SITUACAO IN ('E', 'A', 'F', 'C')),
+	TP_SITUACAO Char(1) NOT NULL CONSTRAINT ck_processo_situacao Check (TP_SITUACAO IN ('E', 'A', 'S', 'F', 'C')),
 	TP_RESULTADO Char(1) NULL,
 	DS_RESULTADO Text NULL,
 	DT_INICIO Timestamp with time zone NOT NULL,
@@ -432,7 +434,7 @@ CREATE TABLE Processos.PROCESSOS
  primary key (ID_PROCESSO),
 	-- M-01: resultado coerente com a situação; motivo obrigatório em N e C; encerramento só em F e C.
 	CONSTRAINT ck_processo_resultado CHECK (
-	     (TP_SITUACAO = 'E' AND TP_RESULTADO IS NULL)
+	     (TP_SITUACAO IN ('E', 'S') AND TP_RESULTADO IS NULL)
 	  OR (TP_SITUACAO = 'A' AND (TP_RESULTADO IS NULL OR TP_RESULTADO IN ('P', 'N')))
 	  OR (TP_SITUACAO = 'F' AND COALESCE(TP_RESULTADO, '-') IN ('P', 'N'))
 	  OR (TP_SITUACAO = 'C' AND COALESCE(TP_RESULTADO, '-') = 'C')),
@@ -462,7 +464,7 @@ CREATE TABLE Processos.PROCESSO_ETAPAS
  primary key (ID_PROCESSO_ETAPA)
 );
 
-COMMENT ON COLUMN Processos.PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO IS 'M-05: prazo do substituto, calculado pelo banco (Processos.definir_limite_substituto): DT_LIMITE + o mesmo prazo da etapa. Nulo sem prazo ou sem regra de substituto; aí o gestor do processo é acionado em DT_LIMITE.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPAS.DT_LIMITE_SUBSTITUTO IS 'M-05: prazo do substituto, calculado pelo banco (Processos.definir_limite_substituto): DT_LIMITE + o mesmo prazo da etapa. Nulo sem prazo ou sem regra de substituto; aí o gestor do processo é acionado em DT_LIMITE. M-19: na prorrogação (os dois prazos andam o mesmo intervalo) o valor informado é mantido.';
 COMMENT ON COLUMN Processos.PROCESSO_ETAPAS.DT_LIMITE IS 'Prazo desta passagem, calculado pelo banco ao inserir (Processos.definir_limite_etapa) a partir do prazo da etapa do Protocolo.';
 
 CREATE TABLE Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS
@@ -474,7 +476,7 @@ CREATE TABLE Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS
 	ID_PROTOCOLO_ETAPA_DESTINO UUID   NOT NULL,
 	ID_PROCESSO_ETAPA UUID   NULL ,
 	NR_PASSAGEM_DESTINO Smallint NOT NULL,
-	TP_MOVIMENTO Char(1) NOT NULL,
+	TP_MOVIMENTO Char(1) NOT NULL CONSTRAINT ck_movimento_tipo CHECK (TP_MOVIMENTO IN ('E', 'V', 'R')),
 	DS_DECISAO Text NULL ,
 	DT_INCLUSAO Timestamp with time zone NOT NULL,
  primary key (ID_PROCESSO_ETAPA_ENCAMINHAMENTO)
@@ -533,12 +535,14 @@ CREATE TABLE Processos.PROCESSO_ETAPA_RESPONSAVEIS
 	ID_USUARIO_SISTEMA UUID   NOT NULL,
 	DT_INICIO Timestamp with time zone NOT NULL,
 	DT_FIM Timestamp with time zone NULL ,
-	TP_FIM Char(1) NULL CONSTRAINT ck_responsavel_fim CHECK (TP_FIM IN ('C', 'D', 'A', 'T')),
+	TP_FIM Char(1) NULL CONSTRAINT ck_responsavel_fim CHECK (TP_FIM IN ('C', 'D', 'V', 'A', 'T')),
 	DS_OBSERVACOES Text NULL ,
- primary key (ID_ETAPA_RESPONSAVEL)
+ primary key (ID_ETAPA_RESPONSAVEL),
+	-- M-19: devolução à etapa anterior exige motivo.
+	CONSTRAINT ck_responsavel_devolucao CHECK (TP_FIM IS DISTINCT FROM 'V' OR BTRIM(COALESCE(DS_OBSERVACOES, '')) <> '')
 );
 
-COMMENT ON COLUMN Processos.PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM IS 'M-05: C concluiu; D devolveu à fila (o que preencheu fica salvo); A outra pessoa assumiu (substituto ou gestor); T o gestor do processo transferiu.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_RESPONSAVEIS.TP_FIM IS 'M-05/M-19: C concluiu; D liberou para a fila (o que preencheu fica salvo); V devolveu à etapa anterior do caminho percorrido (motivo em DS_OBSERVACOES; na primeira etapa a devolução cancela o processo); A outra pessoa assumiu (substituto ou gestor); T o gestor do processo transferiu.';
 
 CREATE TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR
 (
@@ -560,8 +564,36 @@ CREATE TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR
 CREATE INDEX AcoesGestorPorEtapa ON Processos.PROCESSO_ETAPA_ACOES_GESTOR (ID_PROCESSO_ETAPA, DT_INCLUSAO);
 
 COMMENT ON TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR IS 'M-05: ações do gestor do processo sobre uma etapa, com motivo. Histórico imutável. A última ação diz quem pode assumir: G pessoas vinculadas ao grupo; D regras da etapa; P e A a pessoa já é a responsável.';
-COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ACOES_GESTOR.TP_ACAO IS 'D devolveu à fila; P transferiu para pessoa (ID_USUARIO_DESTINO); G transferiu para grupo (ID_GRUPO); A assumiu ele mesmo.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ACOES_GESTOR.TP_ACAO IS 'D liberou para a fila; P transferiu para pessoa (ID_USUARIO_DESTINO); G transferiu para grupo (ID_GRUPO); A assumiu ele mesmo.';
 COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ACOES_GESTOR.DT_INCLUSAO IS 'Gerado pelo banco (Processos.registrar_acao_gestor).';
+
+COMMENT ON COLUMN Processos.PROCESSOS.TP_SITUACAO IS 'E em execução; A aguardando conclusão pelo gestor; S suspenso (M-19: um executor enviou ao gestor; ver PROCESSO_SUSPENSOES); F finalizado; C cancelado.';
+COMMENT ON COLUMN Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS.TP_MOVIMENTO IS 'M-19: E entrada pelo fluxo; V devolução (volta à etapa anterior do caminho percorrido); R retorno pelo gestor ao fechar uma suspensão. Em toda chegada (E, V ou R) o direcionamento é avaliado de novo e as regras que valeram ficam em PROCESSO_ETAPA_DESTINATARIOS.';
+
+CREATE TABLE Processos.PROCESSO_SUSPENSOES
+(
+	ID_SUSPENSAO UUID NOT NULL,
+	ID_PROCESSO UUID NOT NULL,
+	ID_PROCESSO_ETAPA UUID NOT NULL,
+	ID_USUARIO_SUSPENDEU UUID NOT NULL,
+	DS_MOTIVO Text NOT NULL CONSTRAINT ck_suspensao_motivo CHECK (BTRIM(DS_MOTIVO) <> ''),
+	DT_SUSPENSAO Timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	TP_DESFECHO Char(1) NULL CONSTRAINT ck_suspensao_desfecho CHECK (TP_DESFECHO IS NULL OR TP_DESFECHO IN ('R', 'V', 'C')),
+	ID_USUARIO_GESTOR UUID NULL,
+	DS_MOTIVO_DESFECHO Text NULL,
+	ID_PROTOCOLO_ETAPA_RETORNO UUID NULL,
+	DT_DESFECHO Timestamp with time zone NULL,
+ primary key (ID_SUSPENSAO),
+	-- Desfecho: tudo junto (quem, motivo, quando); etapa de retorno só em V.
+	CONSTRAINT ck_suspensao_fechamento CHECK (
+	     (TP_DESFECHO IS NULL AND ID_USUARIO_GESTOR IS NULL AND DS_MOTIVO_DESFECHO IS NULL AND ID_PROTOCOLO_ETAPA_RETORNO IS NULL AND DT_DESFECHO IS NULL)
+	  OR (TP_DESFECHO IS NOT NULL AND ID_USUARIO_GESTOR IS NOT NULL AND BTRIM(COALESCE(DS_MOTIVO_DESFECHO, '')) <> '' AND DT_DESFECHO IS NOT NULL
+	      AND DT_DESFECHO >= DT_SUSPENSAO AND (TP_DESFECHO = 'V') = (ID_PROTOCOLO_ETAPA_RETORNO IS NOT NULL)))
+);
+
+CREATE UNIQUE INDEX SuspensaoAbertaPorProcesso ON Processos.PROCESSO_SUSPENSOES (ID_PROCESSO) WHERE TP_DESFECHO IS NULL;
+
+COMMENT ON TABLE Processos.PROCESSO_SUSPENSOES IS 'M-19: suspensão do processo por quem executa uma etapa (assumiu e não concluiu), com motivo, enviando-o ao gestor. Uma aberta por processo. Desfecho pelo gestor do processo, com motivo: R retomou onde estava; V retornou à etapa ID_PROTOCOLO_ETAPA_RETORNO (já percorrida); C cancelou. O banco põe o processo em S ao abrir e o tira ao fechar (E em R e V; C cancelado). Sem exclusão; fechada é imutável. Prazos parados durante a suspensão: a aplicação estende os prazos ao retomar.';
 
 CREATE TABLE Processos.PROCESSO_CONSULTAS
 (
@@ -879,6 +911,12 @@ ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_USUARIO_D
 
 ALTER TABLE Processos.PROCESSO_ETAPA_ACOES_GESTOR add  foreign key (ID_GRUPO) REFERENCES Cadastro.GRUPOS (ID_GRUPO)  on update restrict  on delete restrict ;
 
+ALTER TABLE Processos.PROCESSO_SUSPENSOES ADD CONSTRAINT fk_suspensao_processo FOREIGN KEY (ID_PROCESSO) REFERENCES Processos.PROCESSOS (ID_PROCESSO) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_SUSPENSOES ADD CONSTRAINT fk_suspensao_etapa FOREIGN KEY (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_SUSPENSOES ADD CONSTRAINT fk_suspensao_usuario FOREIGN KEY (ID_USUARIO_SUSPENDEU) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_SUSPENSOES ADD CONSTRAINT fk_suspensao_gestor FOREIGN KEY (ID_USUARIO_GESTOR) REFERENCES Cadastro.USUARIOS_SISTEMA (ID_USUARIO_SISTEMA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+ALTER TABLE Processos.PROCESSO_SUSPENSOES ADD CONSTRAINT fk_suspensao_etapa_retorno FOREIGN KEY (ID_PROTOCOLO_ETAPA_RETORNO) REFERENCES Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_ETAPA) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
 ALTER TABLE Processos.PROCESSO_ETAPA_RESPONSAVEIS add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
 
 ALTER TABLE Processos.PROCESSO_CONSULTAS add  foreign key (ID_PROCESSO_ETAPA) REFERENCES Processos.PROCESSO_ETAPAS (ID_PROCESSO_ETAPA)  on update restrict  on delete restrict ;
@@ -988,7 +1026,7 @@ COMMENT ON COLUMN Processos.PROCESSO_ASSINATURAS.ID_USUARIO_SISTEMA IS 'Usuário
 COMMENT ON COLUMN Processos.PROCESSO_ASSINATURAS.TP_SITUACAO_CARIMBO IS 'Só no nível T: P pendente, C confirmado, E erro.';
 CREATE UNIQUE INDEX DocumentoPorVerificacao ON Processos.PROCESSO_DOCUMENTO (CD_VERIFICACAO);
 CREATE UNIQUE INDEX EtapaPorCodigo ON Processos.PROTOCOLOS_ETAPAS (ID_PROTOCOLO_VERSAO, CD_ETAPA);
-COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.JS_CONDICAO IS 'M-18: condição para mostrar o campo. {"modo":"T|Q","regras":[{"idVariavel":"<uuid>","operador":"E|N|C","valor":"S|N|<código da opção>"}]}. T todas, Q qualquer. E é, N não é (Sim/Não e Lista); C contém (Múltipla escolha). Nulo: sempre aparece. Ferramenta permanente; o script, quando houver motor, soma-se a ela.';
+COMMENT ON COLUMN Processos.FORMULARIO_VARIAVEIS.JS_CONDICAO IS 'M-18/M-19: condição para mostrar o campo. {"modo":"T|Q","regras":[{"idVariavel":"<uuid>","operador":"E|N|C|>|>=|<|<=","valor":"...","moeda":"BRL só em Valor monetário"}]}. T todas, Q qualquer. E =, N !=, C contém (só Múltipla escolha); > >= < <= em número, valor monetário, data, hora e data e hora. Valores: S/N, código da opção, número com ponto, AAAA-MM-DD, HH:MM, AAAA-MM-DDTHH:MM. Nulo: sempre aparece. Validada por Processos.erro_condicao.';
 COMMENT ON COLUMN Processos.PROCESSO_DOCUMENTO.JS_ANEXOS_JUNTADOS IS 'M-18: o que entrou de fato na emissão: [{"idAnexo","ordem","hash"}].';
 COMMENT ON COLUMN Processos.PROTOCOLO_DOCUMENTO_PDF_CAMPOS.ID_ASSINATURA IS 'M-18: o espaço mostra uma assinatura do mesmo modelo. No máximo uma origem: variável, dado da instituição ou assinatura. JS_APRESENTACAO: {"forma":"extenso|rubrica","data":true,"nome":true}.';
 COMMENT ON COLUMN Processos.PROCESSO_DOCUMENTO.CD_VERIFICACAO IS 'M-18: código da verificação pública do documento emitido (QR code da página de registro).';

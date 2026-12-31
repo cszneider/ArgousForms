@@ -1,0 +1,18 @@
+/* T50 (31/12): processo suspenso e decisão do gestor */
+.suspensao-processo { display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; padding: 16px; border: 1px solid #f3c9a6; border-radius: 12px; background: #fff; }
+.suspensao-processo-aviso { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 10px; background: #fff4ec; color: #5a2a08; font-size: 13px; line-height: 1.45; }
+.suspensao-processo-aviso > strong { font-size: 15px; color: #8a3d0b; }
+.suspensao-processo-aviso small { color: #7a4a28; font-size: 12px; }
+.suspensao-processo-decisao { display: flex; flex-direction: column; gap: 12px; }
+.suspensao-processo-decisao fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.suspensao-processo-decisao legend { padding: 0 0 8px; font-size: 14px; font-weight: 600; }
+.suspensao-processo-opcao { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid #dce3df; border-radius: 10px; cursor: pointer; }
+.suspensao-processo-opcao.ativa { border: 2px solid #1f5c4a; background: #f4faf7; padding: 9px 11px; }
+.suspensao-processo-opcao input { margin: 3px 0 0; }
+.suspensao-processo-opcao > span { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.suspensao-processo-opcao strong { font-size: 13px; }
+.suspensao-processo-opcao strong.perigo { color: #b42318; }
+.suspensao-processo-opcao small { font-size: 12px; color: #56655f; }
+.suspensao-processo-rodape { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.suspensao-processo-rodape small { font-size: 12px; color: #56655f; }
+.suspensao-processo-espera { margin: 0; font-size: 13px; color: #56655f; }

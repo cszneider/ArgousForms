@@ -8,6 +8,7 @@ import { confirmar } from '../../components/confirmacao.js';
 import { executar } from '../login/autenticacao.js';
 import { nomeTipo, TIPOS_DADO } from './protocolos-store.js';
 import { normalizarValorExemplo, validarDefinicaoTexto } from './variavel-texto.js';
+import { EditorCondicao, OPERADORES_POR_TIPO } from './condicao-regra.js';
 import './formulario-novo.css';
 import './formulario-container.css';
 
@@ -188,48 +189,16 @@ export function codigosDoExemplo(tipo, valor) {
   return [texto];
 }
 
-// T41: "Mostrar este campo" — sempre, ou quando outro campo (Sim/Não, Lista, Múltipla escolha) tem certo valor.
-const OPERADORES_CONDICAO = { B: [['E', 'é'], ['N', 'não é']], O: [['E', 'é'], ['N', 'não é']], C: [['C', 'contém']] };
+// T41: "Mostrar este campo" — sempre, ou quando outro campo tem certo valor.
+// T50: todos os tipos, com os operadores do banco (condicao-regra.js).
 function CondicaoCampo({ condicao, campos, idProprio, editavel, aoMudar }) {
   const { t } = useI18n();
-  const candidatos = campos.filter((campo) => campo.id !== idProprio && OPERADORES_CONDICAO[campo.tipo]);
-  const regra = condicao?.regras?.[0] || null;
-  const controlador = regra ? campos.find((campo) => campo.id === regra.idVariavel) : null;
-  const montar = (campo, operador, valor) => {
-    const opcoes = opcoesDoExemplo(campo.tipo, campo.definicao?.opcoes);
-    const operadores = OPERADORES_CONDICAO[campo.tipo];
-    const op = operadores.some(([codigo]) => codigo === operador) ? operador : operadores[0][0];
-    const vl = opcoes.some((opcao) => opcao.codigo === valor) ? valor : opcoes[0]?.codigo || '';
-    return { modo: 'T', regras: [{ idVariavel: campo.id, operador: op, valor: vl }] };
-  };
-  const quando = Boolean(regra);
+  const candidatos = campos.filter((campo) => campo.id !== idProprio && OPERADORES_POR_TIPO[campo.tipo])
+    .map((campo) => ({ id: campo.id, nome: campo.nome, tipo: campo.tipo, opcoes: campo.definicao?.opcoes, moeda: campo.definicao?.moeda }));
   return <div className="formulario-novo-grupo formulario-novo-condicao"><h4>{t('Mostrar este campo')}</h4>
-    <RadioGroup value={quando ? 'Q' : 'S'} onChange={(evento) => {
-      if (evento.target.value === 'S') aoMudar(null);
-      else if (candidatos.length) aoMudar(montar(candidatos[0]));
-    }}>
-      <FormControlLabel value="S" control={<Radio size="small" disabled={!editavel} />} label={t('Sempre')} />
-      <FormControlLabel value="Q" control={<Radio size="small" disabled={!editavel || !candidatos.length} />} label={t('Somente quando…')} />
-    </RadioGroup>
-    {!candidatos.length && <p>{t('Para usar uma condição, o protocolo precisa de um campo Sim/Não, Lista ou Múltipla escolha.')}</p>}
-    {quando && <div className="formulario-novo-condicao-regra">
-      <TextField select size="small" label={t('Campo')} value={controlador ? regra.idVariavel : ''} disabled={!editavel} fullWidth
-        onChange={(evento) => { const campo = candidatos.find((item) => item.id === evento.target.value); if (campo) aoMudar(montar(campo)); }}>
-        {candidatos.map((campo) => <MenuItem key={campo.id} value={campo.id}>{campo.nome}</MenuItem>)}
-      </TextField>
-      {controlador && <div className="formulario-novo-condicao-linha">
-        <TextField select size="small" label={t('Condição')} value={regra.operador} disabled={!editavel}
-          onChange={(evento) => aoMudar(montar(controlador, evento.target.value, regra.valor))}>
-          {OPERADORES_CONDICAO[controlador.tipo].map(([codigo, rotulo]) => <MenuItem key={codigo} value={codigo}>{t(rotulo)}</MenuItem>)}
-        </TextField>
-        <TextField select size="small" label={t('Valor')} value={regra.valor} disabled={!editavel} fullWidth
-          onChange={(evento) => aoMudar(montar(controlador, regra.operador, evento.target.value))}>
-          {opcoesDoExemplo(controlador.tipo, controlador.definicao?.opcoes).map((opcao) => <MenuItem key={opcao.codigo} value={opcao.codigo}>{opcao.rotulo}</MenuItem>)}
-        </TextField>
-      </div>}
-      {!controlador && <Alert severity="warning">{t('O campo da condição não existe mais. Escolha outro.')}</Alert>}
-      <p>{t('Escondido, o campo não é exigido e o valor digitado é apagado ao gravar.')}</p>
-    </div>}
+    <EditorCondicao condicao={condicao} campos={candidatos} editavel={editavel} aoMudar={aoMudar} rotuloQuando="Somente quando…"
+      semCampos={t('Para usar uma condição, o formulário precisa de outro campo.')}
+      ajuda={<p>{t('Escondido, o campo não é exigido e o valor digitado é apagado ao gravar.')}</p>} />
   </div>;
 }
 

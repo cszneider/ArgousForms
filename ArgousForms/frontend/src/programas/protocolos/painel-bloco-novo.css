@@ -68,3 +68,12 @@
 .painel-bloco-codigo input[aria-invalid='true'] { border-color: #b42318; }
 .painel-bloco-codigo small { font-size: 11px; color: #8a9a93; }
 
+/* T50 (31/12): condição da regra de quem executa */
+.painel-bloco-condicao { align-self: flex-start; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: #fff2d6; color: #855600; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.painel-bloco-regra .painel-bloco-condicao-link { align-self: flex-start; padding: 2px 0 0; font-size: 12px; color: #096a54; }
+.painel-bloco-condicao-editor { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 8px; padding: 12px; border-radius: 8px; background: #f6f9f7; }
+.painel-bloco-condicao-editor > strong { font-size: 13px; }
+.painel-bloco-condicao-editor .condicao-regra-corpo { padding-left: 0; }
+.painel-bloco-condicao-editor .condicao-regra-linha { flex-wrap: wrap; }
+.painel-bloco-condicao-editor .condicao-regra-linha > :first-child { flex: 1 1 100%; }
+.painel-bloco-condicao-nota { font-size: 12px !important; }

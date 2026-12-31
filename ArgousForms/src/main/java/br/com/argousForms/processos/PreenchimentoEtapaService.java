@@ -67,6 +67,15 @@ public final class PreenchimentoEtapaService {
 		}
 	}
 
+	private int proximaPassagem( Conexao conexao, UUID idProcesso, UUID idProtocoloEtapa ) throws Exception {
+
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select coalesce(max(NR_PASSAGEM), 0) + 1 from Processos.PROCESSO_ETAPAS where ID_PROCESSO = ? and ID_PROTOCOLO_ETAPA = ?" ) ) {
+			consulta.setObject( 1, idProcesso );
+			consulta.setObject( 2, idProtocoloEtapa );
+			try ( ResultSet linha = consulta.executeQuery() ) { linha.next(); return linha.getInt( 1 ); }
+		}
+	}
+
 	public JSONObject consultar( AutenticacaoLocalService.Usuario usuario, UUID idEtapa ) throws Exception {
 
 		try ( Conexao conexao = PoolDeConexoes.getConexao() ) {
@@ -74,7 +83,9 @@ public final class PreenchimentoEtapaService {
 			boolean responsavel = usuario.idUsuario().toString().equals( etapa.optString( "responsavel" ) );
 			boolean disponivel = elegivel( conexao, usuario, etapa );
 			if( !responsavel && !disponivel ) throw new ArgousFormsApiException( 403, "ETAPA_SEM_ACESSO", "Esta etapa não está disponível para seu usuário." );
-			etapa.put( "podeAssumir", disponivel ).put( "podeEditar", responsavel && ( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) );
+			boolean emExecucao = "E".equals( etapa.getString( "situacaoProcesso" ) );
+			etapa.put( "podeAssumir", emExecucao && disponivel ).put( "podeEditar", emExecucao && responsavel && ( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) );
+			complementarMovimento( conexao, etapa, responsavel && emExecucao );
 			JSONArray assinaturas = new JSONArray();
 			String sql = "select a.ID_ASSINATURA, a.DS_ROTULO, a.TP_NIVEL, a.TP_CONFIRMACAO from Processos.PROTOCOLO_ETAPA_ASSINATURAS ea "
 				+ "join Processos.PROTOCOLO_DOCUMENTO_ASSINATURAS a on a.ID_ASSINATURA = ea.ID_ASSINATURA where ea.ID_PROTOCOLO_ETAPA = ? order by a.NR_ORDEM";
@@ -88,6 +99,49 @@ public final class PreenchimentoEtapaService {
 			etapa.put( "assinaturas", assinaturas );
 			if( assinaturas.length() > 0 ) etapa.put( "avisoAssinatura", AssinaturaProcessoService.AVISO ).put( "versaoAvisoAssinatura", AssinaturaProcessoService.VERSAO_AVISO );
 			return etapa;
+		}
+	}
+
+	private void complementarMovimento( Conexao conexao, JSONObject etapa, boolean responsavel ) throws Exception {
+
+		boolean aberta = !"F".equals( etapa.getString( "situacao" ) ) && !"D".equals( etapa.getString( "situacao" ) );
+		String sql = "select m.TP_MOVIMENTO, m.ID_PROCESSO_ETAPA_ORIGEM, origem.DS_TITULO, origem.TP_BLOCO, "
+			+ "coalesce(nullif(btrim(pessoa.DS_NOME_SOCIAL), ''), pessoa.DS_NOME_PESSOA), r.DS_OBSERVACOES, r.DT_FIM "
+			+ "from Processos.PROCESSO_ETAPA_ENCAMINHAMENTOS m "
+			+ "left join Processos.PROCESSO_ETAPAS anterior on anterior.ID_PROCESSO_ETAPA = m.ID_PROCESSO_ETAPA_ORIGEM "
+			+ "left join Processos.PROTOCOLOS_ETAPAS origem on origem.ID_PROTOCOLO_ETAPA = anterior.ID_PROTOCOLO_ETAPA "
+			+ "left join lateral (select h.ID_USUARIO_SISTEMA, h.DS_OBSERVACOES, h.DT_FIM from Processos.PROCESSO_ETAPA_RESPONSAVEIS h where h.ID_PROCESSO_ETAPA = m.ID_PROCESSO_ETAPA_ORIGEM and h.TP_FIM = 'V' order by h.DT_FIM desc limit 1) r on true "
+			+ "left join Cadastro.USUARIOS_SISTEMA u on u.ID_USUARIO_SISTEMA = r.ID_USUARIO_SISTEMA "
+			+ "left join Cadastro.PESSOAS pessoa on pessoa.ID_PESSOA = u.ID_PESSOA "
+			+ "where m.ID_PROCESSO_ETAPA = ? order by m.DT_INCLUSAO desc limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
+			consulta.setObject( 1, UUID.fromString( etapa.getString( "id" ) ) );
+			try ( ResultSet linha = consulta.executeQuery() ) {
+				if( !linha.next() ) return;
+				boolean primeira = linha.getObject( 2 ) == null;
+				boolean concentrador = "J".equals( linha.getString( 4 ) );
+				etapa.put( "primeiraEtapa", primeira );
+				etapa.put( "podeDevolver", responsavel && aberta && !concentrador );
+				etapa.put( "podeLiberar", responsavel && aberta );
+				etapa.put( "podeSuspender", responsavel && aberta );
+				if( !primeira && !concentrador ) etapa.put( "etapaAnterior", new JSONObject().put( "titulo", linha.getString( 3 ) ) );
+				if( "V".equals( linha.getString( 1 ) ) ) etapa.put( "devolucao", new JSONObject()
+					.put( "por", linha.getString( 5 ) == null ? JSONObject.NULL : linha.getString( 5 ) )
+					.put( "motivo", linha.getString( 6 ) == null ? "" : linha.getString( 6 ) )
+					.put( "data", linha.getTimestamp( 7 ) == null ? JSONObject.NULL : linha.getTimestamp( 7 ).toInstant().toString() ) );
+			}
+		}
+		String historico = "select coalesce(nullif(btrim(pessoa.DS_NOME_SOCIAL), ''), pessoa.DS_NOME_PESSOA) from Processos.PROCESSO_ETAPA_RESPONSAVEIS r "
+			+ "join Processos.PROCESSO_ETAPAS anterior on anterior.ID_PROCESSO_ETAPA = r.ID_PROCESSO_ETAPA "
+			+ "join Cadastro.USUARIOS_SISTEMA u on u.ID_USUARIO_SISTEMA = r.ID_USUARIO_SISTEMA "
+			+ "join Cadastro.PESSOAS pessoa on pessoa.ID_PESSOA = u.ID_PESSOA "
+			+ "where anterior.ID_PROCESSO = ? and anterior.ID_PROTOCOLO_ETAPA = ? and anterior.ID_PROCESSO_ETAPA <> ? "
+			+ "order by r.DT_INICIO desc limit 1";
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( historico ) ) {
+			consulta.setObject( 1, UUID.fromString( etapa.getString( "idProcesso" ) ) );
+			consulta.setObject( 2, UUID.fromString( etapa.getString( "idProtocoloEtapa" ) ) );
+			consulta.setObject( 3, UUID.fromString( etapa.getString( "id" ) ) );
+			try ( ResultSet linha = consulta.executeQuery() ) { if( linha.next() ) etapa.put( "executadaAntesPor", linha.getString( 1 ) ); }
 		}
 	}
 
@@ -138,6 +192,7 @@ public final class PreenchimentoEtapaService {
 			try {
 				bloquearEtapa( conexao, idEtapa );
 				JSONObject etapa = etapa( conexao, idEtapa );
+				exigirEmExecucao( etapa );
 				if( !usuario.idUsuario().toString().equals( etapa.optString( "responsavel" ) ) || !( "I".equals( etapa.getString( "situacao" ) ) || "P".equals( etapa.getString( "situacao" ) ) || "S".equals( etapa.getString( "situacao" ) ) ) ) {
 					throw new ArgousFormsApiException( 403, "ETAPA_SEM_EDICAO", "Esta etapa não está disponível para edição." );
 				}
@@ -226,6 +281,7 @@ public final class PreenchimentoEtapaService {
 			try {
 				bloquearEtapa( conexao, idEtapa );
 				JSONObject dados = etapa( conexao, idEtapa );
+				exigirEmExecucao( dados );
 				if( !elegivel( conexao, usuario, dados ) ) throw new ArgousFormsApiException( 409, "ETAPA_INDISPONIVEL", "A etapa já foi assumida ou você não é elegível." );
 
 				QtData agora = new QtData( Instant.now().toEpochMilli() );
@@ -280,6 +336,7 @@ public final class PreenchimentoEtapaService {
 			try {
 				bloquearEtapa( conexao, idEtapa );
 				JSONObject dados = etapa( conexao, idEtapa );
+				exigirEmExecucao( dados );
 				if( !"S".equals( dados.getString( "situacao" ) ) || !usuario.idUsuario().toString().equals( dados.optString( "responsavel" ) ) ) {
 					throw new ArgousFormsApiException( 409, "ETAPA_NAO_SALVA", "Salve a etapa completa antes de finalizá-la." );
 				}
@@ -322,11 +379,12 @@ public final class PreenchimentoEtapaService {
 						new NotificacoesService().processoConcluido( conexao, idProcesso, usuario.idUsuario() );
 					}
 				} else {
+					int numeroPassagem = proximaPassagem( conexao, idProcesso, idDestino );
 					ProcessoEtapa proxima = new ProcessoEtapa();
 					proxima.setIdProcessoEtapa( UUID.randomUUID() );
 					proxima.setIdProcesso( idProcesso );
 					proxima.setIdProtocoloEtapa( idDestino );
-					proxima.setNrPassagem( 1 );
+					proxima.setNrPassagem( numeroPassagem );
 					proxima.setTpSituacao( "D" );
 					proxima.setDtDisponibilizacao( agora );
 					new ProcessoEtapaNegocio( conexao, proxima ).insere();
@@ -338,10 +396,11 @@ public final class PreenchimentoEtapaService {
 					passagem.setIdEncaminhamento( UUID.fromString( dados.getString( "idEncaminhamento" ) ) );
 					passagem.setIdProtocoloEtapaDestino( idDestino );
 					passagem.setIdProcessoEtapa( proxima.getIdProcessoEtapa() );
-					passagem.setNrPassagemDestino( 1 );
+					passagem.setNrPassagemDestino( numeroPassagem );
 					passagem.setTpMovimento( "E" );
 					passagem.setDtInclusao( agora );
 					new ProcessoEtapaEncaminhamentoNegocio( conexao, passagem ).insere();
+					new DirecionamentoEtapaService().fotografar( conexao, idProcesso, idDestino, passagem.getIdProcessoEtapaEncaminhamento() );
 					new NotificacoesService().etapaDisponivel( conexao, idProcesso, proxima.getIdProcessoEtapa(), idDestino,
 						UUID.fromString( dados.getString( "idVersao" ) ), usuario.idUsuario(), tituloDestino( conexao, idDestino ) );
 					processo.setTpSituacao( "E" );
@@ -504,6 +563,7 @@ public final class PreenchimentoEtapaService {
 			try {
 				bloquearEtapa( conexao, idEtapa );
 				JSONObject dados = etapa( conexao, idEtapa );
+				exigirEmExecucao( dados );
 				if( !usuario.idUsuario().toString().equals( dados.optString( "responsavel" ) ) || !( "I".equals( dados.getString( "situacao" ) ) || "P".equals( dados.getString( "situacao" ) ) || "S".equals( dados.getString( "situacao" ) ) ) ) {
 					throw new ArgousFormsApiException( 403, "ETAPA_SEM_ACESSO", "Assuma a etapa antes de salvar seu formulário." );
 				}
@@ -546,14 +606,17 @@ public final class PreenchimentoEtapaService {
 				Map<String, String> tiposParaCondicoes = new HashMap<>();
 				for( JSONObject campo : campos.values() ) {
 					String id = campo.getString( "id" );
-					valoresParaCondicoes.put( id, valoresEfetivos.has( id ) ? valoresEfetivos.opt( id ) : campo.opt( "valor" ) );
+					Object valor = valoresEfetivos.has( id ) ? valoresEfetivos.opt( id ) : campo.opt( "valor" );
+					if( !valoresEfetivos.has( id ) && "V".equals( campo.optString( "tipo" ) ) && valor != null && !JSONObject.NULL.equals( valor ) )
+						valor = new JSONObject().put( "moeda", campo.optString( "moeda" ) ).put( "valor", valor );
+					valoresParaCondicoes.put( id, valor );
 					tiposParaCondicoes.put( id, campo.getString( "tipo" ) );
 				}
 				carregarOutrosValoresDeCondicao( conexao, UUID.fromString( dados.getString( "idProcesso" ) ), campos, valoresParaCondicoes, tiposParaCondicoes );
 				Set<String> ocultos = new HashSet<>();
 				for( JSONObject campo : campos.values() ) {
 					JSONObject condicao = campo.optJSONObject( "condicao" );
-					if( condicao == null || CondicaoCampoFormulario.visivel( condicao, valoresParaCondicoes, tiposParaCondicoes ) ) continue;
+					if( condicao == null || CondicaoCampoFormulario.visivel( condicao, valoresParaCondicoes, tiposParaCondicoes, ZoneId.of( dados.getString( "fusoHorario" ) ) ) ) continue;
 					String id = campo.getString( "id" );
 					Object vazio = "C".equals( campo.getString( "tipo" ) ) ? new JSONArray() : JSONObject.NULL;
 					ocultos.add( id );
@@ -645,7 +708,8 @@ public final class PreenchimentoEtapaService {
 			}
 		}
 		if( referencias.isEmpty() ) return;
-		String sql = "select x.TP_DADO, v.VL_BOOLEANO, v.CD_OPCAO, a.ID_PROCESSO_ETAPA "
+		String sql = "select x.TP_DADO, v.VL_BOOLEANO, v.CD_OPCAO, a.ID_PROCESSO_ETAPA, "
+			+ "v.VL_TEXTO, v.VL_INTEIRO, v.VL_DECIMAL, v.CD_MOEDA, v.CD_VALOR_MONETARIO, v.VL_DATA, v.VL_HORA, v.VL_DATA_HORA "
 			+ "from Processos.PROTOCOLO_VARIAVEIS x "
 			+ "left join Processos.PROCESSO_VARIAVEIS_ATUAIS a on a.ID_VARIAVEL = x.ID_VARIAVEL and a.ID_PROCESSO = ? "
 			+ "left join Processos.PROCESSO_VARIAVEL_VALORES v on v.ID_PROCESSO_ETAPA = a.ID_PROCESSO_ETAPA and v.ID_VARIAVEL = x.ID_VARIAVEL "
@@ -662,6 +726,14 @@ public final class PreenchimentoEtapaService {
 						case "B" -> linha.getObject( 2 );
 						case "O" -> linha.getString( 3 );
 						case "C" -> opcoesDaVariavel( conexao, linha.getObject( 4, UUID.class ), id );
+						case "S" -> linha.getString( 5 );
+						case "I" -> linha.getObject( 6 );
+						case "R" -> linha.getObject( 7 );
+						case "M" -> linha.getString( 8 );
+						case "V" -> linha.getObject( 9 ) == null ? null : new JSONObject().put( "moeda", linha.getString( 8 ) ).put( "valor", linha.getObject( 9 ) );
+						case "D" -> linha.getObject( 10 );
+						case "H" -> linha.getObject( 11, OffsetTime.class );
+						case "T" -> linha.getObject( 12, OffsetDateTime.class );
 						default -> null;
 					};
 					valores.put( id.toString(), valor );
@@ -734,7 +806,7 @@ public final class PreenchimentoEtapaService {
 
 	private JSONObject etapa( Conexao conexao, UUID idEtapa ) throws Exception {
 
-		String sql = "select e.ID_PROCESSO, e.ID_PROTOCOLO_ETAPA, e.ID_USUARIO_RESPONSAVEL, e.TP_SITUACAO, pe.DS_TITULO, pe.ID_FORMULARIO, pe.CD_ETAPA, p.ID_PROTOCOLO_VERSAO, p.DT_INICIO "
+		String sql = "select e.ID_PROCESSO, e.ID_PROTOCOLO_ETAPA, e.ID_USUARIO_RESPONSAVEL, e.TP_SITUACAO, pe.DS_TITULO, pe.ID_FORMULARIO, pe.CD_ETAPA, p.ID_PROTOCOLO_VERSAO, p.DT_INICIO, p.TP_SITUACAO as TP_SITUACAO_PROCESSO "
 			+ "from Processos.PROCESSO_ETAPAS e join Processos.PROTOCOLOS_ETAPAS pe on pe.ID_PROTOCOLO_ETAPA = e.ID_PROTOCOLO_ETAPA "
 			+ "join Processos.PROCESSOS p on p.ID_PROCESSO = e.ID_PROCESSO where e.ID_PROCESSO_ETAPA = ?";
 		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( sql ) ) {
@@ -744,7 +816,7 @@ public final class PreenchimentoEtapaService {
 				JSONObject dados = new JSONObject().put( "id", idEtapa.toString() ).put( "idProcesso", linha.getString( "ID_PROCESSO" ) )
 					.put( "idProtocoloEtapa", linha.getString( "ID_PROTOCOLO_ETAPA" ) ).put( "titulo", linha.getString( "DS_TITULO" ) ).put( "codigoEtapa", linha.getString( "CD_ETAPA" ) )
 					.put( "responsavel", linha.getString( "ID_USUARIO_RESPONSAVEL" ) == null ? "" : linha.getString( "ID_USUARIO_RESPONSAVEL" ) )
-					.put( "situacao", linha.getString( "TP_SITUACAO" ) ).put( "idVersao", linha.getString( "ID_PROTOCOLO_VERSAO" ) )
+					.put( "situacao", linha.getString( "TP_SITUACAO" ) ).put( "situacaoProcesso", linha.getString( "TP_SITUACAO_PROCESSO" ) ).put( "idVersao", linha.getString( "ID_PROTOCOLO_VERSAO" ) )
 					.put( "dataInicioProcesso", linha.getTimestamp( "DT_INICIO" ).toInstant().toString() );
 				UUID idFormulario = linha.getObject( "ID_FORMULARIO", UUID.class );
 				UUID idVersao = linha.getObject( "ID_PROTOCOLO_VERSAO", UUID.class );
@@ -963,17 +1035,29 @@ public final class PreenchimentoEtapaService {
 
 	private void bloquearEtapa( Conexao conexao, UUID idEtapa ) throws Exception {
 
-		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROCESSO_ETAPA from Processos.PROCESSO_ETAPAS where ID_PROCESSO_ETAPA = ? for update" ) ) {
+		UUID idProcesso;
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select ID_PROCESSO from Processos.PROCESSO_ETAPAS where ID_PROCESSO_ETAPA = ? for update" ) ) {
 			consulta.setObject( 1, idEtapa );
 			try ( ResultSet linha = consulta.executeQuery() ) {
 				if( !linha.next() ) throw new ArgousFormsApiException( 404, "ETAPA_NAO_ENCONTRADA", "Etapa não encontrada." );
+				idProcesso = linha.getObject( 1, UUID.class );
 			}
 		}
+		try ( PreparedStatement consulta = conexao.getConnection().prepareStatement( "select 1 from Processos.PROCESSOS where ID_PROCESSO = ? for update" ) ) {
+			consulta.setObject( 1, idProcesso );
+			try ( ResultSet linha = consulta.executeQuery() ) { linha.next(); }
+		}
+	}
+
+	private void exigirEmExecucao( JSONObject etapa ) throws Exception {
+
+		if( "S".equals( etapa.getString( "situacaoProcesso" ) ) ) throw new ArgousFormsApiException( 409, "PROCESSO_SUSPENSO", "O processo está suspenso. Aguarde a decisão do gestor." );
+		if( !"E".equals( etapa.getString( "situacaoProcesso" ) ) ) throw new ArgousFormsApiException( 409, "PROCESSO_ENCERRADO", "O processo não está em execução." );
 	}
 
 	private boolean elegivel( Conexao conexao, AutenticacaoLocalService.Usuario usuario, JSONObject etapa ) throws Exception {
 
 		if( !"D".equals( etapa.getString( "situacao" ) ) || !etapa.getString( "responsavel" ).isEmpty() ) return false;
-		return processos.elegivelEtapa( conexao, UUID.fromString( etapa.getString( "idProtocoloEtapa" ) ), usuario.idUsuario() );
+		return processos.elegivelEtapa( conexao, UUID.fromString( etapa.getString( "id" ) ), usuario.idUsuario() );
 	}
 }

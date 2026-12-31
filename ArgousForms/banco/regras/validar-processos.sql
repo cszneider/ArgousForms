@@ -82,6 +82,29 @@ BEGIN
             END IF;
         END LOOP;
 
+        -- M-19: direcionamento — condição válida e campo preenchido obrigatoriamente numa etapa que vem antes
+        -- em todos os caminhos (campo obrigatório, que a etapa preenche e que não depende de outra condição).
+        FOR no_fluxo IN SELECT d.ID_PROTOCOLO_ETAPA, d.JS_CONDICAO, e.DS_TITULO
+                          FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS d
+                          JOIN Processos.PROTOCOLOS_ETAPAS e ON e.ID_PROTOCOLO_ETAPA = d.ID_PROTOCOLO_ETAPA
+                         WHERE e.ID_PROTOCOLO_VERSAO = NEW.ID_PROTOCOLO_VERSAO AND d.JS_CONDICAO IS NOT NULL LOOP
+            sem_fim := Processos.erro_condicao(NEW.ID_PROTOCOLO_VERSAO, NULL, no_fluxo.JS_CONDICAO);
+            IF sem_fim IS NOT NULL THEN
+                RAISE EXCEPTION 'Direcionamento da etapa "%": %', no_fluxo.DS_TITULO, sem_fim;
+            END IF;
+            SELECT string_agg(DISTINCT v.CD_VARIAVEL, ', ') INTO sem_fim
+              FROM jsonb_array_elements(no_fluxo.JS_CONDICAO -> 'regras') r
+              JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_VARIAVEL = (r ->> 'idVariavel')::uuid
+             WHERE NOT EXISTS (
+                   SELECT 1 FROM Processos.PROTOCOLOS_ETAPAS antes
+                     JOIN Processos.FORMULARIO_VARIAVEIS fv ON fv.ID_FORMULARIO = antes.ID_FORMULARIO
+                    WHERE antes.ID_PROTOCOLO_ETAPA = ANY (Processos.etapas_sempre_antes(NEW.ID_PROTOCOLO_VERSAO, no_fluxo.ID_PROTOCOLO_ETAPA, NEW.ID_ETAPA_INICIAL))
+                      AND fv.ID_VARIAVEL = v.ID_VARIAVEL AND fv.TP_ACESSO = 'E' AND fv.SN_OBRIGATORIA AND fv.JS_CONDICAO IS NULL);
+            IF sem_fim IS NOT NULL THEN
+                RAISE EXCEPTION 'O direcionamento da etapa "%" depende de campo que não é preenchido obrigatoriamente numa etapa anterior em todos os caminhos: %.', no_fluxo.DS_TITULO, sem_fim;
+            END IF;
+        END LOOP;
+
         -- M-18: cada assinatura prevista nos documentos da versão é dada por exatamente uma etapa da versão;
         -- e as etapas só assinam assinaturas dos documentos selecionados na versão.
         SELECT string_agg(a.DS_ROTULO, ', ' ORDER BY a.DS_ROTULO) INTO sem_fim
@@ -472,6 +495,7 @@ FOR EACH ROW EXECUTE FUNCTION Processos.validar_regra_participacao();
 CREATE OR REPLACE FUNCTION Processos.validar_referencia_destinatario() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     versao uuid;
+    erro text;
 BEGIN
     IF NEW.TP_REFERENCIA <> 'E' AND NEW.ID_ETAPA_REFERENCIA IS NOT NULL THEN
         RAISE EXCEPTION 'Etapa de referência só se usa na regra "quem executou a etapa".';
@@ -505,12 +529,94 @@ BEGIN
             RAISE EXCEPTION 'A etapa de referência precisa ser uma etapa de execução da mesma versão do Protocolo.';
         END IF;
     END IF;
+    -- M-19: direcionamento (condição da regra).
+    IF NEW.JS_CONDICAO IS NOT NULL THEN
+        SELECT ID_PROTOCOLO_VERSAO INTO versao FROM Processos.PROTOCOLOS_ETAPAS WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA;
+        erro := Processos.erro_condicao(versao, NULL, NEW.JS_CONDICAO);
+        IF erro IS NOT NULL THEN RAISE EXCEPTION '%', erro; END IF;
+    END IF;
     RETURN NEW;
 END;
 $$;
 DROP TRIGGER IF EXISTS trg_destinatario_referencia ON Processos.PROTOCOLO_ETAPA_DESTINATARIOS;
 CREATE TRIGGER trg_destinatario_referencia BEFORE INSERT OR UPDATE ON Processos.PROTOCOLO_ETAPA_DESTINATARIOS
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_referencia_destinatario();
+
+-- M-19 Etapas que vêm antes em todos os caminhos ----------------------------------------------------------
+-- Dominadores no grafo do fluxo, a partir da etapa inicial: etapas (e concentradores) por onde todo caminho do Início
+-- até "alvo" passa, sem incluir o próprio alvo. Alvo inalcançável: lista vazia. etapa_inicial: a do Início
+-- (informada na publicação, quando a linha da versão ainda está sendo gravada); nula: lida da versão.
+CREATE OR REPLACE FUNCTION Processos.etapas_sempre_antes(versao uuid, alvo uuid, etapa_inicial uuid DEFAULT NULL) RETURNS uuid[] LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    inicio uuid;
+    nos uuid[];
+    arestas uuid[][];
+    dom jsonb := '{}'::jsonb;
+    mudou boolean := true;
+    voltas integer := 0;
+    no uuid;
+    novo text[];
+    anterior text[];
+    pred uuid;
+    primeiro boolean;
+BEGIN
+    inicio := etapa_inicial;
+    IF inicio IS NULL THEN
+        SELECT ID_ETAPA_INICIAL INTO inicio FROM Processos.PROTOCOLO_VERSOES WHERE ID_PROTOCOLO_VERSAO = versao;
+    END IF;
+    IF inicio IS NULL THEN RETURN ARRAY[]::uuid[]; END IF;
+    WITH RECURSIVE cadeia AS (
+            SELECT etapa.ID_PROTOCOLO_ETAPA AS origem, etapa.ID_ENCAMINHAMENTO AS enc
+              FROM Processos.PROTOCOLOS_ETAPAS etapa
+             WHERE etapa.ID_PROTOCOLO_VERSAO = versao AND etapa.ID_ENCAMINHAMENTO IS NOT NULL
+            UNION
+            SELECT c.origem, x.ID_PROXIMO_ENCAMINHAMENTO
+              FROM cadeia c JOIN Processos.ENCAMINHAMENTOS x ON x.ID_ENCAMINHAMENTO = c.enc
+             WHERE x.ID_PROXIMO_ENCAMINHAMENTO IS NOT NULL),
+         ligacoes AS (
+            SELECT DISTINCT c.origem, x.ID_PROXIMA_ETAPA AS destino
+              FROM cadeia c JOIN Processos.ENCAMINHAMENTOS x ON x.ID_ENCAMINHAMENTO = c.enc
+             WHERE x.ID_PROXIMA_ETAPA IS NOT NULL),
+         alcancadas AS (
+            SELECT inicio AS id
+            UNION
+            SELECT l.destino FROM alcancadas a JOIN ligacoes l ON l.origem = a.id)
+    SELECT (SELECT array_agg(id) FROM alcancadas),
+           (SELECT array_agg(ARRAY[l.origem, l.destino]) FROM ligacoes l WHERE l.origem IN (SELECT id FROM alcancadas))
+      INTO nos, arestas;
+    IF NOT alvo = ANY (nos) THEN RETURN ARRAY[]::uuid[]; END IF;
+    -- Início: só ele; os demais começam com todos os nós.
+    FOREACH no IN ARRAY nos LOOP
+        dom := dom || jsonb_build_object(no::text,
+                 CASE WHEN no = inicio THEN to_jsonb(ARRAY[no::text]) ELSE to_jsonb(nos::text[]) END);
+    END LOOP;
+    WHILE mudou LOOP
+        mudou := false;
+        voltas := voltas + 1;
+        IF voltas > 1000 THEN RAISE EXCEPTION 'Fluxo grande demais para calcular as etapas anteriores.'; END IF;
+        FOREACH no IN ARRAY nos LOOP
+            CONTINUE WHEN no = inicio;
+            novo := NULL;
+            primeiro := true;
+            FOR pred IN SELECT DISTINCT arestas[i][1] FROM generate_subscripts(arestas, 1) i WHERE arestas[i][2] = no LOOP
+                IF primeiro THEN
+                    novo := ARRAY(SELECT jsonb_array_elements_text(dom -> pred::text));
+                    primeiro := false;
+                ELSE
+                    novo := ARRAY(SELECT x FROM unnest(novo) x WHERE x IN (SELECT jsonb_array_elements_text(dom -> pred::text)));
+                END IF;
+            END LOOP;
+            novo := ARRAY(SELECT DISTINCT x FROM unnest(COALESCE(novo, ARRAY[]::text[]) || no::text) x ORDER BY x);
+            anterior := ARRAY(SELECT x FROM jsonb_array_elements_text(dom -> no::text) x ORDER BY x);
+            IF novo IS DISTINCT FROM anterior THEN
+                dom := jsonb_set(dom, ARRAY[no::text], to_jsonb(novo));
+                mudou := true;
+            END IF;
+        END LOOP;
+    END LOOP;
+    RETURN ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(dom -> alvo::text) x WHERE x <> alvo::text);
+END;
+$$;
 
 -- A etapa executada e o documento gerado precisam pertencer à versão do Processo.
 CREATE OR REPLACE FUNCTION Processos.validar_processo_protocolo() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -923,8 +1029,16 @@ FOR EACH ROW EXECUTE FUNCTION Processos.definir_limite_etapa();
 
 -- M-05: prazo do substituto = DT_LIMITE + o mesmo prazo da etapa. Sempre calculado pelo banco
 -- (valor informado é ignorado); nulo sem prazo ou sem regra de substituto na etapa.
+-- M-19 (31/12): exceção da prorrogação. No UPDATE, se DT_LIMITE e DT_LIMITE_SUBSTITUTO andam exatamente
+-- o mesmo intervalo (comparado em milissegundos, precisão do Java), o valor informado é mantido.
 CREATE OR REPLACE FUNCTION Processos.definir_limite_substituto() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.DT_LIMITE IS NOT NULL AND OLD.DT_LIMITE_SUBSTITUTO IS NOT NULL
+       AND NEW.DT_LIMITE IS NOT NULL AND NEW.DT_LIMITE_SUBSTITUTO IS NOT NULL
+       AND date_trunc('milliseconds', NEW.DT_LIMITE) - date_trunc('milliseconds', OLD.DT_LIMITE)
+         = date_trunc('milliseconds', NEW.DT_LIMITE_SUBSTITUTO) - date_trunc('milliseconds', OLD.DT_LIMITE_SUBSTITUTO) THEN
+        RETURN NEW;
+    END IF;
     NEW.DT_LIMITE_SUBSTITUTO := NULL;
     IF NEW.DT_LIMITE IS NOT NULL AND EXISTS (SELECT 1 FROM Processos.PROTOCOLO_ETAPA_DESTINATARIOS
                                               WHERE ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA AND TP_PAPEL = 'S') THEN
@@ -1043,7 +1157,9 @@ CREATE TRIGGER trg_definir_codigo_etapa BEFORE INSERT ON Processos.PROTOCOLOS_ET
 FOR EACH ROW EXECUTE FUNCTION Processos.definir_codigo_etapa();
 
 -- a) Validação da condição (usada no campo e na publicação).
-CREATE OR REPLACE FUNCTION Processos.erro_condicao_campo(formulario uuid, campo uuid, condicao jsonb) RETURNS text LANGUAGE plpgsql STABLE AS $$
+-- M-18/M-19: avaliador único da condição (formulário e direcionamento).
+-- campo: o próprio campo (condição do formulário), para recusar a autorreferência; nulo no direcionamento.
+CREATE OR REPLACE FUNCTION Processos.erro_condicao(versao uuid, campo uuid, condicao jsonb) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE
     regra jsonb;
     alvo uuid;
@@ -1055,7 +1171,7 @@ BEGIN
     IF condicao IS NULL THEN RETURN NULL; END IF;
     IF jsonb_typeof(condicao) <> 'object' OR COALESCE(condicao ->> 'modo', '') NOT IN ('T', 'Q')
        OR jsonb_typeof(condicao -> 'regras') IS DISTINCT FROM 'array' OR jsonb_array_length(condicao -> 'regras') = 0 THEN
-        RETURN 'Condição do campo mal formada: esperado {"modo":"T|Q","regras":[...]} com ao menos uma regra.';
+        RETURN 'Condição mal formada: esperado {"modo":"T|Q","regras":[...]} com ao menos uma regra.';
     END IF;
     FOR regra IN SELECT r FROM jsonb_array_elements(condicao -> 'regras') r LOOP
         IF jsonb_typeof(regra) <> 'object'
@@ -1067,29 +1183,69 @@ BEGIN
         valor := COALESCE(regra ->> 'valor', '');
         IF alvo = campo THEN RETURN 'A condição não pode depender do próprio campo.'; END IF;
         SELECT v.TP_DADO, vv.JS_DEFINICAO INTO tipo, definicao
-          FROM Processos.FORMULARIOS f
-          JOIN Processos.PROTOCOLO_VERSAO_VARIAVEIS x ON x.ID_PROTOCOLO_VERSAO = f.ID_PROTOCOLO_VERSAO AND x.ID_VARIAVEL = alvo
-          JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_VARIAVEL = alvo
-          JOIN Processos.PROTOCOLO_VARIAVEL_VERSOES vv ON vv.ID_VARIAVEL = alvo AND vv.NR_VERSAO = x.NR_VERSAO
-         WHERE f.ID_FORMULARIO = formulario;
+          FROM Processos.PROTOCOLO_VERSAO_VARIAVEIS x
+          JOIN Processos.PROTOCOLO_VARIAVEIS v ON v.ID_VARIAVEL = x.ID_VARIAVEL
+          JOIN Processos.PROTOCOLO_VARIAVEL_VERSOES vv ON vv.ID_VARIAVEL = x.ID_VARIAVEL AND vv.NR_VERSAO = x.NR_VERSAO
+         WHERE x.ID_PROTOCOLO_VERSAO = versao AND x.ID_VARIAVEL = alvo;
         IF NOT FOUND THEN RETURN 'A condição usa um campo que não está nesta versão do Protocolo.'; END IF;
-        IF tipo NOT IN ('B', 'O', 'C') THEN
-            RETURN 'A condição só usa campos Sim/Não, Lista ou Múltipla escolha.';
+        -- Operadores por tipo: = (E) e != (N) em todos, menos Múltipla escolha; contém (C) só em Múltipla escolha;
+        -- > >= < <= nos tipos que têm ordem (número, valor monetário, data, hora, data e hora).
+        IF tipo = 'C' THEN
+            IF operador <> 'C' THEN RETURN 'Em Múltipla escolha o operador da condição é C (contém).'; END IF;
+        ELSIF tipo IN ('I', 'R', 'V', 'D', 'H', 'T') THEN
+            IF operador NOT IN ('E', 'N', '>', '>=', '<', '<=') THEN
+                RETURN 'Operador da condição não serve para o tipo do campo (use E, N, >, >=, < ou <=).';
+            END IF;
+        ELSIF operador NOT IN ('E', 'N') THEN
+            RETURN 'Operador da condição não serve para o tipo do campo (Texto, Moeda, Sim/Não e Lista: E ou N).';
         END IF;
-        IF (tipo IN ('B', 'O') AND operador NOT IN ('E', 'N')) OR (tipo = 'C' AND operador <> 'C') THEN
-            RETURN 'Operador da condição não serve para o tipo do campo (Sim/Não e Lista: E ou N; Múltipla escolha: C).';
-        END IF;
+        -- Valor no formato do tipo.
         IF tipo = 'B' AND valor NOT IN ('S', 'N') THEN
             RETURN 'Em campo Sim/Não o valor da condição é S ou N.';
-        END IF;
-        IF tipo IN ('O', 'C') AND NOT EXISTS (
+        ELSIF tipo IN ('O', 'C') AND NOT EXISTS (
                SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(definicao -> 'opcoes') = 'array'
                                                        THEN definicao -> 'opcoes' ELSE '[]'::jsonb END) o
                 WHERE o ->> 'codigo' = valor) THEN
             RETURN format('A opção "%s" não existe no campo da condição.', valor);
+        ELSIF tipo = 'S' AND BTRIM(valor) = '' THEN
+            RETURN 'Informe o texto da condição.';
+        ELSIF tipo = 'M' AND valor !~ '^[A-Z]{3}$' THEN
+            RETURN 'Em campo Moeda o valor da condição é o código de 3 letras (ex.: BRL).';
+        ELSIF tipo = 'I' AND valor !~ '^-?[0-9]{1,18}$' THEN
+            RETURN 'Em campo Inteiro o valor da condição é um número inteiro.';
+        ELSIF tipo IN ('R', 'V') AND valor !~ '^-?[0-9]{1,24}(\.[0-9]{1,6})?$' THEN
+            RETURN 'Em campo numérico o valor da condição é um número com ponto decimal (ex.: 10000.50).';
+        ELSIF tipo = 'V' AND COALESCE(regra ->> 'moeda', '') !~ '^[A-Z]{3}$' THEN
+            RETURN 'Em Valor monetário a condição informa também a moeda (ex.: "moeda":"BRL").';
+        ELSIF tipo = 'D' AND (valor !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' OR NOT Processos.texto_e_data(valor, 'date')) THEN
+            RETURN 'Em campo Data o valor da condição é AAAA-MM-DD.';
+        ELSIF tipo = 'H' AND (valor !~ '^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$' OR NOT Processos.texto_e_data(valor, 'time')) THEN
+            RETURN 'Em campo Hora o valor da condição é HH:MM ou HH:MM:SS.';
+        ELSIF tipo = 'T' AND (valor !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' OR NOT Processos.texto_e_data(valor, 'timestamptz')) THEN
+            RETURN 'Em campo Data e hora o valor da condição é AAAA-MM-DDTHH:MM (com fuso, se quiser).';
         END IF;
     END LOOP;
     RETURN NULL;
+END;
+$$;
+
+-- Apoio: o texto converte para o tipo indicado (date, time ou timestamptz)?
+CREATE OR REPLACE FUNCTION Processos.texto_e_data(valor text, tipo text) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    IF tipo = 'date' THEN PERFORM valor::date;
+    ELSIF tipo = 'time' THEN PERFORM valor::time;
+    ELSE PERFORM valor::timestamptz;
+    END IF;
+    RETURN true;
+EXCEPTION WHEN others THEN
+    RETURN false;
+END;
+$$;
+
+-- Condição do campo do formulário: mesma regra, com a versão do formulário (mantém a assinatura usada pelo back).
+CREATE OR REPLACE FUNCTION Processos.erro_condicao_campo(formulario uuid, campo uuid, condicao jsonb) RETURNS text LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN Processos.erro_condicao((SELECT ID_PROTOCOLO_VERSAO FROM Processos.FORMULARIOS WHERE ID_FORMULARIO = formulario), campo, condicao);
 END;
 $$;
 
@@ -1187,5 +1343,85 @@ $$;
 DROP TRIGGER IF EXISTS trg_validar_processo_assinatura ON Processos.PROCESSO_ASSINATURAS;
 CREATE TRIGGER trg_validar_processo_assinatura BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROCESSO_ASSINATURAS
 FOR EACH ROW EXECUTE FUNCTION Processos.validar_processo_assinatura();
+
+-- M-19: suspensão do processo por quem executa uma etapa; desfecho pelo gestor.
+CREATE OR REPLACE FUNCTION Processos.validar_suspensao() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    processo record;
+BEGIN
+    IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'Suspensão não pode ser excluída.'; END IF;
+    SELECT * INTO processo FROM Processos.PROCESSOS WHERE ID_PROCESSO = NEW.ID_PROCESSO;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.TP_DESFECHO IS NOT NULL THEN RAISE EXCEPTION 'A suspensão nasce aberta; o desfecho é do gestor.'; END IF;
+        IF processo.TP_SITUACAO <> 'E' THEN RAISE EXCEPTION 'Só um processo em execução pode ser suspenso.'; END IF;
+        IF NOT EXISTS (SELECT 1 FROM Processos.PROCESSO_ETAPAS e
+                        WHERE e.ID_PROCESSO_ETAPA = NEW.ID_PROCESSO_ETAPA AND e.ID_PROCESSO = NEW.ID_PROCESSO
+                          AND e.DT_FINALIZACAO IS NULL AND e.ID_USUARIO_RESPONSAVEL = NEW.ID_USUARIO_SUSPENDEU) THEN
+            RAISE EXCEPTION 'Só quem executa uma etapa aberta do processo (assumiu e não concluiu) pode suspendê-lo.';
+        END IF;
+        NEW.DT_SUSPENSAO := date_trunc('milliseconds', CURRENT_TIMESTAMP); -- precisão do Java (31/12)
+        RETURN NEW;
+    END IF;
+    -- UPDATE: só o fechamento, uma vez.
+    IF OLD.TP_DESFECHO IS NOT NULL THEN RAISE EXCEPTION 'Suspensão encerrada é imutável.'; END IF;
+    IF (NEW.ID_SUSPENSAO, NEW.ID_PROCESSO, NEW.ID_PROCESSO_ETAPA, NEW.ID_USUARIO_SUSPENDEU, NEW.DS_MOTIVO, NEW.DT_SUSPENSAO)
+       IS DISTINCT FROM (OLD.ID_SUSPENSAO, OLD.ID_PROCESSO, OLD.ID_PROCESSO_ETAPA, OLD.ID_USUARIO_SUSPENDEU, OLD.DS_MOTIVO, OLD.DT_SUSPENSAO) THEN
+        RAISE EXCEPTION 'Na suspensão só o desfecho pode ser gravado.';
+    END IF;
+    IF NEW.TP_DESFECHO IS NULL THEN RETURN NEW; END IF;
+    IF NEW.ID_USUARIO_GESTOR IS DISTINCT FROM processo.ID_USUARIO_GESTOR THEN
+        RAISE EXCEPTION 'O desfecho da suspensão é do gestor do processo.';
+    END IF;
+    IF NEW.TP_DESFECHO = 'V' AND NOT EXISTS (
+           SELECT 1 FROM Processos.PROCESSO_ETAPAS e
+            WHERE e.ID_PROCESSO = NEW.ID_PROCESSO AND e.ID_PROTOCOLO_ETAPA = NEW.ID_PROTOCOLO_ETAPA_RETORNO AND e.DT_FINALIZACAO IS NOT NULL) THEN
+        RAISE EXCEPTION 'O processo só pode retornar a uma etapa que ele já percorreu.';
+    END IF;
+    NEW.DT_DESFECHO := date_trunc('milliseconds', CURRENT_TIMESTAMP); -- precisão do Java (31/12)
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_suspensao ON Processos.PROCESSO_SUSPENSOES;
+CREATE TRIGGER trg_validar_suspensao BEFORE INSERT OR UPDATE OR DELETE ON Processos.PROCESSO_SUSPENSOES
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_suspensao();
+
+-- Situação do processo acompanha a suspensão (depois de gravada, para a regra abaixo enxergar a linha).
+CREATE OR REPLACE FUNCTION Processos.aplicar_suspensao() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        UPDATE Processos.PROCESSOS SET TP_SITUACAO = 'S' WHERE ID_PROCESSO = NEW.ID_PROCESSO;
+    ELSIF OLD.TP_DESFECHO IS NULL AND NEW.TP_DESFECHO IN ('R', 'V') THEN
+        UPDATE Processos.PROCESSOS SET TP_SITUACAO = 'E' WHERE ID_PROCESSO = NEW.ID_PROCESSO;
+    ELSIF OLD.TP_DESFECHO IS NULL AND NEW.TP_DESFECHO = 'C' THEN
+        UPDATE Processos.PROCESSOS SET TP_SITUACAO = 'C', TP_RESULTADO = 'C', DS_RESULTADO = NEW.DS_MOTIVO_DESFECHO,
+               DT_ENCERRAMENTO = NEW.DT_DESFECHO
+         WHERE ID_PROCESSO = NEW.ID_PROCESSO;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_aplicar_suspensao ON Processos.PROCESSO_SUSPENSOES;
+CREATE TRIGGER trg_aplicar_suspensao AFTER INSERT OR UPDATE ON Processos.PROCESSO_SUSPENSOES
+FOR EACH ROW EXECUTE FUNCTION Processos.aplicar_suspensao();
+
+-- O processo só entra em S com suspensão aberta e só sai de S quando ela é fechada.
+CREATE OR REPLACE FUNCTION Processos.validar_situacao_suspensao() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    aberta boolean;
+BEGIN
+    IF (NEW.TP_SITUACAO = 'S') IS NOT DISTINCT FROM (OLD.TP_SITUACAO = 'S') THEN RETURN NEW; END IF;
+    aberta := EXISTS (SELECT 1 FROM Processos.PROCESSO_SUSPENSOES WHERE ID_PROCESSO = NEW.ID_PROCESSO AND TP_DESFECHO IS NULL);
+    IF NEW.TP_SITUACAO = 'S' AND NOT aberta THEN
+        RAISE EXCEPTION 'Para suspender o processo, registre a suspensão (com motivo).';
+    END IF;
+    IF OLD.TP_SITUACAO = 'S' AND aberta THEN
+        RAISE EXCEPTION 'Processo suspenso: o gestor precisa retomar, retornar ou cancelar pela suspensão.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_validar_situacao_suspensao ON Processos.PROCESSOS;
+CREATE TRIGGER trg_validar_situacao_suspensao BEFORE UPDATE OF TP_SITUACAO ON Processos.PROCESSOS
+FOR EACH ROW EXECUTE FUNCTION Processos.validar_situacao_suspensao();
 
 COMMIT;

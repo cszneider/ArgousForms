@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -346,15 +347,19 @@ public final class DocumentoPdfProcessoService {
 				String fonte = linha.getString( "CD_FONTE" );
 				FontesAssinatura.exigir( fonte );
 				apresentacao.put( "_codigoFonteAssinatura", fonte );
-				StringBuilder valor = new StringBuilder( "rubrica".equals( apresentacao.optString( "forma", "extenso" ) ) ? linha.getString( "DS_RUBRICA" ) : linha.getString( "DS_EXTENSO" ) );
-				if( apresentacao.optBoolean( "data" ) ) {
-					String data = linha.getTimestamp( "DT_ASSINATURA" ).toInstant().atZone( java.time.ZoneOffset.UTC ).toLocalDate().toString();
-					valor.append( '\n' ).append( FormatoDataInstituicao.formatar( data, formatoData ) );
-				}
-				if( apresentacao.optBoolean( "nome" ) ) valor.append( '\n' ).append( linha.getString( "DS_NOME_ASSINANTE" ) );
-				return valor.toString();
+				LocalDate data = linha.getTimestamp( "DT_ASSINATURA" ).toInstant().atZone( java.time.ZoneOffset.UTC ).toLocalDate();
+				return montarValorAssinatura( linha.getString( "DS_EXTENSO" ), linha.getString( "DS_RUBRICA" ),
+					linha.getString( "DS_NOME_ASSINANTE" ), data, apresentacao, formatoData );
 			}
 		}
+	}
+
+	public static String montarValorAssinatura( String extenso, String rubrica, String nome, LocalDate data, JSONObject apresentacao, String formatoData ) throws Exception {
+
+		StringBuilder valor = new StringBuilder( "rubrica".equals( apresentacao.optString( "forma", "extenso" ) ) ? rubrica : extenso );
+		if( apresentacao.optBoolean( "data" ) ) valor.append( '\n' ).append( FormatoDataInstituicao.formatar( data.toString(), formatoData ) );
+		if( apresentacao.optBoolean( "nome" ) ) valor.append( '\n' ).append( nome );
+		return valor.toString();
 	}
 
 	private List<String> opcoesVariavel( Conexao conexao, UUID idEtapa, UUID idVariavel ) throws Exception {

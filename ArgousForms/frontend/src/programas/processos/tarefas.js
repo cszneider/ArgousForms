@@ -7,6 +7,7 @@ import { executar } from '../login/autenticacao.js';
 import { useI18n } from '../../components/i18n/i18n.js';
 import Processos from './processos.js';
 import './processos.css';
+import './acoes-etapa.css';
 
 const colunas = [['paraFazer', 'Para fazer'], ['paraAssumir', 'Para assumir'], ['acompanhando', 'Acompanhando'], ['concluidos', 'Concluídos']];
 
@@ -103,6 +104,10 @@ export default function Tarefas({ aoAbrirProcessos }) {
             return <article key={`${item.idProcesso}-${item.idEtapa || codigo}`} className="tarefas-cartao">
               <h3>{item.titulo}</h3><code className="tarefas-numero">{item.numero}</code>
               {item.etapa && <p>{t('Etapa')}: {item.etapa}</p>}
+              {/* T50: aparecem quando LISTAR_MINHAS_TAREFAS trouxer devolucao { por, motivo } e situacaoProcesso. */}
+              {item.situacaoProcesso === 'S' && <p><span className="tarefas-selo suspenso">{t('Processo suspenso')}</span></p>}
+              {item.devolucao && <p className="tarefas-devolucao"><span className="tarefas-selo devolvida">{t('Devolvida')}</span>
+                <span><b>{item.devolucao.por}</b>: {item.devolucao.motivo}</span></p>}
               {codigo !== 'concluidos' && <p>{contexto(item, t)}</p>}
               <div className="tarefas-cartao-rodape">
                 {codigo === 'concluidos' ? <span className={`tarefas-selo resultado-${item.resultado || 'C'}`}>{resultado}</span>

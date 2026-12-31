@@ -8,10 +8,11 @@ import { useI18n } from '../../components/i18n/i18n.js';
 import FormularioEtapa from './formulario-etapa.js';
 import PreviaDocumento from './previa-documento.js';
 import { AnexosMensagem, DialogoJuntar } from './anexos-forum.js';
+import SuspensaoProcesso from './suspensao-processo.js';
 import { formatarValorExemplo } from '../protocolos/variavel-texto.js';
 import './processos.css';
 
-const situacoes = { E: 'Em execução', A: 'Aguardando conclusão', F: 'Finalizado', C: 'Cancelado' };
+const situacoes = { E: 'Em execução', A: 'Aguardando conclusão', S: 'Suspenso', F: 'Finalizado', C: 'Cancelado' };
 const resultados = { P: 'Positivo', N: 'Negativo', C: 'Cancelado' };
 const situacoesEtapa = { D: 'Disponível', I: 'Iniciada', P: 'Parcialmente salva', S: 'Salva', F: 'Finalizada' };
 
@@ -32,7 +33,7 @@ function valorHistorico(campo, locale) {
   return String(campo.valor);
 }
 
-function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoVerDocumento, aoConcluir, comentario, aoMudarComentario, aoComentar, comentando, arquivo, aoArquivo, vinculos, aoJuntar }) {
+function CentralProcesso({ detalhe, locale, t, aoAtualizar, aoBaixarRelatorio, baixandoRelatorio, aoVoltar, aoAbrirFormulario, aoVerDocumento, aoConcluir, comentario, aoMudarComentario, aoComentar, comentando, arquivo, aoArquivo, vinculos, aoJuntar }) {
   const etapas = detalhe.etapas || [];
   const atual = etapas.find((etapa) => ['D', 'I', 'P', 'S'].includes(etapa.situacao));
   const finalizadas = etapas.filter((etapa) => etapa.situacao === 'F');
@@ -45,7 +46,10 @@ function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoVe
       <div className="processo-central-hero-acoes"><div><Chip label={t(situacoes[detalhe.situacao] || detalhe.situacao)} color={detalhe.situacao === 'F' ? 'success' : 'default'} />
         {detalhe.resultado && <Chip sx={{ ml: 1 }} label={t(resultados[detalhe.resultado] || detalhe.resultado)} variant="outlined" />}</div>
         {detalhe.modelosPrevia?.length > 0 && !['F', 'C'].includes(detalhe.situacao) && <Button variant="contained" color="inherit" size="small" startIcon={<Eye size={16} />}
-          sx={{ color: '#163e47' }} onClick={aoVerDocumento}>{t('Ver documento')}</Button>}</div>
+          sx={{ color: '#163e47' }} onClick={aoVerDocumento}>{t('Ver documento')}</Button>}
+        {/* T52: relatório do processo, gerado na hora pelo back. */}
+        <Button variant="outlined" color="inherit" size="small" startIcon={<FileText size={16} />} disabled={baixandoRelatorio}
+          onClick={aoBaixarRelatorio}>{baixandoRelatorio ? t('Gerando relatório...') : t('Relatório do processo')}</Button></div>
     </header>
     <div className="processo-central-metadata">
       <div><span>{t('Iniciado em')}</span><strong>{dataInicio(detalhe.inicio, locale, true)}</strong></div>
@@ -57,6 +61,7 @@ function CentralProcesso({ detalhe, locale, t, aoVoltar, aoAbrirFormulario, aoVe
       ? <Button color="inherit" size="small" onClick={aoConcluir}>{t('Concluir processo')}</Button> : null}>
       {t('Todas as etapas foram finalizadas. O processo aguarda a conclusão pelo gestor.')}
     </Alert>}
+    <SuspensaoProcesso key={detalhe.suspensao?.data || 'sem'} detalhe={detalhe} locale={locale} t={t} aoDecidido={aoAtualizar} />
     <div className="processo-central-grade">
       <div className="processo-central-principal">
         <section className="processo-central-painel">
@@ -139,6 +144,33 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
   const [arquivo, setArquivo] = useState(null);
   const [vinculos, setVinculos] = useState([]);
   const [anexoJuntar, setAnexoJuntar] = useState(null);
+  const [baixandoRelatorio, setBaixandoRelatorio] = useState(false);
+
+  // T52: POST /ArgousForms/processo-relatorio { idProcesso } → PDF.
+  async function baixarRelatorio() {
+    if (!detalhe) return;
+    setBaixandoRelatorio(true);
+    setErroDetalhe('');
+    try {
+      const resposta = await fetch('/ArgousForms/processo-relatorio', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idProcesso: detalhe.id }) });
+      if (!resposta.ok) {
+        let mensagem = t('Não foi possível gerar o relatório.');
+        try { const corpo = await resposta.json(); mensagem = corpo?.mensagem || corpo?.message || corpo?.erro?.mensagem || mensagem; } catch { /* corpo não é JSON */ }
+        throw new Error(mensagem);
+      }
+      const endereco = URL.createObjectURL(await resposta.blob());
+      const link = document.createElement('a');
+      link.href = endereco;
+      link.download = `relatorio-${detalhe.numero || detalhe.id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(endereco), 60000);
+    } catch (falha) { setErroDetalhe(falha.message); }
+    finally { setBaixandoRelatorio(false); }
+  }
 
   async function carregarVinculos(idProcesso) {
     try { setVinculos((await executar('LISTAR_ANEXOS_DOCUMENTO', { idProcesso })).anexos || []); }
@@ -214,7 +246,7 @@ export default function Processos({ idProcessoInicial = null, idEtapaInicial = n
   }, [recarregar]);
 
   return <div className="processos-pagina">
-    {detalhe ? <CentralProcesso detalhe={detalhe} locale={locale} t={t} aoVoltar={() => aoVoltar ? aoVoltar() : setDetalhe(null)} aoAbrirFormulario={setIdEtapaAberta} aoVerDocumento={() => setPreviaAberta(true)} arquivo={arquivo} aoArquivo={setArquivo} vinculos={vinculos} aoJuntar={setAnexoJuntar} aoConcluir={() => { setResultadoConclusao(detalhe.resultado || 'P'); setMotivoConclusao(detalhe.motivo || ''); setConfirmarConclusao(true); }}
+    {detalhe ? <CentralProcesso detalhe={detalhe} locale={locale} t={t} aoAtualizar={() => { abrir(detalhe.id); setRecarregar((valor) => valor + 1); }} aoBaixarRelatorio={baixarRelatorio} baixandoRelatorio={baixandoRelatorio} aoVoltar={() => aoVoltar ? aoVoltar() : setDetalhe(null)} aoAbrirFormulario={setIdEtapaAberta} aoVerDocumento={() => setPreviaAberta(true)} arquivo={arquivo} aoArquivo={setArquivo} vinculos={vinculos} aoJuntar={setAnexoJuntar} aoConcluir={() => { setResultadoConclusao(detalhe.resultado || 'P'); setMotivoConclusao(detalhe.motivo || ''); setConfirmarConclusao(true); }}
       comentario={comentario} aoMudarComentario={setComentario} aoComentar={comentar} comentando={comentando} /> : <>
     {idProcessoInicial && <Button onClick={aoVoltar} startIcon={<ArrowLeft size={16} />}>{t('Voltar às tarefas')}</Button>}
     <header className="page-heading"><div><span className="eyebrow">{t('SEU HISTÓRICO')}</span>
